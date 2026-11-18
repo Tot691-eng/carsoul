@@ -7007,16 +7007,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       locked: false,
     );
 
-    final resetCamFab = _mapControlCircleFab(
-      icon: Icons.center_focus_strong_outlined,
-      tooltip: 'Сброс камеры / следование',
-      onTap: () => unawaited(_resetCameraPose()),
-      locked: false,
-    );
-
-    // Меню «+»: только инструменты. Orb/zoom — отдельный слой на карте.
+    // Меню «+»: только инструменты. Сброс 3D — удержание шарика перспективы.
     final verticalFabs = <Widget>[
-      resetCamFab,
       view3dFab,
       carFab,
       meFab,
@@ -7057,9 +7049,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     );
   }
 
-  /// 9 круглых FAB + orb/reset учитываются отдельно в высоте колонки.
-  static const int _kMapFabCount = 10;
+  /// Круглые FAB в меню «+» (без кнопки сброса камеры).
+  static const int _kMapFabCount = 9;
   static const double _kMapFabGap = 6;
+  /// Зазор над композером, чтобы SOS не уходил под строку ввода.
+  static const double _kMapFabAboveComposer = 14;
 
   Future<void> _maybeOfferMusicAfterRoute() async {
     final now = DateTime.now();
@@ -7721,7 +7715,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               curve: Curves.easeOutCubic,
               bottom: hideMapFabs
                   ? -( _mapFabColumnHeight + 80)
-                  : fabBottom + composerReserve + 4,
+                  : fabBottom + composerReserve + _kMapFabAboveComposer,
               right: fabOnRight ? 12 : null,
               left: fabOnRight ? null : 12,
               child: IgnorePointer(

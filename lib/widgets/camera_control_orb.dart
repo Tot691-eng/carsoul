@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -24,6 +25,7 @@ class CameraControlOrb extends StatefulWidget {
   /// dx > 0 → вправо (bearing+), dy > 0 → вниз (больше top-down).
   final void Function(double dx, double dy) onNudge;
 
+  /// Короткое удержание (~320 мс) — сброс 3D в исходное положение.
   final VoidCallback? onReset;
 
   final double size;
@@ -34,6 +36,32 @@ class CameraControlOrb extends StatefulWidget {
 
 class _CameraControlOrbState extends State<CameraControlOrb> {
   Offset _drag = Offset.zero;
+  Timer? _holdTimer;
+  bool _holdFired = false;
+
+  static const _holdReset = Duration(milliseconds: 320);
+
+  void _cancelHold() {
+    _holdTimer?.cancel();
+    _holdTimer = null;
+  }
+
+  void _armHold() {
+    _cancelHold();
+    _holdFired = false;
+    if (widget.onReset == null) return;
+    _holdTimer = Timer(_holdReset, () {
+      if (!mounted || _drag.distance > 6) return;
+      _holdFired = true;
+      widget.onReset!.call();
+    });
+  }
+
+  @override
+  void dispose() {
+    _cancelHold();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -45,15 +73,25 @@ class _CameraControlOrbState extends State<CameraControlOrb> {
     final ind = Offset(math.sin(br) * radius, -math.cos(br) * radius);
 
     return Tooltip(
-      message: 'Камера: тяните пальцем. Долгое нажатие — сброс',
+      message: 'Камера: тяните. Короткое удержание — сброс 3D',
       child: GestureDetector(
+        onPanStart: (_) => _armHold(),
         onPanUpdate: (d) {
           setState(() => _drag += d.delta);
-          widget.onNudge(d.delta.dx, d.delta.dy);
+          if (_drag.distance > 6) _cancelHold();
+          if (!_holdFired) widget.onNudge(d.delta.dx, d.delta.dy);
         },
-        onPanEnd: (_) => setState(() => _drag = Offset.zero),
-        onPanCancel: () => setState(() => _drag = Offset.zero),
-        onLongPress: widget.onReset,
+        onPanEnd: (_) {
+          _cancelHold();
+          setState(() => _drag = Offset.zero);
+        },
+        onPanCancel: () {
+          _cancelHold();
+          setState(() => _drag = Offset.zero);
+        },
+        onTapDown: (_) => _armHold(),
+        onTapUp: (_) => _cancelHold(),
+        onTapCancel: _cancelHold,
         child: SizedBox(
           width: size,
           height: size,
@@ -79,53 +117,45 @@ class _OrbPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final c = Offset(size.width / 2, size.height / 2);
     final r = size.shortestSide / 2;
-
     final glow = Paint()
       ..color = HubTheme.primary.withValues(alpha: pressed ? 0.28 : 0.16)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8);
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10);
     canvas.drawCircle(c, r * 0.92, glow);
 
     final fill = Paint()
       ..shader = RadialGradient(
         colors: [
           Colors.white.withValues(alpha: 0.92),
-          const Color(0xFFE8E8EE).withValues(alpha: 0.88),
           HubTheme.primary.withValues(alpha: 0.18),
+          HubTheme.primary.withValues(alpha: 0.42),
         ],
         stops: const [0.0, 0.55, 1.0],
       ).createShader(Rect.fromCircle(center: c, radius: r));
-    canvas.drawCircle(c, r * 0.88, fill);
+    canvas.drawCircle(c, r * 0.86, fill);
 
     final ring = Paint()
+      ..color = HubTheme.primary.withValues(alpha: 0.55)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6
-      ..color = HubTheme.primary.withValues(alpha: 0.55);
-    canvas.drawCircle(c, r * 0.88, ring);
-
-    // Горизонт
-    final horizon = Paint()
-      ..color = Colors.black.withValues(alpha: 0.08)
-      ..strokeWidth = 1;
-    canvas.drawLine(
-      Offset(c.dx - r * 0.55, c.dy),
-      Offset(c.dx + r * 0.55, c.dy),
-      horizon,
-    );
+      ..strokeWidth = 2.2;
+    canvas.drawCircle(c, r * 0.86, ring);
 
     final tip = c + indicator;
-    final tipPaint = Paint()..color = HubTheme.primary;
-    canvas.drawCircle(tip, 5.5, tipPaint);
+    canvas.drawCircle(
+      tip,
+      5.5,
+      Paint()..color = HubTheme.primary,
+    );
     canvas.drawCircle(
       tip,
       5.5,
       Paint()
+        ..color = Colors.white.withValues(alpha: 0.85)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5
-        ..color = Colors.white,
+        ..strokeWidth = 1.4,
     );
   }
 
   @override
-  bool shouldRepaint(covariant _OrbPainter old) =>
-      old.indicator != indicator || old.pressed != pressed;
+  bool shouldRepaint(covariant _OrbPainter oldDelegate) =>
+      oldDelegate.indicator != indicator || oldDelegate.pressed != pressed;
 }
