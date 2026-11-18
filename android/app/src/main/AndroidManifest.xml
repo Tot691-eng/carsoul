@@ -143,7 +143,9 @@
         </intent>
         <package android:name="com.spotify.music" />
         <package android:name="com.google.android.apps.youtube.music" />
+        <package android:name="ru.yandex.music" />
         <package android:name="com.yandex.music" />
+        <package android:name="com.uma.musicvk" />
         <package android:name="com.vk.music" />
         <package android:name="com.apple.android.music" />
     </queries>

@@ -102,8 +102,19 @@ class NowPlayingMediaService extends ChangeNotifier {
   static const _events = EventChannel('carsoul/media_session_events');
 
   static const preferredSourceKey = 'carsoul_music_preferred_pkg_v1';
-  static const yandexMusicPkg = 'com.yandex.music';
-  static const vkMusicPkg = 'com.vk.music';
+  /// Play Store: ru.yandex.music (старый алиас com.yandex.music — на всякий случай).
+  static const yandexMusicPkg = 'ru.yandex.music';
+  static const yandexMusicPkgs = <String>[
+    'ru.yandex.music',
+    'com.yandex.music',
+  ];
+  /// Play Store: com.uma.musicvk (исторические алиасы тоже учитываем).
+  static const vkMusicPkg = 'com.uma.musicvk';
+  static const vkMusicPkgs = <String>[
+    'com.uma.musicvk',
+    'com.vk.music',
+    'com.vkontakte.android',
+  ];
 
   NowPlayingSnapshot _snapshot = NowPlayingSnapshot.empty;
   StreamSubscription<dynamic>? _sub;
@@ -224,15 +235,45 @@ class NowPlayingMediaService extends ChangeNotifier {
     } catch (_) {}
   }
 
+  static bool _isYandexMusic(MusicAppInfo a) {
+    final pkg = a.packageName.toLowerCase();
+    if (yandexMusicPkgs.any((p) => p == pkg)) return true;
+    final label = a.label.toLowerCase();
+    return (label.contains('яндекс') && label.contains('музык')) ||
+        (label.contains('yandex') && label.contains('music'));
+  }
+
+  static bool _isVkMusic(MusicAppInfo a) {
+    final pkg = a.packageName.toLowerCase();
+    if (vkMusicPkgs.any((p) => p == pkg)) return true;
+    // Не путать полный клиент VK без музыки в лейбле — только music-пакеты / лейбл.
+    if (pkg == 'com.vkontakte.android') {
+      final label = a.label.toLowerCase();
+      return label.contains('музык') || label.contains('music');
+    }
+    final label = a.label.toLowerCase();
+    return (label.contains('vk') || label.contains('вк')) &&
+        (label.contains('музык') || label.contains('music'));
+  }
+
+  MusicAppInfo? _pickFromInstalled(
+    List<MusicAppInfo> installed,
+    bool Function(MusicAppInfo) match,
+  ) {
+    for (final a in installed) {
+      if (match(a)) return a;
+    }
+    return null;
+  }
+
   /// Три фиксированных источника для sheet «Что включить?».
   Future<List<MusicSourceOption>> curatedMusicSources() async {
     final installed = await listMusicApps();
-    final byPkg = {for (final a in installed) a.packageName: a};
+    final yandex = _pickFromInstalled(installed, _isYandexMusic);
+    final vk = _pickFromInstalled(installed, _isVkMusic);
     MusicAppInfo? phone;
     for (final a in installed) {
-      if (a.packageName == yandexMusicPkg || a.packageName == vkMusicPkg) {
-        continue;
-      }
+      if (_isYandexMusic(a) || _isVkMusic(a)) continue;
       phone = a;
       break;
     }
@@ -240,14 +281,16 @@ class NowPlayingMediaService extends ChangeNotifier {
       MusicSourceOption(
         id: 'yandex',
         label: 'Яндекс Музыка',
-        packageName: yandexMusicPkg,
-        installed: byPkg.containsKey(yandexMusicPkg),
+        packageName: yandex?.packageName ?? yandexMusicPkg,
+        installed: yandex != null,
+        subtitle: yandex?.label,
       ),
       MusicSourceOption(
         id: 'vk',
         label: 'VK Музыка',
-        packageName: vkMusicPkg,
-        installed: byPkg.containsKey(vkMusicPkg),
+        packageName: vk?.packageName ?? vkMusicPkg,
+        installed: vk != null,
+        subtitle: vk?.label,
       ),
       MusicSourceOption(
         id: 'phone',
@@ -283,7 +326,9 @@ class NowPlayingMediaService extends ChangeNotifier {
       final hit = byPkg(preferred);
       if (hit != null) return hit;
     }
-    return byPkg(yandexMusicPkg) ?? byPkg(vkMusicPkg) ?? apps.first;
+    return _pickFromInstalled(apps, _isYandexMusic) ??
+        _pickFromInstalled(apps, _isVkMusic) ??
+        apps.first;
   }
 
   Future<bool> _cmd(String method, [Map<String, Object?>? args]) async {

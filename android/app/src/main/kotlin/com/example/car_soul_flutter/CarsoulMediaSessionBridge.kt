@@ -428,7 +428,10 @@ class CarsoulMediaSessionBridge(
             listOf(
                 "com.spotify.music",
                 "com.google.android.apps.youtube.music",
+                // Реальные Play Store id + старые алиасы.
+                "ru.yandex.music",
                 "com.yandex.music",
+                "com.uma.musicvk",
                 "com.vk.music",
                 "com.apple.android.music",
                 "com.aspiro.tidal",
