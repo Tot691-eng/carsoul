@@ -78,6 +78,8 @@ MapNavDialog читал только plan → ETA «40 мин» навсегда
 
 ## 16–18. Тесты / perf / устройство
 
-- Unit: `navigation_progress_test`, прежние motion/remaining/traffic.
+- Unit: `navigation_progress_test` + `navigation_motion_test` — passed (2026-11-18 Europe/Moscow).
+- Release APK: `build/app/outputs/flutter-apk/CarSoul-2.0.293+384-release.apk` (+ копия на Desktop).
 - CPU/FPS/нагрев на устройстве **не измерялись**.
 - На телефоне проверить: ETA падает по ходу, одна стрелка, лента «съедается», нет лишних routing requests в логах сети.
+- Git: commit `725cb6a` на `cursor/nav-intelligence-934b`; `git push` с этой машины без write-credentials к GitHub (нужен ручной push / PAT).
