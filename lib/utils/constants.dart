@@ -47,7 +47,9 @@ class AppConstants {
   static const String notificationLevelMedium = 'medium';
   static const String notificationLevelOff = 'off';
 
-  /// Ключ для 2ГИС (демо). Больше не используем по умолчанию.
+  /// Ключ Raster Tiles API 2ГИС (basemap через flutter_map).
+  /// Нативный Flutter SDK (`dgis_mobile_sdk_map`) требует отдельный `dgissdk.key` —
+  /// в проекте его нет, поэтому 3D-здания 2ГИС SDK пока не подключены.
   static const String twoGisApiKey = '7134287d-b0c7-4238-beb8-a2214a9213c7';
 
   /// Ключ для Yandex Tiles.
@@ -213,8 +215,8 @@ class AppConstants {
 
   // App Info — fallback; актуальная версия берётся из PackageInfo (установленный APK).
   static const String appName = 'Car Soul';
-  static const String appVersion = '2.0.291';
-  static const String appVersionLabel = '2.0.291+382';
+  static const String appVersion = '2.0.292';
+  static const String appVersionLabel = '2.0.292+383';
 
   /// Код продукта для заголовка X-Product (фильтр car.apps на бэкенде).
   /// Сборка Motorheart: `--dart-define=CARSOUL_PRODUCT=motorheart`

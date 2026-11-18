@@ -669,52 +669,37 @@ class AppSettingsScreen extends StatelessWidget {
           Card(
             child: Consumer<MapProviderSettings>(
               builder: (context, mapProvider, _) {
-                final allowAltMaps =
-                    FeatureFlags.showIncompleteFeaturesWatch(context);
-                if (!allowAltMaps &&
-                    mapProvider.mapProvider != AppConstants.mapProviderYandex) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    mapProvider.setMapProvider(AppConstants.mapProviderYandex);
-                  });
-                }
                 return Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (allowAltMaps)
-                      ListTile(
-                        leading: const Icon(Icons.map_outlined),
-                        title: const Text('Провайдер карты'),
-                        subtitle: DropdownButtonHideUnderline(
-                          child: DropdownButton<String>(
-                            isExpanded: true,
-                            value: mapProvider.mapProvider,
-                            items: const [
-                              DropdownMenuItem(
-                                value: AppConstants.mapProviderOsm,
-                                child: Text('OSM'),
-                              ),
-                              DropdownMenuItem(
-                                value: AppConstants.mapProviderYandex,
-                                child: Text('Яндекс'),
-                              ),
-                              DropdownMenuItem(
-                                value: AppConstants.mapProviderTwoGis,
-                                child: Text('2ГИС'),
-                              ),
-                            ],
-                            onChanged: (v) async {
-                              if (v == null) return;
-                              await mapProvider.setMapProvider(v);
-                            },
-                          ),
+                    ListTile(
+                      leading: const Icon(Icons.map_outlined),
+                      title: const Text('Провайдер карты'),
+                      subtitle: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          isExpanded: true,
+                          value: mapProvider.mapProvider,
+                          items: const [
+                            DropdownMenuItem(
+                              value: AppConstants.mapProviderYandex,
+                              child: Text('Яндекс'),
+                            ),
+                            DropdownMenuItem(
+                              value: AppConstants.mapProviderTwoGis,
+                              child: Text('2ГИС'),
+                            ),
+                            DropdownMenuItem(
+                              value: AppConstants.mapProviderOsm,
+                              child: Text('OSM'),
+                            ),
+                          ],
+                          onChanged: (v) async {
+                            if (v == null) return;
+                            await mapProvider.setMapProvider(v);
+                          },
                         ),
-                      )
-                    else
-                      const ListTile(
-                        leading: Icon(Icons.map_outlined),
-                        title: Text('Карта'),
-                        subtitle: Text('Яндекс'),
                       ),
+                    ),
                     const Divider(height: 1),
                     SwitchListTile(
                       secondary: Icon(

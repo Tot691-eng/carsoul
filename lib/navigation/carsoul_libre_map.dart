@@ -9,6 +9,7 @@ import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 
 import 'carsoul_map_style.dart';
 import 'drive_camera.dart';
+import 'map_camera_bridge.dart';
 import 'navigation_motion.dart';
 import 'vehicle_position.dart';
 
@@ -48,6 +49,9 @@ class CarsoulLibreMap extends StatefulWidget {
     this.followEpoch = 0,
     this.onLongPressAt,
     this.navigationMotion,
+    this.cameraBridge,
+    this.manualBearingDeg,
+    this.manualTiltDeg,
   });
 
   final VehiclePositionChoice choice;
@@ -67,6 +71,12 @@ class CarsoulLibreMap extends StatefulWidget {
 
   /// Общая map-matched поза: стрелка без второго сглаживания поверх GPS.
   final NavigationMotion? navigationMotion;
+
+  final MapCameraBridge? cameraBridge;
+
+  /// Ручной bearing/tilt с Camera Control Orb (null = авто chase-cam).
+  final double? manualBearingDeg;
+  final double? manualTiltDeg;
 
   @override
   State<CarsoulLibreMap> createState() => _CarsoulLibreMapState();
@@ -131,13 +141,81 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
       setState(() => _tilesFailed = true);
     });
     widget.navigationMotion?.addListener(_onNavMotion);
+    _bindCameraBridge();
     _smoothTicker = createTicker(_onSmoothTick)..start();
     _captureTarget(snap: true);
+  }
+
+  void _bindCameraBridge() {
+    final b = widget.cameraBridge;
+    if (b == null) return;
+    b.zoomBy = _zoomBy;
+    b.nudgePose = _nudgePose;
+    b.resetDrivePose = _resetDrivePose;
+    b.currentZoom = () => _controller?.cameraPosition?.zoom ?? _userZoom;
+    b.currentBearing = () =>
+        widget.manualBearingDeg ??
+        _controller?.cameraPosition?.bearing ??
+        _bearing;
+    b.currentTilt = () =>
+        widget.manualTiltDeg ??
+        _controller?.cameraPosition?.tilt ??
+        DriveCamera.tiltDeg;
+  }
+
+  Future<void> _zoomBy(double delta) async {
+    final c = _controller;
+    if (c == null || !_styleReady) return;
+    final cam = c.cameraPosition;
+    if (cam == null) return;
+    final next = (cam.zoom + delta).clamp(3.0, 20.0);
+    _userZoom = next;
+    _beginProgrammatic();
+    try {
+      await c.animateCamera(
+        ml.CameraUpdate.zoomTo(next),
+        duration: const Duration(milliseconds: 220),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _nudgePose({
+    double bearingDelta = 0,
+    double tiltDelta = 0,
+  }) async {
+    final c = _controller;
+    if (c == null || !_styleReady) return;
+    final cam = c.cameraPosition;
+    if (cam == null) return;
+    final bearing = ((cam.bearing + bearingDelta) % 360 + 360) % 360;
+    final tilt = (cam.tilt + tiltDelta).clamp(0.0, 85.0);
+    _beginProgrammatic();
+    try {
+      await c.moveCamera(
+        ml.CameraUpdate.newCameraPosition(
+          ml.CameraPosition(
+            target: cam.target,
+            zoom: cam.zoom,
+            bearing: bearing,
+            tilt: tilt,
+          ),
+        ),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _resetDrivePose() async {
+    _userZoom = null;
+    await _follow(snap: true);
   }
 
   @override
   void didUpdateWidget(CarsoulLibreMap oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.cameraBridge != widget.cameraBridge) {
+      oldWidget.cameraBridge?.clear();
+      _bindCameraBridge();
+    }
     if (oldWidget.navigationMotion != widget.navigationMotion) {
       oldWidget.navigationMotion?.removeListener(_onNavMotion);
       widget.navigationMotion?.addListener(_onNavMotion);
@@ -178,6 +256,9 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
   @override
   void dispose() {
     widget.navigationMotion?.removeListener(_onNavMotion);
+    if (identical(widget.cameraBridge?.zoomBy, _zoomBy)) {
+      widget.cameraBridge?.clear();
+    }
     _tilesWatch?.cancel();
     _tracksDebounce?.cancel();
     _markersFlushTimer?.cancel();
@@ -574,11 +655,18 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     }
     final lat = snap ? guide.lat : (_dispLat ?? guide.lat);
     final lon = snap ? guide.lon : (_dispLon ?? guide.lon);
-    final bearing = _resolveBearing(
+    final autoBearing = _resolveBearing(
       lat: lat,
       lon: lon,
       courseDeg: guide.courseDeg,
     );
+    // Ручной orb: не перебиваем bearing/tilt авто-follow (кроме snap).
+    final bearing = (!snap && widget.manualBearingDeg != null)
+        ? widget.manualBearingDeg!
+        : autoBearing;
+    final tilt = (!snap && widget.manualTiltDeg != null)
+        ? widget.manualTiltDeg!
+        : (c.cameraPosition?.tilt ?? DriveCamera.tiltDeg);
     final kmh = (guide.speedMps ?? 0) * 3.6;
     final autoZoom = DriveCamera.zoomForKmh(kmh);
     // Pinch-зум пользователя сохраняем; авто-зум только на snap («К машине»).
@@ -609,7 +697,7 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
         target: ml.LatLng(look.lat, look.lon),
         zoom: zoom,
         bearing: bearing,
-        tilt: c.cameraPosition?.tilt ?? DriveCamera.tiltDeg,
+        tilt: tilt,
       );
       final update = ml.CameraUpdate.newCameraPosition(camera);
       if (snap) {

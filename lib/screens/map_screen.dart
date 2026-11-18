@@ -18,6 +18,8 @@ import 'package:yandex_mapkit/yandex_mapkit.dart' as ym;
 import 'package:latlong2/latlong.dart' as latlng;
 import 'package:speech_to_text/speech_to_text.dart';
 import '../navigation/carsoul_libre_map.dart';
+import '../navigation/drive_camera.dart';
+import '../navigation/map_camera_bridge.dart';
 import '../navigation/map_nav_dialog.dart';
 import '../navigation/navigation_motion.dart';
 import '../navigation/navigation_task.dart';
@@ -28,6 +30,8 @@ import '../navigation/route_traffic_colors.dart';
 import '../navigation/traffic_overlay_model.dart';
 import '../navigation/vehicle_position.dart';
 import '../navigation/vehicle_position_settings.dart';
+import '../widgets/camera_control_orb.dart';
+import '../widgets/map_zoom_controls.dart';
 import '../services/backend_geocoding_service.dart';
 import '../services/backend_routing_service.dart';
 import '../services/car_speech_service.dart';
@@ -339,6 +343,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   static const double _kNavRouteAltWidth3d = 5.5;
 
   bool _mapToolsExpanded = false;
+  /// Ручной bearing/tilt с Camera Control Orb (только 3D / Yandex).
+  bool _manualCameraPose = false;
+  double _manualBearingDeg = 0;
+  double _manualTiltDeg = DriveCamera.tiltDeg;
+  final MapCameraBridge _cameraBridge = MapCameraBridge();
   bool _navDialogExpanded = true;
   /// Маршрут подтверждён двойным тапом — альты скрыты, едем.
   bool _navRouteConfirmed = false;
@@ -2434,13 +2443,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       final c = _yandexController;
       if (c != null) {
         try {
+          final az = _manualCameraPose ? _manualBearingDeg : 0.0;
+          final tilt =
+              _manualCameraPose ? _manualTiltDeg.clamp(0.0, 60.0) : 0.0;
           await c.moveCamera(
             ym.CameraUpdate.newCameraPosition(
               ym.CameraPosition(
                 target: ym.Point(latitude: lat, longitude: lon),
                 zoom: zoom,
-                azimuth: 0,
-                tilt: 0,
+                azimuth: az,
+                tilt: tilt,
               ),
             ),
             animation: animate
@@ -2464,7 +2476,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   Future<double?> _currentMapZoom() async {
     try {
-      final currentMapProvider = context.read<MapProviderSettings>().mapProvider;
+      final settings = context.read<MapProviderSettings>();
+      if (settings.show3d) {
+        return _cameraBridge.currentZoom?.call();
+      }
+      final currentMapProvider = settings.mapProvider;
       if (currentMapProvider == AppConstants.mapProviderYandex) {
         final c = _yandexController;
         if (c == null) return null;
@@ -2473,6 +2489,103 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (_flutterMapReady) return _mapController.camera.zoom;
     } catch (_) {}
     return null;
+  }
+
+  /// Единый zoom для всех провайдеров. Не трогает GPS / маршрут / follow-флаг.
+  Future<void> _zoomMapBy(double delta) async {
+    if (!mounted) return;
+    final settings = context.read<MapProviderSettings>();
+    if (settings.show3d) {
+      await _cameraBridge.zoomBy?.call(delta);
+      return;
+    }
+    if (settings.mapProvider == AppConstants.mapProviderYandex) {
+      final c = _yandexController;
+      if (c == null) return;
+      try {
+        final cam = await c.getCameraPosition();
+        final next = (cam.zoom + delta).clamp(3.0, 20.0);
+        await c.moveCamera(
+          ym.CameraUpdate.zoomTo(next),
+          animation: const ym.MapAnimation(
+            type: ym.MapAnimationType.smooth,
+            duration: 0.22,
+          ),
+        );
+      } catch (_) {}
+      return;
+    }
+    _runWhenFlutterMapReady(() {
+      final cam = _mapController.camera;
+      final next = (cam.zoom + delta).clamp(3.0, 19.0);
+      _mapController.move(cam.center, next);
+    });
+  }
+
+  Future<void> _nudgeCameraFromOrb(double dx, double dy) async {
+    if (!mounted) return;
+    // ~0.35° / px по bearing, ~0.22° / px по tilt.
+    final dBearing = dx * 0.35;
+    final dTilt = dy * 0.22;
+    final settings = context.read<MapProviderSettings>();
+    setState(() {
+      _manualCameraPose = true;
+      _manualBearingDeg = (_manualBearingDeg + dBearing) % 360;
+      if (_manualBearingDeg < 0) _manualBearingDeg += 360;
+      _manualTiltDeg = (_manualTiltDeg + dTilt).clamp(0.0, 85.0);
+      if (settings.show3d) {
+        _follow3d = true; // follow центра, bearing/tilt ручные
+      }
+    });
+    if (settings.show3d) {
+      await _cameraBridge.nudgePose?.call(
+        bearingDelta: dBearing,
+        tiltDelta: dTilt,
+      );
+      return;
+    }
+    if (settings.mapProvider == AppConstants.mapProviderYandex) {
+      final c = _yandexController;
+      if (c == null) return;
+      try {
+        final cam = await c.getCameraPosition();
+        await c.moveCamera(
+          ym.CameraUpdate.newCameraPosition(
+            ym.CameraPosition(
+              target: cam.target,
+              zoom: cam.zoom,
+              azimuth: _manualBearingDeg,
+              tilt: _manualTiltDeg.clamp(0.0, 60.0),
+            ),
+          ),
+        );
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _resetCameraPose() async {
+    if (!mounted) return;
+    setState(() {
+      _manualCameraPose = false;
+      _manualBearingDeg = 0;
+      _manualTiltDeg = DriveCamera.tiltDeg;
+      _follow3d = true;
+      _navCameraDetached = false;
+      _follow3dEpoch++;
+    });
+    final settings = context.read<MapProviderSettings>();
+    if (settings.show3d) {
+      await _cameraBridge.resetDrivePose?.call();
+      return;
+    }
+    if (_navRouteActive) {
+      await _focusCameraOnNavGuidance(snapFollow: true);
+    } else {
+      final p = _carLocationPoint;
+      if (p != null) {
+        await _moveCameraTo(p.latitude, p.longitude, zoom: _kCarFocusZoom);
+      }
+    }
   }
 
   Future<void> _focusCameraOnCar(double lat, double lon) async {
@@ -3509,6 +3622,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _navFixUiTimer?.cancel();
     _navMotion.removeListener(_onNavMotionTick);
     _navMotion.dispose();
+    _cameraBridge.clear();
     PhoneRouteRecorder.instance.removeListener(_onPhoneRouteRecorderUpdate);
     PhoneFixSource.instance.removeListener(_onNavigationFix);
     VehiclePositionSettings.instance.removeListener(_onNavigationFix);
@@ -6795,8 +6909,29 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       locked: false,
     );
 
+    final orb = CameraControlOrb(
+      bearingDeg: _manualCameraPose
+          ? _manualBearingDeg
+          : (_cameraBridge.currentBearing?.call() ?? 0),
+      tiltDeg: _manualCameraPose
+          ? _manualTiltDeg
+          : (_cameraBridge.currentTilt?.call() ?? DriveCamera.tiltDeg),
+      onNudge: (dx, dy) => unawaited(_nudgeCameraFromOrb(dx, dy)),
+      onReset: () => unawaited(_resetCameraPose()),
+    );
+    final resetCamFab = _mapControlCircleFab(
+      icon: Icons.center_focus_strong_outlined,
+      tooltip: 'Сброс камеры / следование',
+      onTap: () => unawaited(_resetCameraPose()),
+      locked: false,
+    );
+
     // «К машине» — в правом нижнем углу панели маршрута; в колонке FABs не дублируем.
-    final verticalFabs = [
+    // Orb — только здесь (меню «+»), не на чистой карте.
+    final verticalFabs = <Widget>[
+      orb,
+      const SizedBox(height: 4),
+      resetCamFab,
       view3dFab,
       carFab,
       meFab,
@@ -6826,7 +6961,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   : CrossAxisAlignment.start,
               children: [
                 for (var i = 0; i < verticalFabs.length; i++) ...[
-                  if (i > 0) gap,
+                  if (i > 0 && verticalFabs[i] is! SizedBox) gap,
                   verticalFabs[i],
                 ],
               ],
@@ -6837,7 +6972,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     );
   }
 
-  static const int _kMapFabCount = 9;
+  /// 9 круглых FAB + orb/reset учитываются отдельно в высоте колонки.
+  static const int _kMapFabCount = 10;
   static const double _kMapFabGap = 6;
 
   Future<void> _maybeOfferMusicAfterRoute() async {
@@ -6857,7 +6993,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   double get _mapFabColumnHeight {
     final n = _mapFabCountVisible;
-    return _kMapControlFabSize * n + _kMapFabGap * (n - 1);
+    // + orb (~72) + reset FAB уже в счёте; orb выше круга.
+    return _kMapControlFabSize * n +
+        _kMapFabGap * (n - 1) +
+        28;
   }
 
   /// Базовый зазор над краем; к нему всегда добавляется viewPadding.bottom
@@ -6893,12 +7032,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     return LayoutBuilder(
       builder: (context, constraints) {
         final mapSettings = context.watch<MapProviderSettings>();
-        if (!FeatureFlags.showIncompleteFeatures(context) &&
-            mapSettings.mapProvider != AppConstants.mapProviderYandex) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            mapSettings.setMapProvider(AppConstants.mapProviderYandex);
-          });
-        }
+        // 2ГИС / OSM снова в общем доступе (растровый basemap); нативный SDK — отдельно.
         final currentMapProvider = mapSettings.mapProvider;
         final fabOnRight = mapSettings.mapCarMeFabOnRight;
         final auth = context.watch<AuthProvider>();
@@ -6968,6 +7102,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       tracks: _tracksFor3d(),
                       chaseRoute: _chaseRouteFor3d(),
                       navigationMotion: _navRouteActive ? _navMotion : null,
+                      cameraBridge: _cameraBridge,
+                      manualBearingDeg:
+                          _manualCameraPose ? _manualBearingDeg : null,
+                      manualTiltDeg:
+                          _manualCameraPose ? _manualTiltDeg : null,
                       onLongPressAt: (lat, lon) => _onMapLongPressAt(lat, lon),
                       onUserMoved: () {
                         if (_follow3d || !_navCameraDetached) {
@@ -7405,7 +7544,23 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 child: _buildBottomTrackBar(),
               ),
 
+            // Zoom «+»/«−» сверху — видны только когда меню «+» закрыто.
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + 10,
+              right: fabOnRight ? 12 : null,
+              left: fabOnRight ? null : 12,
+              child: MapZoomControls(
+                visible: !_mapToolsExpanded &&
+                    !_telemetryPanelVisible &&
+                    !_listExpanded &&
+                    !_carsPickerExpanded,
+                onZoomIn: () => unawaited(_zoomMapBy(1)),
+                onZoomOut: () => unawaited(_zoomMapBy(-1)),
+              ),
+            ),
+
             // Инструменты карты — только у края (не на всю ширину: иначе pan 2D мёртв).
+            // Внутри: Camera Control Orb + FABs. Zoom сверху при этом скрыт.
             AnimatedPositioned(
               duration: const Duration(milliseconds: 320),
               curve: Curves.easeOutCubic,
