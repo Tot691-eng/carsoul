@@ -355,8 +355,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool _navRouteConfirmed = false;
   int? _navRouteArmedIndex;
   DateTime? _navRouteArmedAt;
-  /// 2D: пользователь увёл карту — показать «К машине».
+  /// 2D/навигация: пользователь увёл карту пальцем — не форсируем recenter.
   bool _navCameraDetached = false;
+  /// 2D вне маршрута: ручной pan — не возвращаем камеру телеметрией/follow.
+  bool _mapCameraDetached = false;
   final TextEditingController _mapComposerController = TextEditingController();
   List<String> _mapRouteSuggestions = const [];
   bool _mapVoiceListening = false;
@@ -888,6 +890,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _followPhoneRouteRecordingCamera() async {
     if (!mounted || !_phoneRouteRecordingActive) return;
     if (_trackReplayActive || _trackReplayPlaying) return;
+    // Пользователь увёл карту — не тащим камеру за записью.
+    if (_mapCameraDetached) return;
     final pts = _phoneRecordMapPoints();
     if (pts.isEmpty) return;
     final now = DateTime.now();
@@ -2432,6 +2436,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     double lon, {
     double zoom = 14,
     bool animate = false,
+    bool force = false,
   }) async {
     final settings = context.read<MapProviderSettings>();
     if (settings.show3d) {
@@ -2443,6 +2448,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
       // Не форсируем follow/zoom здесь — иначе каждый GPS-тик срывает pinch.
       // Follow включает только «К машине» / явный 3D-focus.
+      _syncPhoneFixWant();
+      return;
+    }
+    // 2D: после ручного pan не перетягиваем камеру обратно к объекту/маршруту.
+    if (!force && (_mapCameraDetached || _navCameraDetached)) {
       _syncPhoneFixWant();
       return;
     }
@@ -2579,6 +2589,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _manualTiltDeg = DriveCamera.tiltDeg;
       _follow3d = true;
       _navCameraDetached = false;
+      _mapCameraDetached = false;
       _follow3dEpoch++;
     });
     final settings = context.read<MapProviderSettings>();
@@ -2591,16 +2602,27 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     } else {
       final p = _carLocationPoint;
       if (p != null) {
-        await _moveCameraTo(p.latitude, p.longitude, zoom: _kCarFocusZoom);
+        await _moveCameraTo(
+          p.latitude,
+          p.longitude,
+          zoom: _kCarFocusZoom,
+          force: true,
+        );
       }
     }
   }
 
   Future<void> _focusCameraOnCar(double lat, double lon) async {
+    if (mounted) {
+      setState(() {
+        _mapCameraDetached = false;
+        _navCameraDetached = false;
+      });
+    }
     var zoom = _kCarFocusZoom;
     final current = await _currentMapZoom();
     if (current != null && current > zoom) zoom = current;
-    await _moveCameraTo(lat, lon, zoom: zoom, animate: true);
+    await _moveCameraTo(lat, lon, zoom: zoom, animate: true, force: true);
   }
 
   /// После обновления списка объектов MapKit нередко слегка сдвигает камеру — возвращаем прежнюю позицию.
@@ -3120,7 +3142,17 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
     if (show3d && !_follow3d) return true;
     if (_navRouteActive && _navCameraDetached) return true;
+    if (!show3d && _mapCameraDetached) return true;
     return false;
+  }
+
+  void _markMapCameraDetachedByUser() {
+    final nav = _navRouteActive;
+    if (_mapCameraDetached && (!nav || _navCameraDetached)) return;
+    setState(() {
+      _mapCameraDetached = true;
+      if (nav) _navCameraDetached = true;
+    });
   }
 
   /// Для 3D: follow целится в выбранную кнопку (авто или телефон).
@@ -3537,9 +3569,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         _follow3d = true;
         if (snapFollow) _follow3dEpoch++;
         _navCameraDetached = false;
+        _mapCameraDetached = false;
       });
       _syncPhoneFixWant();
       return;
+    }
+    if (mounted) {
+      setState(() {
+        _navCameraDetached = false;
+        _mapCameraDetached = false;
+      });
     }
     final z = await _currentMapZoom();
     await _moveCameraTo(
@@ -3547,8 +3586,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       fix.lon,
       zoom: z ?? 16.5,
       animate: true,
+      force: true,
     );
-    if (mounted) setState(() => _navCameraDetached = false);
   }
 
   void _showSavedPlaceNavSheet(SavedPlace place) {
@@ -7184,6 +7223,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   /// Базовый зазор над краем; к нему всегда добавляется viewPadding.bottom
   /// (кнопки Android / жест-бар), иначе FABs уезжают под системную навигацию.
+  /// Стабильный набор recognizer'ов — не пересоздаём Set на каждый build.
+  static final Set<Factory<OneSequenceGestureRecognizer>>
+      _kYandexMapGestureRecognizers = {
+    Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new),
+  };
+
   static const double _kMapFabBottomInset = 16;
   static const double _kMapPlacesPanelGap = 10;
 
@@ -7295,9 +7340,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                           _manualCameraPose ? _manualTiltDeg : null,
                       onLongPressAt: (lat, lon) => _onMapLongPressAt(lat, lon),
                       onUserMoved: () {
-                        if (_follow3d || !_navCameraDetached) {
+                        if (_follow3d || !_navCameraDetached || !_mapCameraDetached) {
                           setState(() {
                             _follow3d = false;
+                            _mapCameraDetached = true;
                             if (_navRouteActive) _navCameraDetached = true;
                           });
                         }
@@ -7310,12 +7356,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                         'yandex_map_${widget.car.id}_'
                         'i${(_mapkitIconsReady && _mapkitCarIcon != null) ? 1 : 0}',
                       ),
-                      // PlatformView иначе отдаёт pan родителю — зум есть, сдвиг нет.
-                      gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-                        Factory<OneSequenceGestureRecognizer>(
-                          () => EagerGestureRecognizer(),
-                        ),
-                      },
+                      // PlatformView: pan должен идти в MapKit, не в parent Listener.
+                      gestureRecognizers: _kYandexMapGestureRecognizers,
                       scrollGesturesEnabled: true,
                       zoomGesturesEnabled: true,
                       rotateGesturesEnabled: true,
@@ -7343,10 +7385,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                               position.target.latitude,
                               position.target.longitude,
                             );
-                            if (reason == ym.CameraUpdateReason.gestures &&
-                                _navRouteActive &&
-                                !_navCameraDetached) {
-                              setState(() => _navCameraDetached = true);
+                            if (reason == ym.CameraUpdateReason.gestures) {
+                              _markMapCameraDetachedByUser();
                             }
                             _scheduleSaveMapState();
                           },
@@ -7372,13 +7412,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                         ),
                         onPositionChanged: (position, hasGesture) {
                           _lastMapCenter = position.center;
-                          if (hasGesture &&
-                              _navRouteActive &&
-                              !_navCameraDetached) {
-                            setState(() => _navCameraDetached = true);
+                          if (hasGesture) {
+                            _markMapCameraDetachedByUser();
+                            // Только после жеста — debounce, не на каждый кадр pan.
+                            _scheduleSaveMapState();
                           }
-                          // Только после жеста — debounce, не на каждый кадр pan.
-                          if (hasGesture) _scheduleSaveMapState();
                         },
                       ),
                       children: [

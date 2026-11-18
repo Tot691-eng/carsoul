@@ -9696,50 +9696,67 @@ class _MainScreenState extends State<MainScreen>
           ),
         ],
       ),
-      body: Listener(
+      // Свайп хаб↔карта только с узкой кромки. Listener на весь body
+      // (HitTestBehavior.translucent) убивал pan у Yandex PlatformView в 2D.
+      body: Stack(
         key: _edgeSwipeKey,
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: (e) {
-          if (_chatOpen || (_currentIndex != 0 && _currentIndex != 1)) {
-            _edgeSwipeArmed = false;
-            return;
-          }
-          _mapSwipeEpoch++;
-          _mapSwipeSettle?.stop();
-          _mapSwipeSettle?.removeListener(_onMapSwipeTick);
-          final box = _edgeSwipeKey.currentContext?.findRenderObject();
-          final width = box is RenderBox
-              ? box.size.width
-              : MediaQuery.sizeOf(context).width;
-          _edgeSwipeDx = 0;
-          _edgeSwipeDy = 0;
-          if (onHomeHub) {
-            _edgeSwipeArmed = e.localPosition.dx >= width - 36;
-            return;
-          }
-          // Только с левого края: pan карты остаётся свободным.
-          _edgeSwipeArmed = e.localPosition.dx <= 36;
-        },
-        onPointerMove: (e) {
-          if (!_edgeSwipeArmed) return;
-          _edgeSwipeDx += e.delta.dx;
-          _edgeSwipeDy += e.delta.dy;
-          if (_edgeSwipeDx.abs() < 10 && _edgeSwipeDy.abs() > 16) {
-            _edgeSwipeArmed = false;
-            return;
-          }
-          final width = MediaQuery.sizeOf(context).width;
-          final next = onHomeHub
-              ? _edgeSwipeDx.clamp(-width, 0.0)
-              : _edgeSwipeDx.clamp(0.0, width);
-          setState(() {
-            _mapSwipeLive = true;
-            _mapDragPx = next;
-          });
-        },
-        onPointerUp: (_) => _releaseMapSwipe(),
-        onPointerCancel: (_) => _releaseMapSwipe(),
-        child: _mapSwipeLive ? _buildMapSwipeStrip() : _buildMainTabStack(),
+        fit: StackFit.expand,
+        children: [
+          _mapSwipeLive ? _buildMapSwipeStrip() : _buildMainTabStack(),
+          if (!_chatOpen &&
+              (_currentIndex == 0 || _currentIndex == 1))
+            Positioned(
+              left: onHomeHub ? null : 0,
+              right: onHomeHub ? 0 : null,
+              top: 0,
+              bottom: 0,
+              // Пока жест живой — растягиваем трекер на ширину экрана.
+              width: _mapSwipeLive
+                  ? MediaQuery.sizeOf(context).width
+                  : 28,
+              child: Listener(
+                behavior: _mapSwipeLive
+                    ? HitTestBehavior.translucent
+                    : HitTestBehavior.opaque,
+                onPointerDown: (_) {
+                  if (_chatOpen ||
+                      (_currentIndex != 0 && _currentIndex != 1)) {
+                    _edgeSwipeArmed = false;
+                    return;
+                  }
+                  _mapSwipeEpoch++;
+                  _mapSwipeSettle?.stop();
+                  _mapSwipeSettle?.removeListener(_onMapSwipeTick);
+                  _edgeSwipeDx = 0;
+                  _edgeSwipeDy = 0;
+                  _edgeSwipeArmed = true;
+                },
+                onPointerMove: (e) {
+                  if (!_edgeSwipeArmed) return;
+                  _edgeSwipeDx += e.delta.dx;
+                  _edgeSwipeDy += e.delta.dy;
+                  // Вертикальный жест — отдаём карте (zoom/pan), не свайпу экрана.
+                  if (_edgeSwipeDy.abs() > 16 &&
+                      _edgeSwipeDy.abs() > _edgeSwipeDx.abs()) {
+                    _edgeSwipeArmed = false;
+                    return;
+                  }
+                  // Не перехватываем мелкое дрожание у края.
+                  if (!_mapSwipeLive && _edgeSwipeDx.abs() < 22) return;
+                  final width = MediaQuery.sizeOf(context).width;
+                  final next = onHomeHub
+                      ? _edgeSwipeDx.clamp(-width, 0.0)
+                      : _edgeSwipeDx.clamp(0.0, width);
+                  setState(() {
+                    _mapSwipeLive = true;
+                    _mapDragPx = next;
+                  });
+                },
+                onPointerUp: (_) => _releaseMapSwipe(),
+                onPointerCancel: (_) => _releaseMapSwipe(),
+              ),
+            ),
+        ],
       ),
       bottomNavigationBar: (_currentIndex == 0 && _chatOpen)
           ? _buildChatDock()
