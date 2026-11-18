@@ -162,6 +162,7 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     b.zoomBy = _zoomBy;
     b.nudgePose = _nudgePose;
     b.resetDrivePose = _resetDrivePose;
+    b.resetNorth = _resetNorth;
     b.currentZoom = () => _controller?.cameraPosition?.zoom ?? _userZoom;
     b.currentBearing = () =>
         widget.manualBearingDeg ??
@@ -171,6 +172,27 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
         widget.manualTiltDeg ??
         _controller?.cameraPosition?.tilt ??
         DriveCamera.tiltDeg;
+  }
+
+  Future<void> _resetNorth() async {
+    final c = _controller;
+    if (c == null || !_styleReady) return;
+    final cam = c.cameraPosition;
+    if (cam == null) return;
+    _beginProgrammatic();
+    try {
+      await c.animateCamera(
+        ml.CameraUpdate.newCameraPosition(
+          ml.CameraPosition(
+            target: cam.target,
+            zoom: cam.zoom,
+            bearing: 0,
+            tilt: cam.tilt,
+          ),
+        ),
+        duration: const Duration(milliseconds: 280),
+      );
+    } catch (_) {}
   }
 
   Future<void> _zoomBy(double delta) async {
@@ -1014,10 +1036,8 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
             zoom: 16,
             tilt: DriveCamera.tiltDeg,
           ),
-          compassEnabled: true,
-          // Ниже шапки (имя/телеметрия), иначе нативный компас уезжает под оверлеи.
-          compassViewPosition: ml.CompassViewPosition.topLeft,
-          compassViewMargins: const math.Point(14, 108),
+          // Нативный компас отключён — Flutter-слой слева, без перекрытий баннерами.
+          compassEnabled: false,
           logoViewMargins: const math.Point(8, 36),
           attributionButtonPosition: ml.AttributionButtonPosition.bottomLeft,
           attributionButtonMargins: const math.Point(8, 8),

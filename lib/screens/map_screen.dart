@@ -32,6 +32,7 @@ import '../navigation/traffic_overlay_model.dart';
 import '../navigation/vehicle_position.dart';
 import '../navigation/vehicle_position_settings.dart';
 import '../widgets/camera_control_orb.dart';
+import '../widgets/map_compass_button.dart';
 import '../widgets/map_zoom_controls.dart';
 import '../services/backend_geocoding_service.dart';
 import '../services/backend_routing_service.dart';
@@ -4241,7 +4242,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       final results = await _geocoding().search(
         query: q,
         location: origin,
-        limit: nearestIntent ? 7 : 5,
+        limit: nearestIntent ? 10 : 8,
       );
       if (!mounted) return;
       if (results.isEmpty) {
@@ -7079,10 +7080,33 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   double _navInfoReserveHeight(double maxHeight) {
     if (_navTask == null && _mapRouteSuggestions.isEmpty) return 0;
     if (_mapToolsExpanded || _telemetryPanelVisible) return 0;
+    if (_mapRouteSuggestions.isNotEmpty) {
+      return (maxHeight * 0.58).clamp(220.0, 480.0);
+    }
     if (_navDialogExpanded) {
       return (maxHeight * 0.34).clamp(120.0, 280.0);
     }
     return 92.0;
+  }
+
+  /// Верх компаса: ниже имени/телеметрии и баннеров записи/превью.
+  double _mapCompassTop(BuildContext context) {
+    final pad = MediaQuery.paddingOf(context).top;
+    // Ниже центрированного имени (~top 16 + ~28) и чипа телеметрии.
+    var top = 72.0;
+    if (!context.read<AuthProvider>().isFreeTier) {
+      top = math.max(top, 86.0);
+    }
+    if (SavedRouteMapPreview.instance.active) {
+      top = math.max(top, pad + 128);
+    }
+    if (_phoneRouteRecordingActive) {
+      top = math.max(
+        top,
+        pad + (SavedRouteMapPreview.instance.active ? 168 : 128),
+      );
+    }
+    return top;
   }
 
   Widget _buildThumbCameraControls({
@@ -7173,8 +7197,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         final auth = context.watch<AuthProvider>();
         final freeMapLocked = auth.isFreeTier;
         final fabBottom = _mapFabBottom(context);
-        // Тонкий композер как на главной (~56 с системным inset уже в fabBottom).
-        const composerReserve = 56.0;
+        // Высота пилюли композера (sys inset уже в fabBottom).
+        const composerReserve = 64.0;
         final mapFabReserve = fabBottom +
             composerReserve +
             (_mapToolsExpanded ? _mapFabColumnHeight + _kMapPlacesPanelGap : 8);
@@ -7472,13 +7496,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   },
                   child: _mapToolsExpanded
                       ? const SizedBox.shrink(key: ValueKey('nav_hidden'))
-                      : ConstrainedBox(
+                      : Align(
                           key: const ValueKey('nav_visible'),
-                          constraints: BoxConstraints(
-                            maxHeight: (constraints.maxHeight * 0.34)
-                                .clamp(120.0, 280.0),
-                          ),
-                          child: SingleChildScrollView(
+                          alignment: Alignment.bottomCenter,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              // Список адресов растёт вверх от композера.
+                              maxHeight: _mapRouteSuggestions.isNotEmpty
+                                  ? (constraints.maxHeight * 0.62)
+                                      .clamp(240.0, 520.0)
+                                  : (constraints.maxHeight * 0.34)
+                                      .clamp(120.0, 280.0),
+                            ),
                             child: MapNavDialog(
                               task: _navTask ??
                                   NavigationTask.waiting('Навигация'),
@@ -7523,7 +7552,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
             if (!_mapToolsExpanded)
               Positioned(
-                // Ниже шапки; справа — компас 3D слева внизу от шапки.
+                // Справа — не конфликтует с компасом слева.
                 top: MediaQuery.paddingOf(context).top +
                     (_telemetryPanelVisible ? 22 : 56),
                 right: 12,
@@ -7586,6 +7615,28 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
+                ),
+              ),
+
+            // Компас после баннеров в Stack — не перекрывается ими.
+            if (!_mapToolsExpanded &&
+                !_telemetryPanelVisible &&
+                mapSettings.show3d)
+              Positioned(
+                left: 12,
+                top: _mapCompassTop(context),
+                child: MapCompassButton(
+                  bearingOf: () => _manualCameraPose
+                      ? _manualBearingDeg
+                      : (_cameraBridge.currentBearing?.call() ?? 0),
+                  onResetNorth: () {
+                    if (_manualCameraPose) {
+                      setState(() => _manualBearingDeg = 0);
+                    }
+                    unawaited(
+                      _cameraBridge.resetNorth?.call() ?? Future.value(),
+                    );
+                  },
                 ),
               ),
 

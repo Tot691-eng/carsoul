@@ -299,38 +299,29 @@ class MapNavDialog extends StatelessWidget {
                     ),
                   ),
                 ],
-                if (suggestions.isNotEmpty &&
-                    !(music?.showPlayer ?? false)) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    'Куда именно?',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13.5,
-                      color: HubTheme.textOf(context),
-                    ),
+              ],
+              // Адреса — отдельный блок: остаются при свёрнутой карточке маршрута.
+              if (suggestions.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  'Куда именно? · ${suggestions.length}',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13.5,
+                    color: HubTheme.textOf(context),
                   ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final s in suggestions)
-                        _HubRouteChip(
-                          label: s,
-                          selected: false,
-                          onTap: onPickSuggestion == null
-                              ? null
-                              : () => onPickSuggestion!(s),
-                        ),
-                    ],
-                  ),
-                ],
+                ),
+                const SizedBox(height: 8),
+                _AddressSuggestionList(
+                  suggestions: suggestions,
+                  onPick: onPickSuggestion,
+                ),
               ],
               if (music != null &&
                   onMusicPlayPause != null &&
                   onMusicNext != null &&
-                  onMusicPrev != null)
+                  onMusicPrev != null &&
+                  suggestions.isEmpty)
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 260),
                   switchInCurve: Curves.easeOutCubic,
@@ -592,6 +583,78 @@ class _NavCarAvatarState extends State<_NavCarAvatar> {
           size: widget.size * 0.52,
           color: HubTheme.primary,
         ),
+      ),
+    );
+  }
+}
+
+/// Вертикальный список адресов — больше вариантов сразу, без узких чипов.
+class _AddressSuggestionList extends StatelessWidget {
+  const _AddressSuggestionList({
+    required this.suggestions,
+    this.onPick,
+  });
+
+  final List<String> suggestions;
+  final ValueChanged<String>? onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    // Показываем максимум вариантов сразу; лишнее — скролл внутри списка.
+    final maxH = (suggestions.length * 52.0).clamp(52.0, 420.0);
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxH),
+      child: ListView.separated(
+        shrinkWrap: true,
+        padding: EdgeInsets.zero,
+        physics: const ClampingScrollPhysics(),
+        itemCount: suggestions.length,
+        separatorBuilder: (_, __) => Divider(
+          height: 1,
+          thickness: 1,
+          color: HubTheme.hairlineOf(context),
+        ),
+        itemBuilder: (context, i) {
+          final s = suggestions[i];
+          return Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onPick == null ? null : () => onPick!(s),
+              borderRadius: BorderRadius.circular(10),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 11),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.place_outlined,
+                      size: 18,
+                      color: HubTheme.primary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        s,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              fontSize: 14,
+                              height: 1.25,
+                              fontWeight: FontWeight.w500,
+                              color: HubTheme.textOf(context),
+                            ),
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 20,
+                      color: HubTheme.mutedTextOf(context),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }
