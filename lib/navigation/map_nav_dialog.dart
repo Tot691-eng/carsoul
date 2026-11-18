@@ -683,7 +683,9 @@ class _AddressSuggestionList extends StatelessWidget {
       },
     );
     if (expand) return list;
-    final maxH = (suggestions.length * 52.0).clamp(52.0, 420.0);
+    // Высота ровно по числу строк (потолок — 5 ближайших снаружи).
+    final n = suggestions.length.clamp(1, 5);
+    final maxH = (n * 52.0).clamp(52.0, 260.0);
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: maxH),
       child: list,

@@ -366,6 +366,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool _mapCameraDetached = false;
   final TextEditingController _mapComposerController = TextEditingController();
   List<String> _mapRouteSuggestions = const [];
+  /// Максимум ближайших адресов в панели выбора (высота = по числу строк).
+  static const int _kMaxAddressSuggestions = 5;
   bool _mapVoiceListening = false;
   final SpeechToText _mapSpeech = SpeechToText();
   final GuidanceHold _guidanceHold = GuidanceHold();
@@ -4457,10 +4459,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
     if (matches.length > 1) {
       setState(() {
-        _mapRouteSuggestions =
-            matches.map((p) => _normalizePlaceName(p.name)).toList();
+        _mapRouteSuggestions = matches
+            .take(_kMaxAddressSuggestions)
+            .map((p) => _normalizePlaceName(p.name))
+            .toList();
         _geocodeCandidates = const [];
-        // Сворачиваем карточку маршрута — список адресов занимает высоту вверх.
+        // Список адресов — компактная панель по числу строк (≤5).
         _navDialogExpanded = false;
         _navTask ??= NavigationTask.waiting(q);
       });
@@ -4484,7 +4488,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       final results = await _geocoding().search(
         query: q,
         location: origin,
-        limit: nearestIntent ? 10 : 8,
+        // Сервер уже сортирует по distance; в UI показываем топ-5.
+        limit: 8,
       );
       if (!mounted) return;
       if (results.isEmpty) {
@@ -4499,7 +4504,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 'Адрес «$q» не найден. Уточни запрос или долго нажми точку на карте.',
           );
           _mapRouteSuggestions = _savedPlaces
-              .take(6)
+              .take(_kMaxAddressSuggestions)
               .map((p) => _normalizePlaceName(p.name))
               .toList();
         });
@@ -4533,10 +4538,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         );
         return;
       }
+      final top = results.take(_kMaxAddressSuggestions).toList();
       setState(() {
-        _geocodeCandidates = results;
+        _geocodeCandidates = top;
         _mapRouteSuggestions = [
-          for (final r in results) r.labelWithDistance,
+          for (final r in top) r.labelWithDistance,
         ];
         _navDialogExpanded = false;
         _navTask = NavigationTask.waiting(q).copyWith(
@@ -4555,7 +4561,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           errorMessage: e.message,
         );
         _mapRouteSuggestions = _savedPlaces
-            .take(6)
+            .take(_kMaxAddressSuggestions)
             .map((p) => _normalizePlaceName(p.name))
             .toList();
       });
@@ -7369,7 +7375,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       return _navChromeMeasuredH + _kOrbAbovePanelGap;
     }
     if (_mapRouteSuggestions.isNotEmpty) {
-      return (maxHeight * 0.72).clamp(280.0, 640.0);
+      // Fallback: шапка + до 5 строк (~52px), не на весь экран.
+      final n = _mapRouteSuggestions.length.clamp(1, _kMaxAddressSuggestions);
+      return (118.0 + n * 52.0) + _kOrbAbovePanelGap;
     }
     // Fallback до первого measure (тот же зазор _kOrbAbovePanelGap).
     final panel = _navDialogExpanded
@@ -7793,10 +7801,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               Positioned(
                 left: 12,
                 right: 12,
-                // Список адресов — от шапки вниз к композеру (максимум вариантов).
-                top: _mapRouteSuggestions.isNotEmpty
-                    ? MediaQuery.paddingOf(context).top + 52
-                    : null,
+                // Адреса и маршрут — снизу над композером; высота по контенту (≤5 строк).
                 bottom: fabBottom +
                     composerReserve +
                     (_musicPlayingInPanel ? 14 : 10),
@@ -7817,46 +7822,49 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   child: _mapToolsExpanded
                       ? const SizedBox.shrink(key: ValueKey('nav_hidden'))
                       : _mapRouteSuggestions.isNotEmpty
-                          ? _measureNavChrome(
-                              MapNavDialog(
-                                key: const ValueKey('nav_addresses'),
-                                task: _navTask ??
-                                    NavigationTask.waiting('Навигация'),
-                                carName: widget.car.nickname,
-                                carId: widget.car.id,
-                                expanded: _navDialogExpanded,
-                                fillAvailableHeight: true,
-                                routeConfirmed: _navRouteConfirmed,
-                                armedRouteIndex: _navRouteArmedIndex,
-                                divergenceWarning:
-                                    _phoneTrackerDivergenceWarning(),
-                                liveRemainingDistanceM: _navRemainingDistanceM,
-                                liveRemainingEtaSeconds: _navRemainingEtaS,
-                                music:
-                                    _musicPlayerVisible ? _nowPlaying : null,
-                                onMusicPlayPause: () => unawaited(
-                                  NowPlayingMediaService.instance.playPause(),
+                          ? Align(
+                              key: const ValueKey('nav_addresses'),
+                              alignment: Alignment.bottomCenter,
+                              child: _measureNavChrome(
+                                MapNavDialog(
+                                  task: _navTask ??
+                                      NavigationTask.waiting('Навигация'),
+                                  carName: widget.car.nickname,
+                                  carId: widget.car.id,
+                                  expanded: false,
+                                  fillAvailableHeight: false,
+                                  routeConfirmed: _navRouteConfirmed,
+                                  armedRouteIndex: _navRouteArmedIndex,
+                                  divergenceWarning:
+                                      _phoneTrackerDivergenceWarning(),
+                                  liveRemainingDistanceM:
+                                      _navRemainingDistanceM,
+                                  liveRemainingEtaSeconds: _navRemainingEtaS,
+                                  music: _musicPlayerVisible
+                                      ? _nowPlaying
+                                      : null,
+                                  onMusicPlayPause: () => unawaited(
+                                    NowPlayingMediaService.instance
+                                        .playPause(),
+                                  ),
+                                  onMusicNext: () => unawaited(
+                                    NowPlayingMediaService.instance
+                                        .skipNext(),
+                                  ),
+                                  onMusicPrev: () => unawaited(
+                                    NowPlayingMediaService.instance
+                                        .skipPrevious(),
+                                  ),
+                                  onToggleExpanded: () {},
+                                  onEndRoute: () =>
+                                      unawaited(_closeNavigationTask()),
+                                  onSelectRoute: (i) =>
+                                      unawaited(_onNavRouteChipTap(i)),
+                                  suggestions: _mapRouteSuggestions,
+                                  onPickSuggestion: (name) => unawaited(
+                                    _routeToSavedPlaceByName(name),
+                                  ),
                                 ),
-                                onMusicNext: () => unawaited(
-                                  NowPlayingMediaService.instance.skipNext(),
-                                ),
-                                onMusicPrev: () => unawaited(
-                                  NowPlayingMediaService.instance
-                                      .skipPrevious(),
-                                ),
-                                onToggleExpanded: () => setState(() {
-                                  _navDialogExpanded = !_navDialogExpanded;
-                                  if (_navDialogExpanded) {
-                                    _musicAutoCollapsedNav = true;
-                                  }
-                                }),
-                                onEndRoute: () =>
-                                    unawaited(_closeNavigationTask()),
-                                onSelectRoute: (i) =>
-                                    unawaited(_onNavRouteChipTap(i)),
-                                suggestions: _mapRouteSuggestions,
-                                onPickSuggestion: (name) =>
-                                    unawaited(_routeToSavedPlaceByName(name)),
                               ),
                             )
                           : Align(
