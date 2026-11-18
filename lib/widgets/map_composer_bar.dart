@@ -152,17 +152,11 @@ class _MapComposerBarState extends State<MapComposerBar> {
         ? <Widget>[voiceButton, focusButton, plusButton]
         : <Widget>[plusButton, focusButton, voiceButton];
 
-    // При открытом «+» оставляем вырез под колонку FAB (SOS не перекрывается).
-    final sideInset = widget.toolsExpanded ? 68.0 : 12.0;
+    // Ширина строки всегда полная — не сужаем при открытом «+».
     return Material(
       color: Colors.transparent,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          buttonsOnRight ? 12 : sideInset,
-          0,
-          buttonsOnRight ? sideInset : 12,
-          8 + bottom,
-        ),
+        padding: EdgeInsets.fromLTRB(12, 0, 12, 8 + bottom),
         child: Material(
           color: HubTheme.panelOf(context),
           borderRadius: BorderRadius.circular(28),

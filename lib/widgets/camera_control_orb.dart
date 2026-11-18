@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -66,10 +67,10 @@ class _CameraControlOrbState extends State<CameraControlOrb> {
   @override
   Widget build(BuildContext context) {
     final size = widget.size;
-    // Индикатор: tilt 0→1 → ближе к центру сверху; bearing крутит.
+    // Индикатор на «поверхности» шара: tilt → широта, bearing → долгота.
     final tiltNorm = (widget.tiltDeg / 85.0).clamp(0.0, 1.0);
     final br = widget.bearingDeg * math.pi / 180.0;
-    final radius = size * 0.28 * (0.35 + 0.65 * tiltNorm);
+    final radius = size * 0.30 * (0.28 + 0.72 * tiltNorm);
     final ind = Offset(math.sin(br) * radius, -math.cos(br) * radius);
 
     return Tooltip(
@@ -116,42 +117,97 @@ class _OrbPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final c = Offset(size.width / 2, size.height / 2);
-    final r = size.shortestSide / 2;
-    final glow = Paint()
-      ..color = HubTheme.primary.withValues(alpha: pressed ? 0.28 : 0.16)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10);
-    canvas.drawCircle(c, r * 0.92, glow);
+    final r = size.shortestSide / 2 - 1.5;
 
-    final fill = Paint()
-      ..shader = RadialGradient(
-        colors: [
-          Colors.white.withValues(alpha: 0.92),
-          HubTheme.primary.withValues(alpha: 0.18),
-          HubTheme.primary.withValues(alpha: 0.42),
+    // Мягкая тень под шаром — объём, не плоский диск.
+    final shadow = Paint()
+      ..color = Colors.black.withValues(alpha: pressed ? 0.28 : 0.18)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8);
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(c.dx, c.dy + r * 0.72),
+        width: r * 1.35,
+        height: r * 0.42,
+      ),
+      shadow,
+    );
+
+    // Основной шар: свет сверху-слева, затемнение снизу-справа.
+    final light = Offset(c.dx - r * 0.32, c.dy - r * 0.38);
+    final body = Paint()
+      ..shader = ui.Gradient.radial(
+        light,
+        r * 1.55,
+        [
+          const Color(0xFFFFFBFA),
+          Color.lerp(Colors.white, HubTheme.primary, 0.12)!,
+          Color.lerp(HubTheme.primary, const Color(0xFF5A1010), 0.35)!,
+          Color.lerp(HubTheme.primary, const Color(0xFF2A0808), 0.55)!,
         ],
-        stops: const [0.0, 0.55, 1.0],
-      ).createShader(Rect.fromCircle(center: c, radius: r));
-    canvas.drawCircle(c, r * 0.86, fill);
+        const [0.0, 0.28, 0.72, 1.0],
+      );
+    canvas.drawCircle(c, r, body);
 
-    final ring = Paint()
-      ..color = HubTheme.primary.withValues(alpha: 0.55)
+    // Вторичный объём: лёгкий обод по контуру.
+    final rim = Paint()
+      ..shader = ui.Gradient.radial(
+        c,
+        r,
+        [
+          Colors.white.withValues(alpha: 0.0),
+          Colors.white.withValues(alpha: 0.0),
+          Colors.black.withValues(alpha: 0.22),
+        ],
+        const [0.0, 0.78, 1.0],
+      );
+    canvas.drawCircle(c, r, rim);
+
+    // Зеркальный блик — маленькое пятно света на «передней» стороне.
+    final glossCenter = Offset(c.dx - r * 0.28, c.dy - r * 0.34);
+    final gloss = Paint()
+      ..shader = ui.Gradient.radial(
+        glossCenter,
+        r * 0.42,
+        [
+          Colors.white.withValues(alpha: pressed ? 0.95 : 0.88),
+          Colors.white.withValues(alpha: 0.35),
+          Colors.white.withValues(alpha: 0.0),
+        ],
+        const [0.0, 0.45, 1.0],
+      );
+    canvas.drawCircle(glossCenter, r * 0.42, gloss);
+
+    // Тонкое экваториальное кольцо — читается как сфера, не кнопка.
+    final equator = Paint()
+      ..color = Colors.white.withValues(alpha: 0.22)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.2;
-    canvas.drawCircle(c, r * 0.86, ring);
+      ..strokeWidth = 1.1;
+    canvas.drawOval(
+      Rect.fromCenter(center: c, width: r * 1.72, height: r * 0.55),
+      equator,
+    );
 
+    // Индикатор направления камеры на поверхности.
     final tip = c + indicator;
+    final tipR = 5.8;
+    canvas.drawCircle(
+      tip.translate(0.6, 0.8),
+      tipR,
+      Paint()..color = Colors.black.withValues(alpha: 0.25),
+    );
+    canvas.drawCircle(tip, tipR, Paint()..color = HubTheme.primary);
     canvas.drawCircle(
       tip,
-      5.5,
-      Paint()..color = HubTheme.primary,
+      tipR,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.9)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5,
     );
     canvas.drawCircle(
-      tip,
-      5.5,
-      Paint()
-        ..color = Colors.white.withValues(alpha: 0.85)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.4,
+      tip.translate(-1.4, -1.6),
+      1.6,
+      Paint()..color = Colors.white.withValues(alpha: 0.75),
     );
   }
 
