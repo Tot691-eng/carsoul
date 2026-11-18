@@ -4219,7 +4219,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         _mapRouteSuggestions =
             matches.map((p) => _normalizePlaceName(p.name)).toList();
         _geocodeCandidates = const [];
-        _navDialogExpanded = true;
+        // Сворачиваем карточку маршрута — список адресов занимает высоту вверх.
+        _navDialogExpanded = false;
         _navTask ??= NavigationTask.waiting(q);
       });
       return;
@@ -4296,6 +4297,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         _mapRouteSuggestions = [
           for (final r in results) r.labelWithDistance,
         ];
+        _navDialogExpanded = false;
         _navTask = NavigationTask.waiting(q).copyWith(
           phase: NavigationTaskPhase.waiting,
           clearError: true,
@@ -7081,7 +7083,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (_navTask == null && _mapRouteSuggestions.isEmpty) return 0;
     if (_mapToolsExpanded || _telemetryPanelVisible) return 0;
     if (_mapRouteSuggestions.isNotEmpty) {
-      return (maxHeight * 0.58).clamp(220.0, 480.0);
+      // Список адресов почти на весь экран над композером.
+      return (maxHeight * 0.72).clamp(280.0, 640.0);
     }
     if (_navDialogExpanded) {
       return (maxHeight * 0.34).clamp(120.0, 280.0);
@@ -7089,21 +7092,20 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     return 92.0;
   }
 
-  /// Верх компаса: ниже имени/телеметрии и баннеров записи/превью.
+  /// Верх компаса: стабильно слева под шапкой, ниже баннеров записи/превью.
   double _mapCompassTop(BuildContext context) {
     final pad = MediaQuery.paddingOf(context).top;
-    // Ниже центрированного имени (~top 16 + ~28) и чипа телеметрии.
-    var top = 72.0;
+    var top = pad + 56;
     if (!context.read<AuthProvider>().isFreeTier) {
-      top = math.max(top, 86.0);
+      top = math.max(top, pad + 78);
     }
     if (SavedRouteMapPreview.instance.active) {
-      top = math.max(top, pad + 128);
+      top = math.max(top, pad + 132);
     }
     if (_phoneRouteRecordingActive) {
       top = math.max(
         top,
-        pad + (SavedRouteMapPreview.instance.active ? 168 : 128),
+        pad + (SavedRouteMapPreview.instance.active ? 172 : 132),
       );
     }
     return top;
@@ -7473,12 +7475,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 ),
               ),
 
-            // Панель маршрута = ширина композера; скрывается, когда открыт «+».
+            // Панель маршрута / адресов; скрывается, когда открыт «+».
             if ((_navTask != null || _mapRouteSuggestions.isNotEmpty) &&
                 !_telemetryPanelVisible)
               Positioned(
                 left: 12,
                 right: 12,
+                // Список адресов — от шапки вниз к композеру (максимум вариантов).
+                top: _mapRouteSuggestions.isNotEmpty
+                    ? MediaQuery.paddingOf(context).top + 52
+                    : null,
                 bottom: fabBottom + composerReserve + 8,
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 280),
@@ -7496,24 +7502,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   },
                   child: _mapToolsExpanded
                       ? const SizedBox.shrink(key: ValueKey('nav_hidden'))
-                      : Align(
-                          key: const ValueKey('nav_visible'),
-                          alignment: Alignment.bottomCenter,
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              // Список адресов растёт вверх от композера.
-                              maxHeight: _mapRouteSuggestions.isNotEmpty
-                                  ? (constraints.maxHeight * 0.62)
-                                      .clamp(240.0, 520.0)
-                                  : (constraints.maxHeight * 0.34)
-                                      .clamp(120.0, 280.0),
-                            ),
-                            child: MapNavDialog(
+                      : _mapRouteSuggestions.isNotEmpty
+                          ? MapNavDialog(
+                              key: const ValueKey('nav_addresses'),
                               task: _navTask ??
                                   NavigationTask.waiting('Навигация'),
                               carName: widget.car.nickname,
                               carId: widget.car.id,
                               expanded: _navDialogExpanded,
+                              fillAvailableHeight: true,
                               routeConfirmed: _navRouteConfirmed,
                               armedRouteIndex: _navRouteArmedIndex,
                               divergenceWarning:
@@ -7532,7 +7529,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                               ),
                               onToggleExpanded: () => setState(() {
                                 _navDialogExpanded = !_navDialogExpanded;
-                                // Ручное раскрытие — больше не сворачиваем тиками музыки.
                                 if (_navDialogExpanded) {
                                   _musicAutoCollapsedNav = true;
                                 }
@@ -7544,9 +7540,60 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                               suggestions: _mapRouteSuggestions,
                               onPickSuggestion: (name) =>
                                   unawaited(_routeToSavedPlaceByName(name)),
+                            )
+                          : Align(
+                              key: const ValueKey('nav_route'),
+                              alignment: Alignment.bottomCenter,
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxHeight: (constraints.maxHeight * 0.34)
+                                      .clamp(120.0, 280.0),
+                                ),
+                                child: MapNavDialog(
+                                  task: _navTask ??
+                                      NavigationTask.waiting('Навигация'),
+                                  carName: widget.car.nickname,
+                                  carId: widget.car.id,
+                                  expanded: _navDialogExpanded,
+                                  routeConfirmed: _navRouteConfirmed,
+                                  armedRouteIndex: _navRouteArmedIndex,
+                                  divergenceWarning:
+                                      _phoneTrackerDivergenceWarning(),
+                                  liveRemainingDistanceM:
+                                      _navRemainingDistanceM,
+                                  liveRemainingEtaSeconds: _navRemainingEtaS,
+                                  music: _musicPlayerVisible
+                                      ? _nowPlaying
+                                      : null,
+                                  onMusicPlayPause: () => unawaited(
+                                    NowPlayingMediaService.instance
+                                        .playPause(),
+                                  ),
+                                  onMusicNext: () => unawaited(
+                                    NowPlayingMediaService.instance
+                                        .skipNext(),
+                                  ),
+                                  onMusicPrev: () => unawaited(
+                                    NowPlayingMediaService.instance
+                                        .skipPrevious(),
+                                  ),
+                                  onToggleExpanded: () => setState(() {
+                                    _navDialogExpanded = !_navDialogExpanded;
+                                    if (_navDialogExpanded) {
+                                      _musicAutoCollapsedNav = true;
+                                    }
+                                  }),
+                                  onEndRoute: () =>
+                                      unawaited(_closeNavigationTask()),
+                                  onSelectRoute: (i) =>
+                                      unawaited(_onNavRouteChipTap(i)),
+                                  suggestions: _mapRouteSuggestions,
+                                  onPickSuggestion: (name) => unawaited(
+                                    _routeToSavedPlaceByName(name),
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
                 ),
               ),
 
@@ -7615,28 +7662,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
-                ),
-              ),
-
-            // Компас после баннеров в Stack — не перекрывается ими.
-            if (!_mapToolsExpanded &&
-                !_telemetryPanelVisible &&
-                mapSettings.show3d)
-              Positioned(
-                left: 12,
-                top: _mapCompassTop(context),
-                child: MapCompassButton(
-                  bearingOf: () => _manualCameraPose
-                      ? _manualBearingDeg
-                      : (_cameraBridge.currentBearing?.call() ?? 0),
-                  onResetNorth: () {
-                    if (_manualCameraPose) {
-                      setState(() => _manualBearingDeg = 0);
-                    }
-                    unawaited(
-                      _cameraBridge.resetNorth?.call() ?? Future.value(),
-                    );
-                  },
                 ),
               ),
 
@@ -7783,6 +7808,34 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 ),
               ),
             ),
+
+            // Компас — самый верхний Flutter-слой (кроме композера), слева под шапкой.
+            // Нативный MapLibre-компас отключён: он периодически всплывал и клипался.
+            if (!_telemetryPanelVisible && mapSettings.show3d)
+              Positioned(
+                left: 12,
+                top: _mapCompassTop(context),
+                child: IgnorePointer(
+                  ignoring: _mapToolsExpanded,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 180),
+                    opacity: _mapToolsExpanded ? 0 : 1,
+                    child: MapCompassButton(
+                      bearingOf: () => _manualCameraPose
+                          ? _manualBearingDeg
+                          : (_cameraBridge.currentBearing?.call() ?? 0),
+                      onResetNorth: () {
+                        if (_manualCameraPose) {
+                          setState(() => _manualBearingDeg = 0);
+                        }
+                        unawaited(
+                          _cameraBridge.resetNorth?.call() ?? Future.value(),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
 
             // Строка ввода как на главной.
             if (!_telemetryPanelVisible)

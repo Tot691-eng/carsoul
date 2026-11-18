@@ -1036,10 +1036,14 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
             zoom: 16,
             tilt: DriveCamera.tiltDeg,
           ),
-          // Нативный компас отключён — Flutter-слой слева, без перекрытий баннерами.
+          // Нативный компас MapLibre периодически всплывает и клипается FAB/оверлеями.
+          // Полностью гасим + уводим за край; север — только Flutter MapCompassButton.
           compassEnabled: false,
-          logoViewMargins: const math.Point(8, 36),
-          attributionButtonPosition: ml.AttributionButtonPosition.bottomLeft,
+          compassViewPosition: ml.CompassViewPosition.topLeft,
+          compassViewMargins: const math.Point(-120, -120),
+          logoEnabled: false,
+          logoViewMargins: const math.Point(-80, -80),
+          attributionButtonPosition: ml.AttributionButtonPosition.bottomRight,
           attributionButtonMargins: const math.Point(8, 8),
           rotateGesturesEnabled: true,
           tiltGesturesEnabled: true,

@@ -35,6 +35,7 @@ class MapNavDialog extends StatelessWidget {
     this.onMusicPrev,
     this.liveRemainingDistanceM,
     this.liveRemainingEtaSeconds,
+    this.fillAvailableHeight = false,
   });
 
   final NavigationTask task;
@@ -67,6 +68,9 @@ class MapNavDialog extends StatelessWidget {
   final double? liveRemainingDistanceM;
   final int? liveRemainingEtaSeconds;
 
+  /// Растянуть панель на всю высоту родителя: список адресов занимает остаток вверх.
+  final bool fillAvailableHeight;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -74,6 +78,270 @@ class MapNavDialog extends StatelessWidget {
     final name = carName.trim().isEmpty ? 'CarSoul' : carName.trim();
     final body = _message(task);
     final radius = HubTheme.panelRadius;
+
+    final collapsedHint = suggestions.isNotEmpty
+        ? 'Выбери адрес · ${suggestions.length}'
+        : _collapsedLine(
+            task,
+            selected,
+            divergenceWarning: divergenceWarning,
+            liveRemainingDistanceM: liveRemainingDistanceM,
+            liveRemainingEtaSeconds: liveRemainingEtaSeconds,
+          );
+
+    final header = InkWell(
+      onTap: onToggleExpanded,
+      borderRadius: BorderRadius.circular(10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _NavCarAvatar(
+            carId: carId,
+            moodKey: moodKey.isEmpty ? 'calm' : moodKey,
+            size: 46,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: HubTheme.primary,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      expanded
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      color: HubTheme.mutedTextOf(context),
+                    ),
+                  ],
+                ),
+                if (!expanded) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    collapsedHint,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      height: 1.25,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: HubTheme.textOf(context),
+                    ),
+                  ),
+                ] else ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    body,
+                    maxLines: 6,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      height: 1.35,
+                      fontSize: 14.5,
+                      color: HubTheme.textOf(context),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final expandedRouteBody = <Widget>[
+      if (task.phase == NavigationTaskPhase.building) ...[
+        const SizedBox(height: 10),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: LinearProgressIndicator(
+            minHeight: 3,
+            color: HubTheme.primary,
+            backgroundColor: HubTheme.subtleFillOf(context),
+          ),
+        ),
+      ],
+      if (selected != null && task.phase == NavigationTaskPhase.ready) ...[
+        const SizedBox(height: 10),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${_etaLine(selected, liveSeconds: liveRemainingEtaSeconds)} · '
+                    '${_distanceLine(selected, liveMeters: liveRemainingDistanceM)}',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 16,
+                      color: HubTheme.textOf(context),
+                    ),
+                  ),
+                  if ((divergenceWarning ?? '').trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      divergenceWarning!.trim(),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: HubTheme.statusWarn,
+                        fontSize: 12,
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Выключить маршрут',
+              onPressed: onEndRoute,
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(
+                minWidth: 40,
+                minHeight: 40,
+              ),
+              icon: Icon(
+                Icons.close_rounded,
+                color: HubTheme.primary,
+                size: 26,
+              ),
+            ),
+          ],
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: (!routeConfirmed && task.routes.isNotEmpty)
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        if (task.routes.length == 1)
+                          _HubRouteChip(
+                            label: 'Поехали',
+                            selected: true,
+                            armed: armedRouteIndex == 0,
+                            onTap: onSelectRoute == null
+                                ? null
+                                : () => onSelectRoute!(0),
+                          )
+                        else
+                          for (var i = 0; i < task.routes.length; i++)
+                            _HubRouteChip(
+                              label: i == 0 ? 'Основной' : 'Альт. $i',
+                              selected: i == task.selectedRouteIndex,
+                              armed: armedRouteIndex == i,
+                              onTap: onSelectRoute == null
+                                  ? null
+                                  : () => onSelectRoute!(i),
+                            ),
+                      ],
+                    ),
+                    if (armedRouteIndex != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Нажми ещё раз, чтобы поехать этим путём.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: HubTheme.mutedTextOf(context),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ],
+                )
+              : const SizedBox.shrink(),
+        ),
+      ] else ...[
+        const SizedBox(height: 4),
+        Align(
+          alignment: Alignment.centerRight,
+          child: IconButton(
+            tooltip: 'Выключить маршрут',
+            onPressed: onEndRoute,
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              Icons.close_rounded,
+              color: HubTheme.primary,
+              size: 26,
+            ),
+          ),
+        ),
+      ],
+    ];
+
+    final suggestionHeader = suggestions.isEmpty
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.only(top: 10, bottom: 8),
+            child: Text(
+              'Куда именно? · ${suggestions.length}',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+                fontSize: 13.5,
+                color: HubTheme.textOf(context),
+              ),
+            ),
+          );
+
+    final musicBlock = (music != null &&
+            onMusicPlayPause != null &&
+            onMusicNext != null &&
+            onMusicPrev != null &&
+            suggestions.isEmpty)
+        ? AnimatedSwitcher(
+            duration: const Duration(milliseconds: 260),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            child: music!.showPlayer
+                ? MapMusicMiniPlayer(
+                    key: const ValueKey('music_on'),
+                    snapshot: music!,
+                    onPlayPause: onMusicPlayPause!,
+                    onNext: onMusicNext!,
+                    onPrev: onMusicPrev!,
+                  )
+                : const SizedBox.shrink(key: ValueKey('music_off')),
+          )
+        : const SizedBox.shrink();
+
+    final columnChildren = <Widget>[
+      header,
+      if (expanded) ...expandedRouteBody,
+      suggestionHeader,
+      if (suggestions.isNotEmpty)
+        if (fillAvailableHeight)
+          Expanded(
+            child: _AddressSuggestionList(
+              suggestions: suggestions,
+              onPick: onPickSuggestion,
+              expand: true,
+            ),
+          )
+        else
+          _AddressSuggestionList(
+            suggestions: suggestions,
+            onPick: onPickSuggestion,
+          ),
+      musicBlock,
+    ];
 
     return Material(
       color: HubTheme.panelOf(context),
@@ -88,255 +356,10 @@ class MapNavDialog extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
+            mainAxisSize:
+                fillAvailableHeight ? MainAxisSize.max : MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              InkWell(
-                onTap: onToggleExpanded,
-                borderRadius: BorderRadius.circular(10),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _NavCarAvatar(
-                      carId: carId,
-                      moodKey: moodKey.isEmpty ? 'calm' : moodKey,
-                      size: 46,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    color: HubTheme.primary,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 15,
-                                  ),
-                                ),
-                              ),
-                              Icon(
-                                expanded
-                                    ? Icons.keyboard_arrow_up_rounded
-                                    : Icons.keyboard_arrow_down_rounded,
-                                color: HubTheme.mutedTextOf(context),
-                              ),
-                            ],
-                          ),
-                          // Свёрнуто: всегда одна строка статуса маршрута (и при музыке).
-                          if (!expanded) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              _collapsedLine(
-                                task,
-                                selected,
-                                divergenceWarning: divergenceWarning,
-                                liveRemainingDistanceM: liveRemainingDistanceM,
-                                liveRemainingEtaSeconds: liveRemainingEtaSeconds,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                height: 1.25,
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                                color: HubTheme.textOf(context),
-                              ),
-                            ),
-                          ] else ...[
-                            const SizedBox(height: 6),
-                            Text(
-                              body,
-                              maxLines: 6,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                height: 1.35,
-                                fontSize: 14.5,
-                                color: HubTheme.textOf(context),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (expanded) ...[
-                if (task.phase == NavigationTaskPhase.building) ...[
-                  const SizedBox(height: 10),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(999),
-                    child: LinearProgressIndicator(
-                      minHeight: 3,
-                      color: HubTheme.primary,
-                      backgroundColor: HubTheme.subtleFillOf(context),
-                    ),
-                  ),
-                ],
-                if (selected != null &&
-                    task.phase == NavigationTaskPhase.ready) ...[
-                  const SizedBox(height: 10),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${_etaLine(selected, liveSeconds: liveRemainingEtaSeconds)} · '
-                              '${_distanceLine(selected, liveMeters: liveRemainingDistanceM)}',
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 16,
-                                color: HubTheme.textOf(context),
-                              ),
-                            ),
-                            if ((divergenceWarning ?? '').trim().isNotEmpty) ...[
-                              const SizedBox(height: 6),
-                              Text(
-                                divergenceWarning!.trim(),
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: HubTheme.statusWarn,
-                                  fontSize: 12,
-                                  height: 1.3,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Выключить маршрут',
-                        onPressed: onEndRoute,
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(
-                          minWidth: 40,
-                          minHeight: 40,
-                        ),
-                        icon: Icon(
-                          Icons.close_rounded,
-                          color: HubTheme.primary,
-                          size: 26,
-                        ),
-                      ),
-                    ],
-                  ),
-                  AnimatedSize(
-                    duration: const Duration(milliseconds: 280),
-                    curve: Curves.easeOutCubic,
-                    alignment: Alignment.topCenter,
-                    child: (!routeConfirmed && task.routes.isNotEmpty)
-                        ? Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              const SizedBox(height: 10),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  if (task.routes.length == 1)
-                                    _HubRouteChip(
-                                      label: 'Поехали',
-                                      selected: true,
-                                      armed: armedRouteIndex == 0,
-                                      onTap: onSelectRoute == null
-                                          ? null
-                                          : () => onSelectRoute!(0),
-                                    )
-                                  else
-                                    for (var i = 0;
-                                        i < task.routes.length;
-                                        i++)
-                                      _HubRouteChip(
-                                        label: i == 0
-                                            ? 'Основной'
-                                            : 'Альт. $i',
-                                        selected:
-                                            i == task.selectedRouteIndex,
-                                        armed: armedRouteIndex == i,
-                                        onTap: onSelectRoute == null
-                                            ? null
-                                            : () => onSelectRoute!(i),
-                                      ),
-                                ],
-                              ),
-                              if (armedRouteIndex != null) ...[
-                                const SizedBox(height: 6),
-                                Text(
-                                  'Нажми ещё раз, чтобы поехать этим путём.',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: HubTheme.mutedTextOf(context),
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                ] else ...[
-                  const SizedBox(height: 4),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: IconButton(
-                      tooltip: 'Выключить маршрут',
-                      onPressed: onEndRoute,
-                      visualDensity: VisualDensity.compact,
-                      icon: Icon(
-                        Icons.close_rounded,
-                        color: HubTheme.primary,
-                        size: 26,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-              // Адреса — отдельный блок: остаются при свёрнутой карточке маршрута.
-              if (suggestions.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(
-                  'Куда именно? · ${suggestions.length}',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13.5,
-                    color: HubTheme.textOf(context),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                _AddressSuggestionList(
-                  suggestions: suggestions,
-                  onPick: onPickSuggestion,
-                ),
-              ],
-              if (music != null &&
-                  onMusicPlayPause != null &&
-                  onMusicNext != null &&
-                  onMusicPrev != null &&
-                  suggestions.isEmpty)
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 260),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  child: music!.showPlayer
-                      ? MapMusicMiniPlayer(
-                          key: const ValueKey('music_on'),
-                          snapshot: music!,
-                          onPlayPause: onMusicPlayPause!,
-                          onNext: onMusicNext!,
-                          onPrev: onMusicPrev!,
-                        )
-                      : const SizedBox.shrink(key: ValueKey('music_off')),
-                ),
-            ],
+            children: columnChildren,
           ),
         ),
       ),
@@ -588,74 +611,77 @@ class _NavCarAvatarState extends State<_NavCarAvatar> {
   }
 }
 
-/// Вертикальный список адресов — больше вариантов сразу, без узких чипов.
+/// Вертикальный список адресов — без узких чипов; expand = на всю высоту панели.
 class _AddressSuggestionList extends StatelessWidget {
   const _AddressSuggestionList({
     required this.suggestions,
     this.onPick,
+    this.expand = false,
   });
 
   final List<String> suggestions;
   final ValueChanged<String>? onPick;
+  final bool expand;
 
   @override
   Widget build(BuildContext context) {
-    // Показываем максимум вариантов сразу; лишнее — скролл внутри списка.
+    final list = ListView.separated(
+      shrinkWrap: !expand,
+      padding: EdgeInsets.zero,
+      physics: const ClampingScrollPhysics(),
+      itemCount: suggestions.length,
+      separatorBuilder: (_, __) => Divider(
+        height: 1,
+        thickness: 1,
+        color: HubTheme.hairlineOf(context),
+      ),
+      itemBuilder: (context, i) {
+        final s = suggestions[i];
+        return Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onPick == null ? null : () => onPick!(s),
+            borderRadius: BorderRadius.circular(10),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 11),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.place_outlined,
+                    size: 18,
+                    color: HubTheme.primary,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      s,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            fontSize: 14,
+                            height: 1.25,
+                            fontWeight: FontWeight.w500,
+                            color: HubTheme.textOf(context),
+                          ),
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 20,
+                    color: HubTheme.mutedTextOf(context),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    if (expand) return list;
     final maxH = (suggestions.length * 52.0).clamp(52.0, 420.0);
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: maxH),
-      child: ListView.separated(
-        shrinkWrap: true,
-        padding: EdgeInsets.zero,
-        physics: const ClampingScrollPhysics(),
-        itemCount: suggestions.length,
-        separatorBuilder: (_, __) => Divider(
-          height: 1,
-          thickness: 1,
-          color: HubTheme.hairlineOf(context),
-        ),
-        itemBuilder: (context, i) {
-          final s = suggestions[i];
-          return Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: onPick == null ? null : () => onPick!(s),
-              borderRadius: BorderRadius.circular(10),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 11),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.place_outlined,
-                      size: 18,
-                      color: HubTheme.primary,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        s,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              fontSize: 14,
-                              height: 1.25,
-                              fontWeight: FontWeight.w500,
-                              color: HubTheme.textOf(context),
-                            ),
-                      ),
-                    ),
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      size: 20,
-                      color: HubTheme.mutedTextOf(context),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
+      child: list,
     );
   }
 }
