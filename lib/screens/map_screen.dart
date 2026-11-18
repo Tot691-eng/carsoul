@@ -3035,13 +3035,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _lastNavMotionTrimCell = -1;
       return;
     }
+    RouteTrafficColors.resetProgress();
     _navMotion.setRoute([
       for (final p in sel.geometry) (lat: p.lat, lon: p.lon),
     ]);
     _navMotion.start();
     final phone = PhoneFixSource.instance.fix;
     if (phone != null) _navMotion.onPhoneGps(phone);
-    _lastNavMotionTrimCell = _navMotion.trimCell;
+    _lastNavMotionTrimCell = -1;
     _refreshNavRemainingStats();
     // Системный слой «я» не конкурирует со стрелкой навигации.
     unawaited(_releaseForegroundGps());
@@ -3216,14 +3217,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           distanceFilter: 0,
         ),
       );
+      final spd = pos.speed >= 0 ? pos.speed : 0.0;
       final fix = GeoFix(
         lat: pos.latitude,
         lon: pos.longitude,
         at: DateTime.now().toUtc(),
         source: PositionSourceKind.phone,
         accuracyM: pos.accuracy,
-        speedMps: pos.speed >= 0 ? pos.speed : null,
-        courseDeg: pos.heading >= 0 ? pos.heading : null,
+        speedMps: spd,
+        courseDeg: (pos.heading >= 0 && spd >= 1.2) ? pos.heading : null,
       );
       PhoneFixSource.instance.seed(fix);
       return fix;

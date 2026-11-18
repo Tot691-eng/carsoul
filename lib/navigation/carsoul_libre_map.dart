@@ -230,11 +230,15 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
       oldWidget.navigationMotion?.removeListener(_onNavMotion);
       widget.navigationMotion?.addListener(_onNavMotion);
     }
-    if (oldWidget.navigationPlan != widget.navigationPlan) {
+    final planChanged = RouteTrafficColors.fingerprint(oldWidget.navigationPlan) !=
+        RouteTrafficColors.fingerprint(widget.navigationPlan);
+    if (planChanged) {
+      // Сброс gate по progress — иначе смена альтернативы не перерисовывает ленту.
+      _lastRibbonProgressM = -1;
       if (widget.navigationPlan == null) {
         unawaited(_clearNavRibbon());
       } else {
-        unawaited(_syncNavRibbonLive());
+        unawaited(_syncNavRibbonLive(force: true));
       }
     }
     final focusAsked = widget.followEpoch != oldWidget.followEpoch;
@@ -321,7 +325,7 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     _lastRibbonProgressM = -1;
   }
 
-  Future<void> _syncNavRibbonLive() async {
+  Future<void> _syncNavRibbonLive({bool force = false}) async {
     final c = _controller;
     final plan = widget.navigationPlan;
     final motion = widget.navigationMotion;
@@ -334,7 +338,8 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     if (fix == null) return;
     final progress = motion.progressMeters;
     // Не чаще ~0.4 м — иначе flood updateLine.
-    if (_lastRibbonProgressM >= 0 &&
+    if (!force &&
+        _lastRibbonProgressM >= 0 &&
         (progress - _lastRibbonProgressM).abs() < 0.4 &&
         _navRibbonLines.isNotEmpty) {
       return;
@@ -808,11 +813,16 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     }
     final lat = snap ? guide.lat : (_dispLat ?? guide.lat);
     final lon = snap ? guide.lon : (_dispLon ?? guide.lon);
-    final autoBearing = _resolveBearing(
-      lat: lat,
-      lon: lon,
-      courseDeg: guide.courseDeg,
-    );
+    // Во время навигации камера и стрелка — один курс с ленты (motion),
+    // иначе chase и iconRotate расходятся → визуально «еду задом».
+    final autoBearing = (widget.navigationMotion?.hasPose == true &&
+            (_dispBearing ?? guide.courseDeg) != null)
+        ? (_dispBearing ?? guide.courseDeg)!
+        : _resolveBearing(
+            lat: lat,
+            lon: lon,
+            courseDeg: guide.courseDeg,
+          );
     // Ручной orb: не перебиваем bearing/tilt авто-follow (кроме snap).
     final bearing = (!snap && widget.manualBearingDeg != null)
         ? widget.manualBearingDeg!

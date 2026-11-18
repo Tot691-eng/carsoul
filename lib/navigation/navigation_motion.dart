@@ -102,14 +102,18 @@ class NavigationMotion extends ChangeNotifier {
       return;
     }
 
+    final gpsSpeed0 = (phone.speedMps ?? 0).clamp(0.0, 55.0);
+    // Курс GPS надёжен только на ходу — иначе не фильтруем сегменты.
+    final courseForMatch =
+        (phone.courseDeg != null && gpsSpeed0 >= 1.0) ? phone.courseDeg : null;
     final match = _match(
       lat: phone.lat,
       lon: phone.lon,
-      courseDeg: phone.courseDeg,
+      courseDeg: courseForMatch,
       accuracyM: phone.accuracyM,
     );
     _lastGpsAt = phone.at;
-    final gpsSpeed = (phone.speedMps ?? 0).clamp(0.0, 55.0);
+    final gpsSpeed = gpsSpeed0;
 
     if (!match.ok) {
       _offRoute = true;

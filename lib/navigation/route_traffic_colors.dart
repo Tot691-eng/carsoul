@@ -736,9 +736,25 @@ class RouteTrafficColors {
   /// Отпечаток для кэша map objects: цвета и число кусков.
   static String fingerprint(RoutePlan? plan) {
     if (plan == null) return '0';
-    final b = StringBuffer('${plan.trafficSegments.length}:');
+    // Геометрия обязательна: иначе альтернативы с похожими пробками
+    // делят один _prep и лента «не переключается».
+    final b = StringBuffer(
+      '${plan.distanceM.toStringAsFixed(1)}:${plan.geometry.length}:',
+    );
+    if (plan.geometry.isNotEmpty) {
+      final a = plan.geometry.first;
+      final z = plan.geometry[plan.geometry.length ~/ 2];
+      final e = plan.geometry.last;
+      b.write(
+        '${a.lat.toStringAsFixed(5)},${a.lon.toStringAsFixed(5)};'
+        '${z.lat.toStringAsFixed(5)},${z.lon.toStringAsFixed(5)};'
+        '${e.lat.toStringAsFixed(5)},${e.lon.toStringAsFixed(5)};',
+      );
+    }
+    b.write('${plan.trafficSegments.length}:');
     for (final s in plan.trafficSegments.take(40)) {
-      b.write('${s.level[0]}${s.geometry.length},');
+      final lvl = s.level.isEmpty ? '?' : s.level[0];
+      b.write('$lvl${s.geometry.length},');
     }
     return b.toString();
   }

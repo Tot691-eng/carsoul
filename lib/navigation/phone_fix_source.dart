@@ -89,14 +89,19 @@ class PhoneFixSource extends ChangeNotifier {
         ),
       ).listen((pos) {
         if (pos.accuracy > 50) return;
-        final course = pos.heading >= 0 ? pos.heading : null;
+        final speed = pos.speed < 0 ? 0.0 : pos.speed;
+        // Курс GPS на месте/ползком ненадёжен (часто 0 «заглушка») —
+        // без него map-match не штрафует сегменты «против шерсти».
+        final heading = pos.heading;
+        final course =
+            (heading >= 0 && speed >= 1.2) ? heading : null;
         _own = GeoFix(
           lat: pos.latitude,
           lon: pos.longitude,
           at: pos.timestamp.toUtc(),
           source: PositionSourceKind.phone,
           accuracyM: pos.accuracy,
-          speedMps: pos.speed < 0 ? 0 : pos.speed,
+          speedMps: speed,
           courseDeg: course,
         );
         notifyListeners();
