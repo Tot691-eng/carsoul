@@ -7049,7 +7049,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   /// Оценка высоты панели маршрута — чтобы zoom/orb сидели над ней.
-  double _navInfoPanelHeight(double maxHeight) {
+  double _navInfoReserveHeight(double maxHeight) {
     if (_navTask == null && _mapRouteSuggestions.isEmpty) return 0;
     if (_mapToolsExpanded || _telemetryPanelVisible) return 0;
     if (_navDialogExpanded) {
