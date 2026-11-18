@@ -374,12 +374,12 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     try {
       do {
         _navRibbonAgain = false;
-        // trim по displayFix (та же точка, что стрелка), не по метрам
-        // сглаженной prep-геометрии — иначе лента отстаёт/уплывает.
+        // fraction motion + pin displayFix: лента без хвоста, старт у стрелки.
         final segments = RouteTrafficColors.coloredSegments(
           plan,
-          trimLat: fix.lat,
-          trimLon: fix.lon,
+          trimFraction: motion.progressFraction,
+          pinStartLat: fix.lat,
+          pinStartLon: fix.lon,
           softBlends: true,
           smoothIterations: 1,
           blendSteps: 12,

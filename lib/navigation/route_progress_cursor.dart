@@ -19,14 +19,21 @@ class RouteProgressCursor {
     required double lat,
     required double lon,
     double maxSnapM = 90,
+    bool rubberBand = false,
   }) {
     final detail = RouteRemaining.trimDetail(
       geometry: geometry,
       lat: lat,
       lon: lon,
       maxSnapM: maxSnapM,
+      rubberBand: rubberBand,
     );
     if (!detail.snapped) {
+      // Без snap не восстанавливаем весь маршрут позади — держим прошлый хвост.
+      final prev = _lastPoints;
+      if (prev != null && prev.length >= 2) {
+        return prev;
+      }
       _lastPoints = detail.points;
       return detail.points;
     }
@@ -37,12 +44,8 @@ class RouteProgressCursor {
       if (wentBack) {
         final prev = _lastPoints;
         if (prev != null && prev.length >= 2) {
-          final kept = <({double lat, double lon})>[
-            (lat: lat, lon: lon),
-            ...prev.skip(1),
-          ];
-          _lastPoints = kept;
-          return kept;
+          // Не вставляем сырую точку «сбоку» — оставляем прежний progress.
+          return prev;
         }
       }
     }

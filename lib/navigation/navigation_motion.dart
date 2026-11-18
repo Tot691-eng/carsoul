@@ -8,10 +8,10 @@ import 'vehicle_position.dart';
 
 /// Плавное ведение по маршруту: GPS телефона → map-match → интерполяция.
 ///
-/// Три процесса разделены:
-/// - GPS только обновляет цель на ленте;
-/// - кадры двигают display-позу вдоль геометрии;
-/// - trim/пробки снаружи читают [displayFix], не сырой GPS.
+/// Разделение источников:
+/// - [rawGpsFix] — фактический GPS (off-route, reroute, accuracy);
+/// - [displayFix] / [progressMeters] — только визуал и trim ленты;
+/// - кадры двигают display вдоль геометрии между GPS-пакетами.
 class NavigationMotion extends ChangeNotifier {
   NavigationMotion();
 
@@ -29,20 +29,37 @@ class NavigationMotion extends ChangeNotifier {
   bool _running = false;
   bool _hasPose = false;
 
-  /// Ячейка прогресса (~1 м) — UI-trim ближе к кадру стрелки.
+  /// Ячейка для лёгких UI-тиков маркера (~1.5 м вдоль ленты).
   int _trimCell = -1;
-  static const double trimCellMeters = 1;
+  static const double trimCellMeters = 1.5;
+
+  /// Более грубая ячейка для пересборки polyline на Yandex (~8 м).
+  static const double routeTrimCellMeters = 8;
 
   GeoFix? _displayFix;
+  GeoFix? _rawGpsFix;
   int? _frameCallbackId;
 
+  /// Визуальная поза на ленте (не сырой GPS).
   GeoFix? get displayFix => _displayFix;
+
+  /// Последний фактический GPS — для отклонения / reroute, не для маркера.
+  GeoFix? get rawGpsFix => _rawGpsFix;
+
   bool get offRoute => _offRoute;
   bool get hasPose => _hasPose;
   double get progressMeters => _displayM;
   double get routeLengthMeters => _routeLen;
   int get trimCell => _trimCell;
+  int get routeTrimCell =>
+      _routeLen <= 0 ? -1 : (_displayM / routeTrimCellMeters).floor();
   bool get isRunning => _running;
+
+  /// Доля пути 0..1 по сырой геометрии motion (для clip сглаженной ленты).
+  double get progressFraction {
+    if (_routeLen <= 1) return 0;
+    return (_displayM / _routeLen).clamp(0.0, 1.0);
+  }
 
   void setRoute(List<({double lat, double lon})> geometry) {
     _route = List.of(geometry);
@@ -53,6 +70,7 @@ class NavigationMotion extends ChangeNotifier {
     _offRoute = false;
     _hasPose = false;
     _displayFix = null;
+    _rawGpsFix = null;
     _trimCell = -1;
     _lastGpsAt = null;
     notifyListeners();
@@ -69,6 +87,7 @@ class NavigationMotion extends ChangeNotifier {
     _offRoute = false;
     _hasPose = false;
     _displayFix = null;
+    _rawGpsFix = null;
     _trimCell = -1;
     _lastGpsAt = null;
     notifyListeners();
@@ -92,7 +111,9 @@ class NavigationMotion extends ChangeNotifier {
 
   /// Сырой GPS телефона (единственный вход координат при активной навигации).
   void onPhoneGps(GeoFix phone) {
+    _rawGpsFix = phone;
     if (_route.length < 2) {
+      // Без маршрута визуал = GPS (интерполировать некуда).
       _displayFix = phone;
       _hasPose = true;
       _lastGpsAt = phone.at;
@@ -112,12 +133,13 @@ class NavigationMotion extends ChangeNotifier {
       courseDeg: courseForMatch,
       accuracyM: phone.accuracyM,
     );
+    final prevGpsAt = _lastGpsAt;
     _lastGpsAt = phone.at;
     final gpsSpeed = gpsSpeed0;
 
     if (!match.ok) {
       _offRoute = true;
-      // Не прыгаем к трекеру / сырой точке — держим last on-route pose.
+      // Не прыгаем к сырой точке — держим last on-route display.
       if (gpsSpeed < 0.6) _speedMps = 0;
       notifyListeners();
       return;
@@ -125,21 +147,24 @@ class NavigationMotion extends ChangeNotifier {
 
     _offRoute = false;
     // Монотонный прогресс: не откатываем цель назад из‑за шума GPS.
-    final floor = (_displayM - 8).clamp(0.0, _routeLen);
+    final floor = (_displayM - 6).clamp(0.0, _routeLen);
     _targetM = math.max(floor, match.progressM);
 
-    // Скорость: смесь GPS и оценки по приращению прогресса.
-    final prevAt = _displayFix?.at;
-    if (prevAt != null) {
-      final dt = phone.at.difference(prevAt).inMilliseconds / 1000.0;
-      if (dt > 0.2 && dt < 8) {
-        final along = ((_targetM - _displayM) / dt).clamp(0.0, 45.0);
-        _speedMps = (gpsSpeed * 0.55 + along * 0.45).clamp(0.0, 50.0);
+    // Остановка / дрейф: не разгоняем display.
+    if (gpsSpeed < 0.45 && (_targetM - _displayM).abs() < 4) {
+      _speedMps = 0;
+      _targetM = math.max(_displayM, math.min(_targetM, _displayM + 1.5));
+    } else {
+      final dt = prevGpsAt == null
+          ? 0.0
+          : phone.at.difference(prevGpsAt).inMilliseconds / 1000.0;
+      final gap = (_targetM - _displayM).clamp(0.0, 80.0);
+      if (dt > 0.15 && dt < 8) {
+        final along = (gap / dt).clamp(0.0, 45.0);
+        _speedMps = (gpsSpeed * 0.6 + along * 0.4).clamp(0.0, 50.0);
       } else {
         _speedMps = gpsSpeed;
       }
-    } else {
-      _speedMps = gpsSpeed;
     }
 
     if (!_hasPose) {
@@ -147,7 +172,7 @@ class NavigationMotion extends ChangeNotifier {
       _publishPose(at: phone.at, snapBearing: match.bearingDeg);
     } else {
       // Heading с ленты приоритетнее шумного GPS course.
-      _bearing = _blendBearing(_bearing, match.bearingDeg, 0.35);
+      _bearing = _blendBearing(_bearing, match.bearingDeg, 0.28);
       notifyListeners();
     }
   }
@@ -183,17 +208,18 @@ class NavigationMotion extends ChangeNotifier {
       return;
     }
 
-    // Догоняем цель на ленте + лёгкий dead-reckoning вперёд по курсу.
+    // Догоняем цель на ленте + лёгкий dead-reckoning (не телепорт).
     var next = _displayM;
-    if (_targetM > _displayM) {
+    if (_targetM > _displayM + 0.02) {
       final gap = _targetM - _displayM;
-      // Не прыгаем: догоняем за ~0.45–0.9 с в зависимости от разрыва.
-      final catchUp = (gap / 0.55).clamp(_speedMps * 0.6, math.max(_speedMps, 2.0) * 1.8);
+      // Плавный catch-up ~0.7–1.1 с; потолок по скорости чтобы не «выстреливать».
+      final base = math.max(_speedMps, 1.2);
+      final catchUp = (gap / 0.85).clamp(base * 0.55, base * 1.55);
       next += catchUp * dt;
       if (next > _targetM) next = _targetM;
-    } else if (!stale && _speedMps > 0.4 && !_offRoute) {
-      // Между GPS — ползём вдоль ленты с текущей скоростью (не бесконечно).
-      final lead = (_targetM + _speedMps * 0.35) - _displayM;
+    } else if (!stale && _speedMps > 0.35 && !_offRoute) {
+      // Между GPS — ползём вдоль ленты с текущей скоростью (короткий lead).
+      final lead = (_targetM + _speedMps * 0.28) - _displayM;
       if (lead > 0) {
         next += math.min(_speedMps * dt, lead);
       }
@@ -201,16 +227,16 @@ class NavigationMotion extends ChangeNotifier {
 
     if (stale) {
       // Без свежего GPS не уезжаем далеко вперёд от цели.
-      next = math.min(next, _targetM + 1.5);
-      _speedMps = math.max(0, _speedMps - 2.5 * dt);
+      next = math.min(next, _targetM + 1.0);
+      _speedMps = math.max(0, _speedMps - 3.0 * dt);
     }
 
     next = next.clamp(0.0, _routeLen);
-    if ((next - _displayM).abs() < 0.01 && _speedMps < 0.15) return;
+    if ((next - _displayM).abs() < 0.015 && _speedMps < 0.12) return;
 
     _displayM = next;
     final along = _pointAt(_displayM);
-    _bearing = _blendBearing(_bearing, along.bearing, 0.2);
+    _bearing = _blendBearing(_bearing, along.bearing, 0.18);
     _publishPose(at: DateTime.now().toUtc(), snapBearing: along.bearing);
   }
 
@@ -230,6 +256,12 @@ class NavigationMotion extends ChangeNotifier {
     final cell = (_displayM / trimCellMeters).floor();
     _trimCell = cell;
     notifyListeners();
+  }
+
+  /// Тестовый шаг интерполяции без SchedulerBinding.
+  @visibleForTesting
+  void debugAdvanceForTest(Duration elapsed) {
+    _onFrame(elapsed);
   }
 
   /// Оставшиеся метры по кешированной длине маршрута.

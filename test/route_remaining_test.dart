@@ -19,7 +19,7 @@ void main() {
     expect(left.length, lessThan(geom.length));
   });
 
-  test('trim leaves full geometry when far from the line', () {
+  test('trim without rubberBand keeps geometry (no restored tail)', () {
     final geom = <({double lat, double lon})>[
       (lat: 55.7500, lon: 37.6000),
       (lat: 55.7520, lon: 37.6000),
@@ -29,8 +29,24 @@ void main() {
       lat: 55.7500,
       lon: 37.6200,
       maxSnapM: 90,
+      rubberBand: false,
     );
-    // Далеко от ленты — резинка: точка машины + полная геометрия.
+    expect(left.length, geom.length);
+    expect(left.first.lon, closeTo(37.6000, 1e-6));
+  });
+
+  test('trim with rubberBand prepends vehicle when far', () {
+    final geom = <({double lat, double lon})>[
+      (lat: 55.7500, lon: 37.6000),
+      (lat: 55.7520, lon: 37.6000),
+    ];
+    final left = RouteRemaining.trim(
+      geometry: geom,
+      lat: 55.7500,
+      lon: 37.6200,
+      maxSnapM: 90,
+      rubberBand: true,
+    );
     expect(left.length, geom.length + 1);
     expect(left.first.lon, closeTo(37.6200, 1e-6));
   });

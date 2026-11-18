@@ -60,13 +60,24 @@ class RouteTrafficColors {
   /// Сегменты для отрисовки; соседние одного цвета склеиваются.
   /// Сглаживание + softBlends кэшируются в [_prep] — GPS/trim их не пересчитывает.
   /// [softBlends] — ступенчатый lerp на стыке цветов (один раз при смене маршрута/пробок).
+  ///
+  /// Предпочтительный trim при навигации: [trimFraction] (доля пути motion) +
+  /// [pinStartLat]/[pinStartLon] (= displayFix), чтобы лента начиналась у стрелки
+  /// и не оставляла хвост из‑за расхождения Chaikin vs сырой геометрии.
   static List<({List<({double lat, double lon})> points, Color color})>
       coloredSegments(
     RoutePlan plan, {
     double? trimLat,
     double? trimLon,
-    /// Обрезать по прогрессу стрелки (метры) — синхронно с NavigationMotion.
+    /// Обрезать по прогрессу стрелки (метры на сырой геометрии) — устаревший путь.
     double? trimProgressM,
+    /// Длина сырого маршрута motion; вместе с [trimProgressM] даёт долю.
+    double? trimRouteLengthM,
+    /// Доля 0..1 вдоль маршрута (из NavigationMotion.progressFraction).
+    double? trimFraction,
+    /// Принудительный старт оставшейся ленты (= визуальная поза).
+    double? pinStartLat,
+    double? pinStartLon,
     bool softBlends = false,
     int smoothIterations = 0,
     int blendSteps = 8,
@@ -105,18 +116,109 @@ class RouteTrafficColors {
 
     final List<({List<({double lat, double lon})> points, Color color})>
         clipped;
-    if (trimProgressM != null) {
+    final fraction = trimFraction ??
+        ((trimProgressM != null &&
+                trimRouteLengthM != null &&
+                trimRouteLengthM > 1)
+            ? (trimProgressM / trimRouteLengthM).clamp(0.0, 1.0)
+            : null);
+    if (fraction != null) {
+      clipped = _clipByFraction(_prep, fraction: fraction);
+    } else if (trimProgressM != null) {
       clipped = _clipByProgressM(_prep, progressM: trimProgressM);
     } else if (trimLat != null && trimLon != null) {
-      clipped = _clipByVehicle(_prep, trimLat: trimLat, trimLon: trimLon);
+      clipped = _clipByVehicle(
+        _prep,
+        trimLat: trimLat,
+        trimLon: trimLon,
+        rubberBand: false,
+      );
     } else {
       clipped = _prep;
     }
 
+    final pinned = (pinStartLat != null &&
+            pinStartLon != null &&
+            pinStartLat.isFinite &&
+            pinStartLon.isFinite)
+        ? _pinStart(clipped, pinStartLat, pinStartLon)
+        : clipped;
+
     // После trim НЕ coalesceShort: короткие ступени softBlends (~stepM)
     // иначе сливаются в один цвет и градиент пробок пропадает.
     // Только стыковка концов соседних кусков.
-    return stitchEndpoints(clipped);
+    return stitchEndpoints(pinned);
+  }
+
+  /// Старт оставшейся ленты = поза стрелки (без щели и без хвоста позади).
+  static List<({List<({double lat, double lon})> points, Color color})>
+      _pinStart(
+    List<({List<({double lat, double lon})> points, Color color})> pieces,
+    double lat,
+    double lon,
+  ) {
+    if (pieces.isEmpty) return pieces;
+    final first = pieces.first;
+    if (first.points.isEmpty) return pieces;
+    final pts = List<({double lat, double lon})>.of(first.points);
+    pts[0] = (lat: lat, lon: lon);
+    // Убрать дубль, если вторая точка почти совпала со стартом.
+    if (pts.length >= 2 &&
+        (pts[1].lat - lat).abs() < 1e-7 &&
+        (pts[1].lon - lon).abs() < 1e-7) {
+      pts.removeAt(1);
+    }
+    if (pts.length < 2) {
+      if (pieces.length >= 2) {
+        return [
+          (
+            points: [pts.first, pieces[1].points.first],
+            color: first.color,
+          ),
+          ...pieces.skip(1),
+        ];
+      }
+      return pieces;
+    }
+    return [
+      (points: pts, color: first.color),
+      ...pieces.skip(1),
+    ];
+  }
+
+  /// Обрезка по доле длины сглаженной склейки (согласовано с motion fraction).
+  static List<({List<({double lat, double lon})> points, Color color})>
+      _clipByFraction(
+    List<({List<({double lat, double lon})> points, Color color})> pieces, {
+    required double fraction,
+  }) {
+    if (pieces.isEmpty) return pieces;
+    final f = fraction.clamp(0.0, 1.0);
+    if (f <= 0.0005) return pieces;
+    if (f >= 0.999) return const [];
+
+    final flat = <({double lat, double lon})>[];
+    for (final piece in pieces) {
+      for (final p in piece.points) {
+        if (flat.isEmpty ||
+            (flat.last.lat - p.lat).abs() > 1e-9 ||
+            (flat.last.lon - p.lon).abs() > 1e-9) {
+          flat.add(p);
+        }
+      }
+    }
+    if (flat.length < 2) return pieces;
+    var total = 0.0;
+    for (var i = 1; i < flat.length; i++) {
+      total += _haversineM(
+        flat[i - 1].lat,
+        flat[i - 1].lon,
+        flat[i].lat,
+        flat[i].lon,
+      );
+    }
+    if (total <= 1) return pieces;
+    return _clipByProgressM(pieces, progressM: total * f);
   }
 
   /// Fillet+Chaikin на склейке всей геометрии, затем обратно куски по цвету.
@@ -355,6 +457,7 @@ class RouteTrafficColors {
     List<({List<({double lat, double lon})> points, Color color})> pieces, {
     required double trimLat,
     required double trimLon,
+    bool rubberBand = false,
   }) {
     final flat = <({double lat, double lon})>[];
     final owner = <int>[];
@@ -385,6 +488,7 @@ class RouteTrafficColors {
       geometry: flat,
       lat: trimLat,
       lon: trimLon,
+      rubberBand: rubberBand,
     );
     if (remainingFlat.length < 2) return const [];
 

@@ -417,10 +417,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final p = _carLocationPoint;
     final r = _trackReplayPoint;
     final guide = _navGuidanceFix;
-    // trim-ячейка ~11 м — лента обновляется по ходу, без полной пересборки на каждый см.
-    final trimCell = guide == null
+    // Маркер: ~1.1 м (1e5); лента: ячейка routeTrim из motion — без скачка каждые 11 м.
+    final markerCell = guide == null
         ? 'x'
-        : '${(guide.lat * 1e4).round()}_${(guide.lon * 1e4).round()}';
+        : '${(guide.lat * 1e5).round()}_${(guide.lon * 1e5).round()}_'
+            '${((guide.courseDeg ?? 0) / 8).round()}';
+    final routeCell = _navRouteActive
+        ? '${_navMotion.routeTrimCell}'
+        : 'nr';
     return 'c${widget.car.id}_'
         'p${p?.latitude.toStringAsFixed(5)}_${p?.longitude.toStringAsFixed(5)}_'
         'r${_trackReplayActive ? 1 : 0}_'
@@ -438,8 +442,27 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         'nav${_navTask?.phase.name}_${_navTask?.selectedRouteIndex}_'
         '${_navTask?.routes.length ?? 0}_'
         '${_navTask?.selectedRoute?.geometry.length ?? 0}_'
-        'trim${trimCell}_'
+        'mk${markerCell}_'
+        'rt${routeCell}_'
         'tf${RouteTrafficColors.fingerprint(_navTask?.selectedRoute)}';
+  }
+
+  /// Цветная лента: fraction из motion + pin на displayFix (без хвоста позади).
+  List<({List<({double lat, double lon})> points, Color color})>
+      _navColoredSegments(RoutePlan plan) {
+    final fix = _navGuidanceFix;
+    final hasMotion = _navRouteActive && _navMotion.hasPose;
+    return RouteTrafficColors.coloredSegments(
+      plan,
+      trimFraction: hasMotion ? _navMotion.progressFraction : null,
+      pinStartLat: hasMotion ? fix?.lat : null,
+      pinStartLon: hasMotion ? fix?.lon : null,
+      trimLat: hasMotion ? null : fix?.lat,
+      trimLon: hasMotion ? null : fix?.lon,
+      softBlends: true,
+      smoothIterations: 1,
+      blendSteps: 12,
+    );
   }
 
   bool get _phoneRouteRecordingActive => PhoneRouteRecorder.instance.recording;
@@ -1811,16 +1834,21 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             ? latlng.LatLng(guide.lat, guide.lon)
             : _carLocationPoint);
     if (p != null && _mapkitIconsReady && _mapkitCarIcon != null) {
+      final dir = guide?.courseDeg ?? 0.0;
       objects.add(
         ym.PlacemarkMapObject(
           mapId: ym.MapObjectId('car_location_${widget.car.id}'),
           point: ym.Point(latitude: p.latitude, longitude: p.longitude),
           opacity: 1,
+          direction: _navRouteActive ? dir : 0,
           icon: ym.PlacemarkIcon.single(
             ym.PlacemarkIconStyle(
               image: _mapkitCarIcon!,
               scale: _kYandexMeScale,
-              anchor: const Offset(0.5, 0),
+              // На маршруте якорь в центре — direction крутит стрелку/машину.
+              anchor: _navRouteActive
+                  ? const Offset(0.5, 0.5)
+                  : const Offset(0.5, 0),
             ),
           ),
           onTap: (_, __) {
@@ -2083,16 +2111,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
     final selected = task.selectedRoute;
     if (selected != null && selected.geometry.length >= 2) {
-      final fix = _navGuidanceFix;
-      // 2D: старт ленты = displayFix стрелки (один источник прогресса).
-      final segments = RouteTrafficColors.coloredSegments(
-        selected,
-        trimLat: fix?.lat,
-        trimLon: fix?.lon,
-        softBlends: true,
-        smoothIterations: 1,
-        blendSteps: 12,
-      );
+      // 2D: fraction motion + pin displayFix — без хвоста позади стрелки.
+      final segments = _navColoredSegments(selected);
       final casingPts = <ym.Point>[];
       for (final seg in segments) {
         for (final p in seg.points) {
@@ -3257,6 +3277,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final phone = PhoneFixSource.instance.fix;
     if (phone != null) _navMotion.onPhoneGps(phone);
     _lastNavMotionTrimCell = -1;
+    _lastNavRouteTrimCell = -1;
+    _lastNavMarkerUiCell = -1;
     _refreshNavRemainingStats();
     // Системный слой «я» не конкурирует со стрелкой навигации.
     unawaited(_releaseForegroundGps());
@@ -3284,41 +3306,52 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _navRemainingEtaS = eta;
   }
 
+  int _lastNavRouteTrimCell = -1;
+  int _lastNavMarkerUiCell = -1;
+
   void _onNavMotionTick() {
     if (!mounted || !_navRouteActive) return;
     _maybeAutoReroute();
     _refreshNavRemainingStats();
-    final cell = _navMotion.trimCell;
-    final cellChanged = cell != _lastNavMotionTrimCell;
+    final markerCell = _navMotion.trimCell;
+    final routeCell = _navMotion.routeTrimCell;
+    final markerChanged = markerCell != _lastNavMarkerUiCell;
+    final routeChanged = routeCell != _lastNavRouteTrimCell;
     final etaBucket = ((_navRemainingEtaS ?? 0) / 15).floor(); // ~15 с
     final distBucket = ((_navRemainingDistanceM ?? 0) / 50).floor(); // ~50 м
     final statsChanged =
         etaBucket != _navEtaUiBucket || distBucket != _navDistUiBucket;
-    // Лёгкий setState только для ETA/км — без инвалидации всей карты.
-    if (!cellChanged) {
+    if (!markerChanged && !routeChanged) {
       if (!statsChanged) return;
       _navEtaUiBucket = etaBucket;
       _navDistUiBucket = distBucket;
       setState(() {});
       return;
     }
-    // 2D: обновляем ленту почти сразу (3D режет ribbon сама по motion).
+    // Маркер чаще (~1.5 м), лента реже (~8 м) — плавность без flood mapObjects.
     final now = DateTime.now();
     final last = _lastNavUiAt;
-    if (last != null &&
-        now.difference(last) < const Duration(milliseconds: 32)) {
+    final minGap = routeChanged
+        ? const Duration(milliseconds: 48)
+        : const Duration(milliseconds: 70);
+    if (last != null && now.difference(last) < minGap) {
       _navUiTrailingTimer?.cancel();
-      _navUiTrailingTimer = Timer(const Duration(milliseconds: 40), () {
+      _navUiTrailingTimer = Timer(minGap, () {
         if (!mounted || !_navRouteActive) return;
-        _applyNavTrimUi();
+        _applyNavTrimUi(forceRoute: routeChanged);
       });
       return;
     }
-    _applyNavTrimUi();
+    _applyNavTrimUi(forceRoute: routeChanged);
   }
 
-  void _applyNavTrimUi() {
+  void _applyNavTrimUi({bool forceRoute = false}) {
     _lastNavMotionTrimCell = _navMotion.trimCell;
+    _lastNavMarkerUiCell = _navMotion.trimCell;
+    if (forceRoute ||
+        _navMotion.routeTrimCell != _lastNavRouteTrimCell) {
+      _lastNavRouteTrimCell = _navMotion.routeTrimCell;
+    }
     _lastNavUiAt = DateTime.now();
     _refreshNavRemainingStats();
     _navEtaUiBucket = ((_navRemainingEtaS ?? 0) / 15).floor();
@@ -3549,7 +3582,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       return;
     }
     if (_navMotion.gpsStale) return;
-    final phone = PhoneFixSource.instance.fix;
+    // Только сырой GPS — не визуальный displayFix.
+    final phone = _navMotion.rawGpsFix ?? PhoneFixSource.instance.fix;
     final acc = phone?.accuracyM;
     if (acc != null && acc > 45) return;
     final now = DateTime.now();
@@ -9328,15 +9362,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
     final selected = task.selectedRoute;
     if (selected != null && selected.geometry.length >= 2) {
-      final fix = _navGuidanceFix;
-      final segments = RouteTrafficColors.coloredSegments(
-        selected,
-        trimLat: fix?.lat,
-        trimLon: fix?.lon,
-        softBlends: true,
-        smoothIterations: 1,
-        blendSteps: 12,
-      );
+      final segments = _navColoredSegments(selected);
       final casingPts = <latlng.LatLng>[];
       for (final seg in segments) {
         for (final p in seg.points) {

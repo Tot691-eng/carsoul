@@ -11,12 +11,14 @@ class RouteRemaining {
     required double lat,
     required double lon,
     double maxSnapM = 90,
+    bool rubberBand = false,
   }) {
     return trimDetail(
       geometry: geometry,
       lat: lat,
       lon: lon,
       maxSnapM: maxSnapM,
+      rubberBand: rubberBand,
     ).points;
   }
 
@@ -31,6 +33,7 @@ class RouteRemaining {
     required double lat,
     required double lon,
     double maxSnapM = 90,
+    bool rubberBand = false,
   }) {
     if (geometry.length < 2) {
       return (
@@ -69,13 +72,22 @@ class RouteRemaining {
     }
 
     if (bestDist > maxSnapM) {
-      // Далеко от ленты — всё равно тянем старт к машине (резинка к первому ребру).
-      final pts = <({double lat, double lon})>[
-        (lat: lat, lon: lon),
-        ...geometry,
-      ];
+      if (rubberBand) {
+        // Далеко от ленты — тянем старт к машине (может восстановить «хвост»).
+        final pts = <({double lat, double lon})>[
+          (lat: lat, lon: lon),
+          ...geometry,
+        ];
+        return (
+          points: pts,
+          segmentIndex: 0,
+          t: 0,
+          snapped: false,
+        );
+      }
+      // Навигация: не возвращаем весь маршрут позади автомобиля.
       return (
-        points: pts,
+        points: List.of(geometry),
         segmentIndex: 0,
         t: 0,
         snapped: false,
