@@ -30,7 +30,9 @@ void main() {
       lon: 37.6200,
       maxSnapM: 90,
     );
-    expect(left.length, geom.length);
-    expect(left.first.lat, 55.7500);
+    // Далеко от ленты — резинка: точка машины + полная геометрия.
+    expect(left.length, geom.length + 1);
+    expect(left.first.lon, closeTo(37.6200, 1e-6));
   });
 }
+

@@ -62,6 +62,8 @@ class VehiclePositionSelector {
     GeoFix? tracker,
     required bool phoneRecording,
     GuidanceHold? hold,
+    /// Активная навигация: guidance только с телефона, трекер не подменяет стрелку.
+    bool navigationActive = false,
   }) {
     final car = _car(mode, now, phone, tracker);
     final guidance = _guidance(
@@ -71,6 +73,7 @@ class VehiclePositionSelector {
       tracker,
       hold,
       phoneRecording: phoneRecording,
+      navigationActive: navigationActive,
     );
     final record = phoneRecording
         ? 'phone-recorder'
@@ -107,7 +110,19 @@ class VehiclePositionSelector {
     GeoFix? tracker,
     GuidanceHold? hold, {
     bool phoneRecording = false,
+    bool navigationActive = false,
   }) {
+    // Навигация: исключительно телефон (даже слегка просроченный — motion сгладит).
+    if (navigationActive) {
+      if (phone != null && _fresh(phone, now, const Duration(seconds: 30))) {
+        if (hold != null) {
+          hold.source = PositionSourceKind.phone;
+          hold.since = now;
+        }
+        return phone;
+      }
+      return null;
+    }
     final trackerGood = _trackerGuides(tracker, now);
     final phoneGood = _fresh(phone, now, guidanceMax);
     final GeoFix? preferred;
@@ -117,9 +132,7 @@ class VehiclePositionSelector {
       case PositionMode.tracker:
         preferred = trackerGood ? tracker : null;
       case PositionMode.auto:
-        // Ведение по маршруту — GPS телефона.
-        // Трекер параллельно для метки авто / записи / одометра (car + recordSource).
-        // phoneRecording больше не переключает guidance: телефон и так в приоритете.
+        // Вне маршрута: телефон, иначе трекер для ведения камеры.
         preferred = phoneGood
             ? phone
             : (trackerGood ? tracker : null);

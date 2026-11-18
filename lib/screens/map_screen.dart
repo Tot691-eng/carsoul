@@ -19,6 +19,7 @@ import 'package:latlong2/latlong.dart' as latlng;
 import 'package:speech_to_text/speech_to_text.dart';
 import '../navigation/carsoul_libre_map.dart';
 import '../navigation/map_nav_dialog.dart';
+import '../navigation/navigation_motion.dart';
 import '../navigation/navigation_task.dart';
 import '../navigation/navigation_voice.dart';
 import '../navigation/phone_fix_source.dart';
@@ -350,6 +351,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool _mapVoiceListening = false;
   final SpeechToText _mapSpeech = SpeechToText();
   final GuidanceHold _guidanceHold = GuidanceHold();
+  final NavigationMotion _navMotion = NavigationMotion();
+  int _lastNavMotionTrimCell = -1;
+  DateTime? _lastNavUiAt;
   GeoFix? _trackerFix;
   bool _follow3d = true;
   bool _navChromeReady = false;
@@ -792,6 +796,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     PhoneRouteRecorder.instance.addListener(_onPhoneRouteRecorderUpdate);
     PhoneFixSource.instance.addListener(_onNavigationFix);
     VehiclePositionSettings.instance.addListener(_onNavigationFix);
+    _navMotion.addListener(_onNavMotionTick);
     unawaited(_loadNavigationChrome());
     unawaited(_initNavSpeech());
     unawaited(_initNowPlaying());
@@ -1759,8 +1764,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
     // Маркер авто — только с готовой иконкой, иначе MapKit может нарисовать дубликат.
     // Во время replay двигаем тот же placemark (тот же mapId), иначе иконка появляется только со 2-го play.
+    // На активном маршруте — display-поза телефона на ленте, не трекер.
     final replay = _trackReplayActive ? _trackReplayPoint : null;
-    final p = replay ?? _carLocationPoint;
+    final guide = _navRouteActive ? _navGuidanceFix : null;
+    final p = replay ??
+        (guide != null
+            ? latlng.LatLng(guide.lat, guide.lon)
+            : _carLocationPoint);
     if (p != null && _mapkitIconsReady && _mapkitCarIcon != null) {
       objects.add(
         ym.PlacemarkMapObject(
@@ -2714,6 +2724,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _carLocationAutoRefreshTimer = null;
       _mapMileageCatchupTimer?.cancel();
       _mapMileageCatchupTimer = null;
+      if (_navRouteActive) {
+        _navMotion.stop();
+      }
       unawaited(NowPlayingMediaService.instance.setPollIntervalMs(2000));
     }
     if (widget.active && !oldWidget.active) {
@@ -2721,6 +2734,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       unawaited(_initSosLayer());
       _startCarLocationAutoRefresh();
       unawaited(_syncMediaPollInterval());
+      if (_navRouteActive) {
+        _navMotion.start();
+      }
     }
     _syncPhoneFixWant();
   }
@@ -2728,6 +2744,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   void _onNavigationFix() {
     if (!mounted) return;
     _syncPhoneFixWant();
+    // GPS телефона → motion (map-match + интерполяция); setState не на каждый пакет.
+    final phone = PhoneFixSource.instance.fix;
+    if (_navRouteActive && phone != null) {
+      _navMotion.onPhoneGps(phone);
+      // 3D слушает motion сам; 2D ждёт trim-cell в _onNavMotionTick.
+      return;
+    }
     // Запись: UI уже обновляет recorder-listener — не дублируем setState.
     if (PhoneRouteRecorder.instance.recording) return;
     // Вкладка скрыта — не греем IndexedStack rebuild.
@@ -2764,6 +2787,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _navChromeReady = true;
     });
     _syncPhoneFixWant();
+    if (task != null &&
+        task.phase == NavigationTaskPhase.ready &&
+        task.selectedRoute != null) {
+      _syncNavMotionFromTask();
+    }
     // Чат положил waiting(text) без координат — запускаем геокодер.
     if (task != null &&
         task.phase == NavigationTaskPhase.waiting &&
@@ -2859,11 +2887,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     return null;
   }
 
-  /// Точка ведения по маршруту: телефон (guidance), иначе авто/трекер.
-  GeoFix? get _navGuidanceFix =>
-      _positionChoice.guidance ??
-      _positionChoice.phone ??
-      _positionChoice.car;
+  /// Точка ведения: при маршруте — map-matched display (телефон), иначе общая логика.
+  GeoFix? get _navGuidanceFix {
+    if (_navRouteActive) {
+      final display = _navMotion.displayFix;
+      if (display != null) return display;
+      // Только телефон — трекер/car не подменяют стрелку.
+      return _positionChoice.guidance ?? _positionChoice.phone;
+    }
+    return _positionChoice.guidance ??
+        _positionChoice.phone ??
+        _positionChoice.car;
+  }
 
   /// Активная навигация по маршруту — стрелка и лента из одного источника.
   bool get _navRouteActive {
@@ -2871,6 +2906,39 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     return t != null &&
         t.phase == NavigationTaskPhase.ready &&
         t.selectedRoute != null;
+  }
+
+  void _syncNavMotionFromTask() {
+    final sel = _navTask?.selectedRoute;
+    if (!_navRouteActive || sel == null || sel.geometry.length < 2) {
+      _navMotion.clear();
+      _lastNavMotionTrimCell = -1;
+      return;
+    }
+    _navMotion.setRoute([
+      for (final p in sel.geometry) (lat: p.lat, lon: p.lon),
+    ]);
+    _navMotion.start();
+    final phone = PhoneFixSource.instance.fix;
+    if (phone != null) _navMotion.onPhoneGps(phone);
+    _lastNavMotionTrimCell = _navMotion.trimCell;
+  }
+
+  void _onNavMotionTick() {
+    if (!mounted || !_navRouteActive) return;
+    final cell = _navMotion.trimCell;
+    // Ленту/пробки обновляем только при смене ~8 м ячейки — не каждый кадр.
+    if (cell == _lastNavMotionTrimCell) return;
+    _lastNavMotionTrimCell = cell;
+    final now = DateTime.now();
+    final last = _lastNavUiAt;
+    if (last != null && now.difference(last) < const Duration(milliseconds: 120)) {
+      return;
+    }
+    _lastNavUiAt = now;
+    setState(() {
+      _invalidateYandexMapObjectsCache();
+    });
   }
 
   bool _shouldShowReturnToCarFab(bool show3d) {
@@ -2928,6 +2996,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         tracker: _trackerFix,
         phoneRecording: PhoneRouteRecorder.instance.recording,
         hold: _guidanceHold,
+        navigationActive: _navRouteActive,
       );
 
   void _syncPhoneFixWant() {
@@ -3076,6 +3145,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         _invalidateYandexMapObjectsCache();
       });
       RouteTrafficColors.resetProgress();
+      _syncNavMotionFromTask();
       await _persistNavTask(ready);
       final geom = ready.selectedRoute?.geometry ?? const <RouteLatLon>[];
       if (geom.length >= 2) {
@@ -3147,6 +3217,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _navRouteConfirmed = false;
       _invalidateYandexMapObjectsCache();
     });
+    RouteTrafficColors.resetProgress();
+    _syncNavMotionFromTask();
     await _persistNavTask(next);
   }
 
@@ -3327,6 +3399,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     await NavigationTaskStore.clear(prefs);
     if (!mounted) return;
     RouteTrafficColors.resetProgress();
+    _navMotion.clear();
+    _lastNavMotionTrimCell = -1;
     setState(() {
       _navTask = null;
       _navRouteConfirmed = false;
@@ -3433,6 +3507,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _phoneRecordUiTimer?.cancel();
     _saveMapStateDebounce?.cancel();
     _navFixUiTimer?.cancel();
+    _navMotion.removeListener(_onNavMotionTick);
+    _navMotion.dispose();
     PhoneRouteRecorder.instance.removeListener(_onPhoneRouteRecorderUpdate);
     PhoneFixSource.instance.removeListener(_onNavigationFix);
     VehiclePositionSettings.instance.removeListener(_onNavigationFix);
@@ -6891,6 +6967,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       followEpoch: _follow3dEpoch,
                       tracks: _tracksFor3d(),
                       chaseRoute: _chaseRouteFor3d(),
+                      navigationMotion: _navRouteActive ? _navMotion : null,
                       onLongPressAt: (lat, lon) => _onMapLongPressAt(lat, lon),
                       onUserMoved: () {
                         if (_follow3d || !_navCameraDetached) {
@@ -8176,7 +8253,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final markers = <Marker>[];
 
     final replay = _trackReplayActive ? _trackReplayPoint : null;
-    final car = replay ?? _carLocationPoint;
+    final guide = _navRouteActive ? _navGuidanceFix : null;
+    final car = replay ??
+        (guide != null
+            ? latlng.LatLng(guide.lat, guide.lon)
+            : _carLocationPoint);
     if (car != null) {
       markers.add(
         Marker(

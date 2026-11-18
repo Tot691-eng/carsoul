@@ -1,0 +1,410 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
+
+import 'drive_camera.dart';
+import 'vehicle_position.dart';
+
+/// Плавное ведение по маршруту: GPS телефона → map-match → интерполяция.
+///
+/// Три процесса разделены:
+/// - GPS только обновляет цель на ленте;
+/// - кадры двигают display-позу вдоль геометрии;
+/// - trim/пробки снаружи читают [displayFix], не сырой GPS.
+class NavigationMotion extends ChangeNotifier {
+  NavigationMotion();
+
+  List<({double lat, double lon})> _route = const [];
+  List<double> _cum = const [];
+  double _routeLen = 0;
+
+  double _displayM = 0;
+  double _targetM = 0;
+  double _speedMps = 0;
+  double _bearing = 0;
+  DateTime? _lastGpsAt;
+  Duration _lastFrame = Duration.zero;
+  bool _offRoute = false;
+  bool _running = false;
+  bool _hasPose = false;
+
+  /// Ячейка прогресса (~8 м) — когда меняется, можно обновить ленту на карте.
+  int _trimCell = -1;
+
+  GeoFix? _displayFix;
+  int? _frameCallbackId;
+
+  GeoFix? get displayFix => _displayFix;
+  bool get offRoute => _offRoute;
+  bool get hasPose => _hasPose;
+  double get progressMeters => _displayM;
+  double get routeLengthMeters => _routeLen;
+  int get trimCell => _trimCell;
+  bool get isRunning => _running;
+
+  void setRoute(List<({double lat, double lon})> geometry) {
+    _route = List.of(geometry);
+    _rebuildCum();
+    _displayM = 0;
+    _targetM = 0;
+    _speedMps = 0;
+    _offRoute = false;
+    _hasPose = false;
+    _displayFix = null;
+    _trimCell = -1;
+    _lastGpsAt = null;
+    notifyListeners();
+  }
+
+  void clear() {
+    stop();
+    _route = const [];
+    _cum = const [];
+    _routeLen = 0;
+    _displayM = 0;
+    _targetM = 0;
+    _speedMps = 0;
+    _offRoute = false;
+    _hasPose = false;
+    _displayFix = null;
+    _trimCell = -1;
+    _lastGpsAt = null;
+    notifyListeners();
+  }
+
+  void start() {
+    if (_running) return;
+    _running = true;
+    _lastFrame = Duration.zero;
+    _scheduleFrame();
+  }
+
+  void stop() {
+    _running = false;
+    final id = _frameCallbackId;
+    if (id != null) {
+      SchedulerBinding.instance.cancelFrameCallbackWithId(id);
+      _frameCallbackId = null;
+    }
+  }
+
+  /// Сырой GPS телефона (единственный вход координат при активной навигации).
+  void onPhoneGps(GeoFix phone) {
+    if (_route.length < 2) {
+      _displayFix = phone;
+      _hasPose = true;
+      _lastGpsAt = phone.at;
+      _speedMps = (phone.speedMps ?? 0).clamp(0.0, 55.0);
+      if (phone.courseDeg != null) _bearing = phone.courseDeg!;
+      notifyListeners();
+      return;
+    }
+
+    final match = _match(
+      lat: phone.lat,
+      lon: phone.lon,
+      courseDeg: phone.courseDeg,
+      accuracyM: phone.accuracyM,
+    );
+    _lastGpsAt = phone.at;
+    final gpsSpeed = (phone.speedMps ?? 0).clamp(0.0, 55.0);
+
+    if (!match.ok) {
+      _offRoute = true;
+      // Не прыгаем к трекеру / сырой точке — держим last on-route pose.
+      if (gpsSpeed < 0.6) _speedMps = 0;
+      notifyListeners();
+      return;
+    }
+
+    _offRoute = false;
+    // Монотонный прогресс: не откатываем цель назад из‑за шума GPS.
+    final floor = (_displayM - 8).clamp(0.0, _routeLen);
+    _targetM = math.max(floor, match.progressM);
+
+    // Скорость: смесь GPS и оценки по приращению прогресса.
+    final prevAt = _displayFix?.at;
+    if (prevAt != null) {
+      final dt = phone.at.difference(prevAt).inMilliseconds / 1000.0;
+      if (dt > 0.2 && dt < 8) {
+        final along = ((_targetM - _displayM) / dt).clamp(0.0, 45.0);
+        _speedMps = (gpsSpeed * 0.55 + along * 0.45).clamp(0.0, 50.0);
+      } else {
+        _speedMps = gpsSpeed;
+      }
+    } else {
+      _speedMps = gpsSpeed;
+    }
+
+    if (!_hasPose) {
+      _displayM = _targetM;
+      _publishPose(at: phone.at, snapBearing: match.bearingDeg);
+    } else {
+      // Heading с ленты приоритетнее шумного GPS course.
+      _bearing = _blendBearing(_bearing, match.bearingDeg, 0.35);
+      notifyListeners();
+    }
+  }
+
+  void _scheduleFrame() {
+    if (!_running) return;
+    _frameCallbackId = SchedulerBinding.instance.scheduleFrameCallback((ts) {
+      _frameCallbackId = null;
+      if (!_running) return;
+      _onFrame(ts);
+      _scheduleFrame();
+    });
+  }
+
+  void _onFrame(Duration elapsed) {
+    if (!_hasPose && _displayFix == null) {
+      _lastFrame = elapsed;
+      return;
+    }
+    final dtMs = _lastFrame == Duration.zero
+        ? 16
+        : (elapsed - _lastFrame).inMilliseconds;
+    _lastFrame = elapsed;
+    if (dtMs <= 0 || dtMs > 250) return;
+    final dt = dtMs / 1000.0;
+
+    final gpsAt = _lastGpsAt;
+    final stale = gpsAt == null ||
+        DateTime.now().toUtc().difference(gpsAt) > const Duration(seconds: 4);
+
+    if (stale && _speedMps < 0.8) {
+      _speedMps = 0;
+      return;
+    }
+
+    // Догоняем цель на ленте + лёгкий dead-reckoning вперёд по курсу.
+    var next = _displayM;
+    if (_targetM > _displayM) {
+      final gap = _targetM - _displayM;
+      // Не прыгаем: догоняем за ~0.45–0.9 с в зависимости от разрыва.
+      final catchUp = (gap / 0.55).clamp(_speedMps * 0.6, math.max(_speedMps, 2.0) * 1.8);
+      next += catchUp * dt;
+      if (next > _targetM) next = _targetM;
+    } else if (!stale && _speedMps > 0.4 && !_offRoute) {
+      // Между GPS — ползём вдоль ленты с текущей скоростью (не бесконечно).
+      final lead = (_targetM + _speedMps * 0.35) - _displayM;
+      if (lead > 0) {
+        next += math.min(_speedMps * dt, lead);
+      }
+    }
+
+    if (stale) {
+      // Без свежего GPS не уезжаем далеко вперёд от цели.
+      next = math.min(next, _targetM + 1.5);
+      _speedMps = math.max(0, _speedMps - 2.5 * dt);
+    }
+
+    next = next.clamp(0.0, _routeLen);
+    if ((next - _displayM).abs() < 0.01 && _speedMps < 0.15) return;
+
+    _displayM = next;
+    final along = _pointAt(_displayM);
+    _bearing = _blendBearing(_bearing, along.bearing, 0.2);
+    _publishPose(at: DateTime.now().toUtc(), snapBearing: along.bearing);
+  }
+
+  void _publishPose({required DateTime at, required double snapBearing}) {
+    final p = _pointAt(_displayM);
+    _bearing = snapBearing;
+    _hasPose = true;
+    _displayFix = GeoFix(
+      lat: p.lat,
+      lon: p.lon,
+      at: at,
+      source: PositionSourceKind.phone,
+      accuracyM: 5,
+      speedMps: _speedMps,
+      courseDeg: _bearing,
+    );
+    final cell = (_displayM / 8.0).floor();
+    final cellChanged = cell != _trimCell;
+    _trimCell = cell;
+    notifyListeners();
+    // cellChanged доступен снаружи через trimCell.
+    if (cellChanged) {
+      // уже notify
+    }
+  }
+
+  void _rebuildCum() {
+    if (_route.length < 2) {
+      _cum = const [];
+      _routeLen = 0;
+      return;
+    }
+    final cum = List<double>.filled(_route.length, 0);
+    var total = 0.0;
+    for (var i = 1; i < _route.length; i++) {
+      total += _haversineM(
+        _route[i - 1].lat,
+        _route[i - 1].lon,
+        _route[i].lat,
+        _route[i].lon,
+      );
+      cum[i] = total;
+    }
+    _cum = cum;
+    _routeLen = total;
+  }
+
+  ({double lat, double lon, double bearing}) _pointAt(double meters) {
+    if (_route.isEmpty) {
+      return (lat: 0, lon: 0, bearing: _bearing);
+    }
+    if (_route.length == 1 || _routeLen <= 0) {
+      final p = _route.first;
+      return (lat: p.lat, lon: p.lon, bearing: _bearing);
+    }
+    final m = meters.clamp(0.0, _routeLen);
+    var i = 0;
+    while (i < _cum.length - 1 && _cum[i + 1] < m) {
+      i++;
+    }
+    if (i >= _route.length - 1) {
+      final a = _route[_route.length - 2];
+      final b = _route.last;
+      return (
+        lat: b.lat,
+        lon: b.lon,
+        bearing: DriveCamera.bearingDeg(a.lat, a.lon, b.lat, b.lon),
+      );
+    }
+    final a = _route[i];
+    final b = _route[i + 1];
+    final segStart = _cum[i];
+    final segLen = (_cum[i + 1] - segStart).clamp(0.05, double.infinity);
+    final t = ((m - segStart) / segLen).clamp(0.0, 1.0);
+    return (
+      lat: a.lat + (b.lat - a.lat) * t,
+      lon: a.lon + (b.lon - a.lon) * t,
+      bearing: DriveCamera.bearingDeg(a.lat, a.lon, b.lat, b.lon),
+    );
+  }
+
+  ({bool ok, double progressM, double bearingDeg, double distM}) _match({
+    required double lat,
+    required double lon,
+    double? courseDeg,
+    double? accuracyM,
+  }) {
+    final maxSnap = (accuracyM != null && accuracyM > 25)
+        ? 70.0
+        : 45.0;
+
+    // Ищем вперёд от текущего прогресса (−30 м), не скачем назад по параллели.
+    final searchFromM = (_displayM - 30).clamp(0.0, _routeLen);
+    var startIdx = 0;
+    while (startIdx < _cum.length - 1 && _cum[startIdx + 1] < searchFromM) {
+      startIdx++;
+    }
+
+    var bestDist = double.infinity;
+    var bestProgress = _displayM;
+    var bestBearing = _bearing;
+    var bestAligned = false;
+
+    for (var i = startIdx; i < _route.length - 1; i++) {
+      final a = _route[i];
+      final b = _route[i + 1];
+      final hit = _project(lat, lon, a.lat, a.lon, b.lat, b.lon);
+      final routeBr = DriveCamera.bearingDeg(a.lat, a.lon, b.lat, b.lon);
+      var aligned = true;
+      if (courseDeg != null) {
+        final d = _bearingDelta(courseDeg, routeBr).abs();
+        aligned = d <= 75;
+        // Против шерсти / соседняя полоса с обратным курсом — сильно штрафуем.
+        if (d > 120) continue;
+      }
+      final penalty = aligned ? 0.0 : 18.0;
+      final score = hit.distM + penalty;
+      // Не уезжаем назад больше чем на 25 м по ленте.
+      final progress = _cum[i] + hit.t * (_cum[i + 1] - _cum[i]);
+      if (progress + 25 < _displayM) continue;
+      if (score < bestDist) {
+        bestDist = score;
+        bestProgress = progress;
+        bestBearing = routeBr;
+        bestAligned = aligned || courseDeg == null;
+      }
+    }
+
+    if (bestDist > maxSnap) {
+      return (
+        ok: false,
+        progressM: _displayM,
+        bearingDeg: _bearing,
+        distM: bestDist,
+      );
+    }
+    return (
+      ok: bestAligned || bestDist < 20,
+      progressM: bestProgress.clamp(0.0, _routeLen),
+      bearingDeg: bestBearing,
+      distM: bestDist,
+    );
+  }
+
+  static ({double lat, double lon, double t, double distM}) _project(
+    double lat,
+    double lon,
+    double aLat,
+    double aLon,
+    double bLat,
+    double bLon,
+  ) {
+    final cosLat = math.cos(aLat * math.pi / 180.0).clamp(0.2, 1.0);
+    final bx = (bLon - aLon) * cosLat;
+    final by = bLat - aLat;
+    final px = (lon - aLon) * cosLat;
+    final py = lat - aLat;
+    final denom = bx * bx + by * by;
+    var t = denom <= 1e-18 ? 0.0 : ((px * bx + py * by) / denom);
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    final qLat = aLat + t * by;
+    final qLon = aLon + (t * bx) / cosLat;
+    final distDeg = math.sqrt(
+      math.pow(px - t * bx, 2) + math.pow(py - t * by, 2),
+    );
+    return (lat: qLat, lon: qLon, t: t, distM: distDeg * 111320.0);
+  }
+
+  static double _haversineM(
+    double aLat,
+    double aLon,
+    double bLat,
+    double bLon,
+  ) {
+    const r = 6371000.0;
+    final dLat = (bLat - aLat) * math.pi / 180.0;
+    final dLon = (bLon - aLon) * math.pi / 180.0;
+    final la1 = aLat * math.pi / 180.0;
+    final la2 = bLat * math.pi / 180.0;
+    final h = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(la1) * math.cos(la2) * math.sin(dLon / 2) * math.sin(dLon / 2);
+    return 2 * r * math.asin(math.sqrt(h));
+  }
+
+  static double _bearingDelta(double from, double to) {
+    var d = (to - from) % 360.0;
+    if (d > 180) d -= 360;
+    if (d < -180) d += 360;
+    return d;
+  }
+
+  static double _blendBearing(double from, double to, double t) {
+    return (from + _bearingDelta(from, to) * t.clamp(0.0, 1.0) + 360) % 360;
+  }
+
+  @override
+  void dispose() {
+    stop();
+    super.dispose();
+  }
+}

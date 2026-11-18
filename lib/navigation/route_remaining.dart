@@ -95,14 +95,10 @@ class RouteRemaining {
       );
     }
 
-    // Старт всегда от машины, затем проекция на ребро — без «дыры» у стрелки.
+    // Старт от проекции на ленте — оставшаяся линия начинается у стрелки, не позади.
     final out = <({double lat, double lon})>[
-      (lat: lat, lon: lon),
+      (lat: bestLat, lon: bestLon),
     ];
-    final gapToProj = _haversineM(lat, lon, bestLat, bestLon);
-    if (gapToProj > 0.8) {
-      out.add((lat: bestLat, lon: bestLon));
-    }
     for (var i = bestSeg + 1; i < geometry.length; i++) {
       final p = geometry[i];
       final prev = out.last;

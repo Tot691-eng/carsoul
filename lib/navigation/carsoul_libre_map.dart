@@ -9,6 +9,7 @@ import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 
 import 'carsoul_map_style.dart';
 import 'drive_camera.dart';
+import 'navigation_motion.dart';
 import 'vehicle_position.dart';
 
 /// Линия маршрута/трека на 3D-карте.
@@ -46,6 +47,7 @@ class CarsoulLibreMap extends StatefulWidget {
     this.chaseRoute = const [],
     this.followEpoch = 0,
     this.onLongPressAt,
+    this.navigationMotion,
   });
 
   final VehiclePositionChoice choice;
@@ -62,6 +64,9 @@ class CarsoulLibreMap extends StatefulWidget {
 
   /// Долгое нажатие — как на 2D (маршрут / место).
   final void Function(double lat, double lon)? onLongPressAt;
+
+  /// Общая map-matched поза: стрелка без второго сглаживания поверх GPS.
+  final NavigationMotion? navigationMotion;
 
   @override
   State<CarsoulLibreMap> createState() => _CarsoulLibreMapState();
@@ -125,6 +130,7 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
       if (!mounted || _styleReady) return;
       setState(() => _tilesFailed = true);
     });
+    widget.navigationMotion?.addListener(_onNavMotion);
     _smoothTicker = createTicker(_onSmoothTick)..start();
     _captureTarget(snap: true);
   }
@@ -132,6 +138,10 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
   @override
   void didUpdateWidget(CarsoulLibreMap oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.navigationMotion != widget.navigationMotion) {
+      oldWidget.navigationMotion?.removeListener(_onNavMotion);
+      widget.navigationMotion?.addListener(_onNavMotion);
+    }
     final focusAsked = widget.followEpoch != oldWidget.followEpoch;
     final chaseAppeared = oldWidget.chaseRoute.length < 2 &&
         widget.chaseRoute.length >= 2;
@@ -167,11 +177,37 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
 
   @override
   void dispose() {
+    widget.navigationMotion?.removeListener(_onNavMotion);
     _tilesWatch?.cancel();
     _tracksDebounce?.cancel();
     _markersFlushTimer?.cancel();
     _smoothTicker?.dispose();
     super.dispose();
+  }
+
+  /// Поза уже на ленте — не накладываем второй фильтр GPS→arrow.
+  void _onNavMotion() {
+    final motion = widget.navigationMotion;
+    final fix = motion?.displayFix;
+    if (!mounted || motion == null || fix == null || !motion.hasPose) return;
+    _dispLat = fix.lat;
+    _dispLon = fix.lon;
+    _tgtLat = fix.lat;
+    _tgtLon = fix.lon;
+    if (fix.courseDeg != null) {
+      _dispBearing = fix.courseDeg;
+      _tgtBearing = fix.courseDeg;
+      _bearing = fix.courseDeg!;
+    }
+    _requestMarkers(elapsed: _lastTick);
+    if (widget.follow &&
+        !_locallyDetached &&
+        !_moving &&
+        !_gestureActive &&
+        (_lastTick - _lastFollowPush) >= _followMinInterval) {
+      _lastFollowPush = _lastTick;
+      unawaited(_follow());
+    }
   }
 
   void _requestMarkers({Duration elapsed = Duration.zero}) {
@@ -275,6 +311,18 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     final dtMs = (elapsed - _lastTick).inMilliseconds;
     _lastTick = elapsed;
     if (dtMs <= 0 || dtMs > 250) return;
+    // Во время навигации поза идёт из NavigationMotion — ticker только follow.
+    if (widget.navigationMotion?.hasPose == true) {
+      if (widget.follow &&
+          !_locallyDetached &&
+          !_moving &&
+          !_gestureActive &&
+          (elapsed - _lastFollowPush) >= _followMinInterval) {
+        _lastFollowPush = elapsed;
+        unawaited(_follow());
+      }
+      return;
+    }
     final tgtLat = _tgtLat;
     final tgtLon = _tgtLon;
     if (tgtLat == null || tgtLon == null) return;

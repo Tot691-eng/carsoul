@@ -58,8 +58,8 @@ class RouteTrafficColors {
   }
 
   /// Сегменты для отрисовки; соседние одного цвета склеиваются.
-  /// Сглаживание — по всей ленте целиком, потом снова режем по цветам (без разрывов на стыках).
-  /// [softBlends] — ступенчатый lerp на стыке цветов.
+  /// Сглаживание + softBlends кэшируются в [_prep] — GPS/trim их не пересчитывает.
+  /// [softBlends] — ступенчатый lerp на стыке цветов (один раз при смене маршрута/пробок).
   static List<({List<({double lat, double lon})> points, Color color})>
       coloredSegments(
     RoutePlan plan, {
@@ -70,7 +70,9 @@ class RouteTrafficColors {
     int blendSteps = 8,
   }) {
     final iters = smoothIterations.clamp(0, 3);
-    final key = '${fingerprint(plan)}|$iters';
+    final steps = softBlends ? blendSteps.clamp(4, 16) : 0;
+    // softBlends входит в ключ: не гоняем lerp на каждом trim GPS.
+    final key = '${fingerprint(plan)}|$iters|$steps';
     if (key != _prepKey) {
       final raw = _rawPieces(plan);
       if (raw.isEmpty) {
@@ -78,12 +80,22 @@ class RouteTrafficColors {
         _prep = const [];
       } else {
         final merged = _coalesceShort(_mergeAdjacent(raw), minMeters: 45);
-        _prep = iters == 0
+        var prepared = iters == 0
             ? [
                 for (final s in merged)
                   (points: List.of(s.points), color: s.color),
               ]
             : _smoothWholeThenSplit(merged, iterations: iters);
+        if (softBlends && steps > 0) {
+          prepared = stitchEndpoints(
+            _withSteppedRamp(
+              prepared,
+              steps: steps,
+              blendMeters: 80,
+            ),
+          );
+        }
+        _prep = prepared;
         _prepKey = key;
       }
     }
@@ -93,16 +105,9 @@ class RouteTrafficColors {
         ? _clipByVehicle(_prep, trimLat: trimLat, trimLon: trimLon)
         : _prep;
 
-    final longEnough = stitchEndpoints(
-      _coalesceShort(clipped, minMeters: 40),
-    );
-    if (!softBlends) return longEnough;
+    // После trim только лёгкая склейка стыков — без softBlends/Chaikin.
     return stitchEndpoints(
-      _withSteppedRamp(
-        longEnough,
-        steps: blendSteps.clamp(4, 16),
-        blendMeters: 80,
-      ),
+      _coalesceShort(clipped, minMeters: 28),
     );
   }
 
@@ -278,16 +283,18 @@ class RouteTrafficColors {
       lat: trimLat,
       lon: trimLon,
     );
-    final detail = RouteRemaining.trimDetail(
-      geometry: flat,
-      lat: trimLat,
-      lon: trimLon,
-    );
-    if (!detail.snapped && remainingFlat.length < 2) return pieces;
-
-    final startEdge = detail.segmentIndex;
     if (remainingFlat.length < 2) return const [];
 
+    // Старт ленты = первая точка remaining (проекция/display на маршруте),
+    // цвета — по owner вершин исходной склейки.
+    final detail = RouteRemaining.trimDetail(
+      geometry: flat,
+      lat: remainingFlat.first.lat,
+      lon: remainingFlat.first.lon,
+    );
+    final startEdge = detail.snapped
+        ? detail.segmentIndex
+        : owner.first;
     final out =
         <({List<({double lat, double lon})> points, Color color})>[];
     var pieceIdx = owner[startEdge.clamp(0, owner.length - 1)];
@@ -299,6 +306,13 @@ class RouteTrafficColors {
     }
     if (firstPts.length >= 2) {
       out.add((points: firstPts, color: pieces[pieceIdx].color));
+    } else if (remainingFlat.length >= 2) {
+      // Короткий хвост текущего цвета — берём remaining целиком одного куска.
+      out.add((
+        points: List.of(remainingFlat),
+        color: pieces[pieceIdx].color,
+      ));
+      return out;
     }
 
     var nextPiece = pieceIdx + 1;
