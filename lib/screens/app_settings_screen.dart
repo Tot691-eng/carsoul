@@ -675,29 +675,39 @@ class AppSettingsScreen extends StatelessWidget {
                     ListTile(
                       leading: const Icon(Icons.map_outlined),
                       title: const Text('Провайдер карты'),
-                      subtitle: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          isExpanded: true,
-                          value: mapProvider.mapProvider,
-                          items: const [
-                            DropdownMenuItem(
-                              value: AppConstants.mapProviderYandex,
-                              child: Text('Яндекс'),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          DropdownButtonHideUnderline(
+                            child: DropdownButton<String>(
+                              isExpanded: true,
+                              value: mapProvider.mapProvider,
+                              items: const [
+                                DropdownMenuItem(
+                                  value: AppConstants.mapProviderYandex,
+                                  child: Text('Яндекс (основная 2D/3D)'),
+                                ),
+                                DropdownMenuItem(
+                                  value: AppConstants.mapProviderTwoGis,
+                                  child: Text('2ГИС (3D → Libre резерв)'),
+                                ),
+                                DropdownMenuItem(
+                                  value: AppConstants.mapProviderOsm,
+                                  child: Text('OSM (3D → Libre резерв)'),
+                                ),
+                              ],
+                              onChanged: (v) async {
+                                if (v == null) return;
+                                await mapProvider.setMapProvider(v);
+                              },
                             ),
-                            DropdownMenuItem(
-                              value: AppConstants.mapProviderTwoGis,
-                              child: Text('2ГИС'),
-                            ),
-                            DropdownMenuItem(
-                              value: AppConstants.mapProviderOsm,
-                              child: Text('OSM'),
-                            ),
-                          ],
-                          onChanged: (v) async {
-                            if (v == null) return;
-                            await mapProvider.setMapProvider(v);
-                          },
-                        ),
+                          ),
+                          Text(
+                            'Кнопка 3D на Яндексе — плавный наклон камеры. '
+                            'Libre Map — резерв для OSM/2ГИС.',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
                       ),
                     ),
                     const Divider(height: 1),

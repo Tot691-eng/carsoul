@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:geolocator/geolocator.dart';
@@ -31,6 +32,7 @@ import '../navigation/route_traffic_colors.dart';
 import '../navigation/traffic_overlay_model.dart';
 import '../navigation/vehicle_position.dart';
 import '../navigation/vehicle_position_settings.dart';
+import '../navigation/yandex_map_camera.dart';
 import '../widgets/camera_control_orb.dart';
 import '../widgets/map_compass_button.dart';
 import '../widgets/map_zoom_controls.dart';
@@ -348,8 +350,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   /// Ручной bearing/tilt с Camera Control Orb (только 3D / Yandex).
   bool _manualCameraPose = false;
   double _manualBearingDeg = 0;
-  double _manualTiltDeg = DriveCamera.tiltDeg;
+  double _manualTiltDeg = YandexMapCamera.driveTiltDeg;
   final MapCameraBridge _cameraBridge = MapCameraBridge();
+  /// Измеренная высота панели маршрута (для постоянного зазора до orb/zoom).
+  double _navChromeMeasuredH = 0;
+  static const double _kOrbAbovePanelGap = 10.0;
   bool _navDialogExpanded = true;
   /// Маршрут подтверждён двойным тапом — альты скрыты, едем.
   bool _navRouteConfirmed = false;
@@ -2373,10 +2378,27 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
   }
 
+  bool _usesLibre3d(MapProviderSettings s) => YandexMapCamera.usesLibre3d(
+        show3d: s.show3d,
+        mapProvider: s.mapProvider,
+      );
+
+  bool _usesYandex3d(MapProviderSettings s) => YandexMapCamera.usesYandex3d(
+        show3d: s.show3d,
+        mapProvider: s.mapProvider,
+      );
+
+  double _yandexTiltForMode(MapProviderSettings s) => YandexMapCamera.targetTilt(
+        show3d: s.show3d,
+        manualPose: _manualCameraPose,
+        manualTiltDeg: _manualTiltDeg,
+      );
+
   /// Первая установка камеры MapKit (до этого `_yandexController` был null — move игнорировался).
   Future<void> _applyYandexCameraFromState() async {
     final c = _yandexController;
     if (c == null) return;
+    final settings = context.read<MapProviderSettings>();
     double lat;
     double lon;
     double zoom;
@@ -2398,11 +2420,102 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         ym.CameraPosition(
           target: ym.Point(latitude: lat, longitude: lon),
           zoom: zoom,
-          azimuth: 0,
-          tilt: 0,
+          azimuth: _manualCameraPose ? _manualBearingDeg : 0,
+          tilt: _yandexTiltForMode(settings),
         ),
       ),
     );
+  }
+
+  /// Плавный 2D↔3D на том же YandexMap: сохраняем target/zoom/azimuth.
+  Future<void> _animateYandexTiltMode({required bool enter3d}) async {
+    final c = _yandexController;
+    if (c == null) return;
+    try {
+      final cam = await c.getCameraPosition();
+      final tilt = enter3d
+          ? (_manualCameraPose
+              ? YandexMapCamera.clampTilt(_manualTiltDeg)
+              : YandexMapCamera.driveTiltDeg)
+          : YandexMapCamera.flatTiltDeg;
+      await c.moveCamera(
+        ym.CameraUpdate.newCameraPosition(
+          ym.CameraPosition(
+            target: cam.target,
+            zoom: cam.zoom,
+            azimuth: cam.azimuth,
+            tilt: tilt,
+          ),
+        ),
+        animation: const ym.MapAnimation(
+          type: ym.MapAnimationType.smooth,
+          duration: YandexMapCamera.tiltAnimSeconds,
+        ),
+      );
+    } catch (e) {
+      if (kDebugMode) debugPrint('Yandex tilt mode: $e');
+    }
+  }
+
+  /// Follow-камера Yandex 3D (навигация / авто) без смены движка.
+  Future<void> _updateYandexDriveCamera({bool animate = false}) async {
+    if (!mounted) return;
+    final settings = context.read<MapProviderSettings>();
+    if (!_usesYandex3d(settings)) return;
+    if (!_follow3d || _navCameraDetached || _mapCameraDetached) return;
+    final c = _yandexController;
+    if (c == null) return;
+    final fix = _navGuidanceFix;
+    if (fix == null) return;
+
+    var bearing = _manualCameraPose ? _manualBearingDeg : (fix.courseDeg ?? 0.0);
+    if (!_manualCameraPose && _navRouteActive) {
+      final sel = _navTask?.selectedRoute;
+      if (sel != null && sel.geometry.length >= 2) {
+        final rb = DriveCamera.routeForwardBearing(
+          route: [
+            for (final p in sel.geometry) (lat: p.lat, lon: p.lon),
+          ],
+          lat: fix.lat,
+          lon: fix.lon,
+        );
+        if (rb != null) bearing = rb;
+      }
+    }
+    final tilt = _yandexTiltForMode(settings);
+    final kmh = (fix.speedMps ?? 0) * 3.6;
+    final zoom = DriveCamera.zoomForKmh(kmh);
+    final aheadM = DriveCamera.aheadMeters(
+      zoom: zoom,
+      lat: fix.lat,
+      viewHeight: MediaQuery.sizeOf(context).height,
+    );
+    final look = DriveCamera.lookAhead(
+      lat: fix.lat,
+      lon: fix.lon,
+      bearingDeg: bearing,
+      meters: aheadM,
+    );
+    try {
+      await c.moveCamera(
+        ym.CameraUpdate.newCameraPosition(
+          ym.CameraPosition(
+            target: ym.Point(latitude: look.lat, longitude: look.lon),
+            zoom: zoom,
+            azimuth: bearing,
+            tilt: tilt,
+          ),
+        ),
+        animation: animate
+            ? const ym.MapAnimation(
+                type: ym.MapAnimationType.smooth,
+                duration: 0.35,
+              )
+            : null,
+      );
+    } catch (e) {
+      if (kDebugMode) debugPrint('Yandex drive camera: $e');
+    }
   }
 
   /// Операции [MapController] допустимы только после первого кадра [FlutterMap] (`onMapReady`).
@@ -2439,19 +2552,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     bool force = false,
   }) async {
     final settings = context.read<MapProviderSettings>();
-    if (settings.show3d) {
-      // Просмотр сохранённого маршрута: камеру двигает CarsoulLibreMap по треку.
+    // Reserve Libre: follow живёт внутри CarsoulLibreMap.
+    if (_usesLibre3d(settings)) {
       if (SavedRouteMapPreview.instance.active) {
         if (mounted && _follow3d) setState(() => _follow3d = false);
         _syncPhoneFixWant();
         return;
       }
       // Не форсируем follow/zoom здесь — иначе каждый GPS-тик срывает pinch.
-      // Follow включает только «К машине» / явный 3D-focus.
       _syncPhoneFixWant();
       return;
     }
-    // 2D: после ручного pan не перетягиваем камеру обратно к объекту/маршруту.
+    // 2D / Yandex 3D: после ручного pan не перетягиваем камеру.
     if (!force && (_mapCameraDetached || _navCameraDetached)) {
       _syncPhoneFixWant();
       return;
@@ -2461,9 +2573,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       final c = _yandexController;
       if (c != null) {
         try {
-          final az = _manualCameraPose ? _manualBearingDeg : 0.0;
-          final tilt =
-              _manualCameraPose ? _manualTiltDeg.clamp(0.0, 60.0) : 0.0;
+          final az = _manualCameraPose
+              ? _manualBearingDeg
+              : (_usesYandex3d(settings) ? (await _currentYandexAzimuth()) : 0.0);
+          final tilt = _yandexTiltForMode(settings);
           await c.moveCamera(
             ym.CameraUpdate.newCameraPosition(
               ym.CameraPosition(
@@ -2492,10 +2605,20 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     });
   }
 
+  Future<double> _currentYandexAzimuth() async {
+    try {
+      final c = _yandexController;
+      if (c == null) return 0;
+      return (await c.getCameraPosition()).azimuth;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   Future<double?> _currentMapZoom() async {
     try {
       final settings = context.read<MapProviderSettings>();
-      if (settings.show3d) {
+      if (_usesLibre3d(settings)) {
         return _cameraBridge.currentZoom?.call();
       }
       final currentMapProvider = settings.mapProvider;
@@ -2513,7 +2636,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _zoomMapBy(double delta) async {
     if (!mounted) return;
     final settings = context.read<MapProviderSettings>();
-    if (settings.show3d) {
+    if (_usesLibre3d(settings)) {
       await _cameraBridge.zoomBy?.call(delta);
       return;
     }
@@ -2546,16 +2669,20 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final dBearing = dx * 0.35;
     final dTilt = dy * 0.22;
     final settings = context.read<MapProviderSettings>();
+    final tiltCeil = _usesYandex3d(settings) ||
+            settings.mapProvider == AppConstants.mapProviderYandex
+        ? YandexMapCamera.maxTiltDeg
+        : 85.0;
     setState(() {
       _manualCameraPose = true;
       _manualBearingDeg = (_manualBearingDeg + dBearing) % 360;
       if (_manualBearingDeg < 0) _manualBearingDeg += 360;
-      _manualTiltDeg = (_manualTiltDeg + dTilt).clamp(0.0, 85.0);
+      _manualTiltDeg = (_manualTiltDeg + dTilt).clamp(0.0, tiltCeil);
       if (settings.show3d) {
         _follow3d = true; // follow центра, bearing/tilt ручные
       }
     });
-    if (settings.show3d) {
+    if (_usesLibre3d(settings)) {
       await _cameraBridge.nudgePose?.call(
         bearingDelta: dBearing,
         tiltDelta: dTilt,
@@ -2573,7 +2700,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               target: cam.target,
               zoom: cam.zoom,
               azimuth: _manualBearingDeg,
-              tilt: _manualTiltDeg.clamp(0.0, 60.0),
+              tilt: YandexMapCamera.clampTilt(_manualTiltDeg),
             ),
           ),
         );
@@ -2583,18 +2710,29 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   Future<void> _resetCameraPose() async {
     if (!mounted) return;
+    final settings = context.read<MapProviderSettings>();
     setState(() {
       _manualCameraPose = false;
       _manualBearingDeg = 0;
-      _manualTiltDeg = DriveCamera.tiltDeg;
+      _manualTiltDeg = _usesYandex3d(settings) ||
+              settings.mapProvider == AppConstants.mapProviderYandex
+          ? YandexMapCamera.driveTiltDeg
+          : DriveCamera.tiltDeg;
       _follow3d = true;
       _navCameraDetached = false;
       _mapCameraDetached = false;
       _follow3dEpoch++;
     });
-    final settings = context.read<MapProviderSettings>();
-    if (settings.show3d) {
+    if (_usesLibre3d(settings)) {
       await _cameraBridge.resetDrivePose?.call();
+      return;
+    }
+    if (_usesYandex3d(settings)) {
+      if (_navRouteActive) {
+        await _focusCameraOnNavGuidance(snapFollow: true);
+      } else {
+        await _updateYandexDriveCamera(animate: true);
+      }
       return;
     }
     if (_navRouteActive) {
@@ -2610,6 +2748,30 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         );
       }
     }
+  }
+
+  Future<void> _resetYandexNorth() async {
+    if (!mounted) return;
+    setState(() => _manualBearingDeg = 0);
+    final c = _yandexController;
+    if (c == null) return;
+    try {
+      final cam = await c.getCameraPosition();
+      await c.moveCamera(
+        ym.CameraUpdate.newCameraPosition(
+          ym.CameraPosition(
+            target: cam.target,
+            zoom: cam.zoom,
+            azimuth: 0,
+            tilt: cam.tilt,
+          ),
+        ),
+        animation: const ym.MapAnimation(
+          type: ym.MapAnimationType.smooth,
+          duration: 0.35,
+        ),
+      );
+    } catch (_) {}
   }
 
   Future<void> _focusCameraOnCar(double lat, double lon) async {
@@ -2786,12 +2948,17 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
       // Даже при тех же координатах — вернуть камеру к машине (пользователь мог увести карту).
       if (moveCamera) {
-        final show3d = context.read<MapProviderSettings>().show3d;
-        if (show3d) {
+        final settings = context.read<MapProviderSettings>();
+        if (_usesLibre3d(settings)) {
           // Только если сейчас фокус на авто — иначе не перебиваем телефон.
           if (_follow3dTarget == 'car') {
             await _followSelectedCarIn3d();
           }
+        } else if (_usesYandex3d(settings) &&
+            _follow3d &&
+            _follow3dTarget == 'car' &&
+            !_mapCameraDetached) {
+          await _updateYandexDriveCamera(animate: true);
         } else if (zoomToCar) {
           await _focusCameraOnCar(lat, lon);
         } else {
@@ -2891,8 +3058,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final phone = PhoneFixSource.instance.fix;
     if (_navRouteActive && phone != null) {
       _navMotion.onPhoneGps(phone);
-      // 3D слушает motion сам; 2D ждёт trim-cell в _onNavMotionTick.
+      // Libre 3D слушает motion сам; Yandex 3D — в _applyNavTrimUi / follow tick.
       return;
+    }
+    final settings = context.read<MapProviderSettings>();
+    if (_usesYandex3d(settings) &&
+        _follow3d &&
+        !_mapCameraDetached &&
+        !_navCameraDetached) {
+      unawaited(_updateYandexDriveCamera());
     }
     // Запись: UI уже обновляет recorder-listener — не дублируем setState.
     if (PhoneRouteRecorder.instance.recording) return;
@@ -3131,11 +3305,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _refreshNavRemainingStats();
     _navEtaUiBucket = ((_navRemainingEtaS ?? 0) / 15).floor();
     _navDistUiBucket = ((_navRemainingDistanceM ?? 0) / 50).floor();
-    // 2D Yandex: обновление mapObjects часто сдвигает камеру — при ручном pan
+    // Yandex (2D и 3D): обновление mapObjects часто сдвигает камеру — при ручном pan
     // сохраняем позицию (иначе карта «липнет» к маршруту/маркеру).
     final settings = context.read<MapProviderSettings>();
-    final preserveYandex = !settings.show3d &&
-        settings.mapProvider == AppConstants.mapProviderYandex &&
+    final onYandex = settings.mapProvider == AppConstants.mapProviderYandex;
+    final preserveYandex = onYandex &&
+        !_usesLibre3d(settings) &&
         (_mapCameraDetached || _navCameraDetached);
     if (preserveYandex) {
       unawaited(_withPreservedYandexCamera(() {
@@ -3147,6 +3322,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     setState(() {
       _invalidateYandexMapObjectsCache();
     });
+    // Yandex 3D follow: двигаем камеру по trim без смены движка / сброса маршрута.
+    if (_usesYandex3d(settings) &&
+        _follow3d &&
+        !_navCameraDetached &&
+        !_mapCameraDetached) {
+      unawaited(_updateYandexDriveCamera());
+    }
   }
 
   bool _shouldShowReturnToCarFab(bool show3d) {
@@ -3576,7 +3758,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final fix = _navGuidanceFix;
     if (fix == null) return;
     final settings = context.read<MapProviderSettings>();
-    if (settings.show3d) {
+    if (_usesLibre3d(settings)) {
       if (!mounted) return;
       setState(() {
         _follow3d = true;
@@ -3589,9 +3771,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
     if (mounted) {
       setState(() {
+        _follow3d = true;
+        if (snapFollow) _follow3dEpoch++;
         _navCameraDetached = false;
         _mapCameraDetached = false;
       });
+    }
+    _syncPhoneFixWant();
+    if (_usesYandex3d(settings)) {
+      await _updateYandexDriveCamera(animate: true);
+      return;
     }
     final z = await _currentMapZoom();
     await _moveCameraTo(
@@ -6458,8 +6647,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _showMyLocation() async {
-    final show3d = context.read<MapProviderSettings>().show3d;
-    if (show3d) {
+    final settings = context.read<MapProviderSettings>();
+    if (_usesLibre3d(settings) || _usesYandex3d(settings)) {
       await _showMyLocationIn3d();
       return;
     }
@@ -6531,8 +6720,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         _follow3d = true;
         _follow3dEpoch++;
         _navChromeReady = true;
+        _navCameraDetached = false;
+        _mapCameraDetached = false;
       });
       _syncPhoneFixWant();
+      final settings = context.read<MapProviderSettings>();
+      if (_usesYandex3d(settings)) {
+        await _updateYandexDriveCamera(animate: true);
+      }
     } finally {
       _myLocationBusy = false;
     }
@@ -7040,9 +7235,28 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       locked: false,
       onTap: () {
         final next = !mapSettings.show3d;
+        final onYandex =
+            mapSettings.mapProvider == AppConstants.mapProviderYandex;
         mapSettings.setShow3d(next);
-        if (next) setState(() => _follow3d = true);
+        setState(() {
+          if (next) {
+            _follow3d = true;
+            _manualCameraPose = false;
+            _manualTiltDeg = onYandex
+                ? YandexMapCamera.driveTiltDeg
+                : DriveCamera.tiltDeg;
+            _navCameraDetached = false;
+            _mapCameraDetached = false;
+            _follow3dEpoch++;
+          } else {
+            _manualTiltDeg = YandexMapCamera.flatTiltDeg;
+          }
+        });
         _syncPhoneFixWant();
+        // Яндекс: тот же PlatformView — только плавный tilt, без сброса GPS/маршрута.
+        if (onYandex) {
+          unawaited(_animateYandexTiltMode(enter3d: next));
+        }
       },
       child: Text(
         '3D',
@@ -7136,7 +7350,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool get _musicPlayingInPanel =>
       _musicPlayerVisible && _nowPlaying.showPlayer;
 
-  /// Оценка высоты панели маршрута/плеера — чтобы zoom/orb сидели над ней.
+  void _reportNavChromeHeight(Size size) {
+    final h = size.height;
+    if (!mounted || (h - _navChromeMeasuredH).abs() <= 1.5) return;
+    setState(() => _navChromeMeasuredH = h);
+  }
+
+  /// Высота панели над композером + фиксированный зазор до orb/zoom.
+  /// Зазор от верхнего края панели до шара одинаков при свёрнутой и раскрытой панели.
   double _navInfoReserveHeight(double maxHeight) {
     if (_mapToolsExpanded || _telemetryPanelVisible) return 0;
     final music = _musicPlayingInPanel ? _kMusicMiniPlayerReserve : 0.0;
@@ -7144,16 +7365,25 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       // Только плеер — всё равно поднимаем шар и масштаб.
       return music > 0 ? music + 24 : 0;
     }
+    if (_navChromeMeasuredH > 0) {
+      return _navChromeMeasuredH + _kOrbAbovePanelGap;
+    }
     if (_mapRouteSuggestions.isNotEmpty) {
-      // Список адресов почти на весь экран над композером.
       return (maxHeight * 0.72).clamp(280.0, 640.0);
     }
-    if (_navDialogExpanded) {
-      return ((maxHeight * 0.38).clamp(140.0, 300.0) + music)
-          .clamp(140.0, 420.0);
-    }
-    // Свёрнутая шапка маршрута + опционально плеер.
-    return 92.0 + music;
+    // Fallback до первого measure (тот же зазор _kOrbAbovePanelGap).
+    final panel = _navDialogExpanded
+        ? ((maxHeight * 0.38).clamp(140.0, 300.0) + music).clamp(140.0, 420.0)
+        : 92.0 + music;
+    return panel + _kOrbAbovePanelGap;
+  }
+
+  /// Без GlobalKey: безопасно внутри AnimatedSwitcher (старый+новый кадр).
+  Widget _measureNavChrome(Widget child) {
+    return _NavChromeSizeProbe(
+      onSize: _reportNavChromeHeight,
+      child: child,
+    );
   }
 
   /// maxHeight ConstrainedBox панели маршрута (с запасом под плеер).
@@ -7190,13 +7420,21 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     required bool show3d,
     required bool visible,
   }) {
+    final settings = context.read<MapProviderSettings>();
+    final defaultTilt = _usesYandex3d(settings)
+        ? YandexMapCamera.driveTiltDeg
+        : DriveCamera.tiltDeg;
     final orb = CameraControlOrb(
       bearingDeg: _manualCameraPose
           ? _manualBearingDeg
-          : (_cameraBridge.currentBearing?.call() ?? 0),
+          : (_usesLibre3d(settings)
+              ? (_cameraBridge.currentBearing?.call() ?? 0)
+              : _manualBearingDeg),
       tiltDeg: _manualCameraPose
           ? _manualTiltDeg
-          : (_cameraBridge.currentTilt?.call() ?? DriveCamera.tiltDeg),
+          : (_usesLibre3d(settings)
+              ? (_cameraBridge.currentTilt?.call() ?? defaultTilt)
+              : defaultTilt),
       onNudge: (dx, dy) => unawaited(_nudgeCameraFromOrb(dx, dy)),
       onReset: () => unawaited(_resetCameraPose()),
     );
@@ -7334,7 +7572,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         return Stack(
           children: [
             Positioned.fill(
-              child: mapSettings.show3d
+              // Яндекс — основной 2D/3D (tilt на том же MapKit). Libre — резерв (OSM/2ГИС).
+              child: _usesLibre3d(mapSettings)
                   ? CarsoulLibreMap(
                       key: ValueKey('libre3d_${widget.car.id}'),
                       choice: _positionChoiceFor3d,
@@ -7578,43 +7817,47 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   child: _mapToolsExpanded
                       ? const SizedBox.shrink(key: ValueKey('nav_hidden'))
                       : _mapRouteSuggestions.isNotEmpty
-                          ? MapNavDialog(
-                              key: const ValueKey('nav_addresses'),
-                              task: _navTask ??
-                                  NavigationTask.waiting('Навигация'),
-                              carName: widget.car.nickname,
-                              carId: widget.car.id,
-                              expanded: _navDialogExpanded,
-                              fillAvailableHeight: true,
-                              routeConfirmed: _navRouteConfirmed,
-                              armedRouteIndex: _navRouteArmedIndex,
-                              divergenceWarning:
-                                  _phoneTrackerDivergenceWarning(),
-                              liveRemainingDistanceM: _navRemainingDistanceM,
-                              liveRemainingEtaSeconds: _navRemainingEtaS,
-                              music: _musicPlayerVisible ? _nowPlaying : null,
-                              onMusicPlayPause: () => unawaited(
-                                NowPlayingMediaService.instance.playPause(),
+                          ? _measureNavChrome(
+                              MapNavDialog(
+                                key: const ValueKey('nav_addresses'),
+                                task: _navTask ??
+                                    NavigationTask.waiting('Навигация'),
+                                carName: widget.car.nickname,
+                                carId: widget.car.id,
+                                expanded: _navDialogExpanded,
+                                fillAvailableHeight: true,
+                                routeConfirmed: _navRouteConfirmed,
+                                armedRouteIndex: _navRouteArmedIndex,
+                                divergenceWarning:
+                                    _phoneTrackerDivergenceWarning(),
+                                liveRemainingDistanceM: _navRemainingDistanceM,
+                                liveRemainingEtaSeconds: _navRemainingEtaS,
+                                music:
+                                    _musicPlayerVisible ? _nowPlaying : null,
+                                onMusicPlayPause: () => unawaited(
+                                  NowPlayingMediaService.instance.playPause(),
+                                ),
+                                onMusicNext: () => unawaited(
+                                  NowPlayingMediaService.instance.skipNext(),
+                                ),
+                                onMusicPrev: () => unawaited(
+                                  NowPlayingMediaService.instance
+                                      .skipPrevious(),
+                                ),
+                                onToggleExpanded: () => setState(() {
+                                  _navDialogExpanded = !_navDialogExpanded;
+                                  if (_navDialogExpanded) {
+                                    _musicAutoCollapsedNav = true;
+                                  }
+                                }),
+                                onEndRoute: () =>
+                                    unawaited(_closeNavigationTask()),
+                                onSelectRoute: (i) =>
+                                    unawaited(_onNavRouteChipTap(i)),
+                                suggestions: _mapRouteSuggestions,
+                                onPickSuggestion: (name) =>
+                                    unawaited(_routeToSavedPlaceByName(name)),
                               ),
-                              onMusicNext: () => unawaited(
-                                NowPlayingMediaService.instance.skipNext(),
-                              ),
-                              onMusicPrev: () => unawaited(
-                                NowPlayingMediaService.instance.skipPrevious(),
-                              ),
-                              onToggleExpanded: () => setState(() {
-                                _navDialogExpanded = !_navDialogExpanded;
-                                if (_navDialogExpanded) {
-                                  _musicAutoCollapsedNav = true;
-                                }
-                              }),
-                              onEndRoute: () =>
-                                  unawaited(_closeNavigationTask()),
-                              onSelectRoute: (i) =>
-                                  unawaited(_onNavRouteChipTap(i)),
-                              suggestions: _mapRouteSuggestions,
-                              onPickSuggestion: (name) =>
-                                  unawaited(_routeToSavedPlaceByName(name)),
                             )
                           : Align(
                               key: const ValueKey('nav_route'),
@@ -7628,49 +7871,53 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                                 child: SingleChildScrollView(
                                   reverse: false,
                                   physics: const ClampingScrollPhysics(),
-                                  child: MapNavDialog(
-                                  task: _navTask ??
-                                      NavigationTask.waiting('Навигация'),
-                                  carName: widget.car.nickname,
-                                  carId: widget.car.id,
-                                  expanded: _navDialogExpanded,
-                                  routeConfirmed: _navRouteConfirmed,
-                                  armedRouteIndex: _navRouteArmedIndex,
-                                  divergenceWarning:
-                                      _phoneTrackerDivergenceWarning(),
-                                  liveRemainingDistanceM:
-                                      _navRemainingDistanceM,
-                                  liveRemainingEtaSeconds: _navRemainingEtaS,
-                                  music: _musicPlayerVisible
-                                      ? _nowPlaying
-                                      : null,
-                                  onMusicPlayPause: () => unawaited(
-                                    NowPlayingMediaService.instance
-                                        .playPause(),
+                                  child: _measureNavChrome(
+                                    MapNavDialog(
+                                      task: _navTask ??
+                                          NavigationTask.waiting('Навигация'),
+                                      carName: widget.car.nickname,
+                                      carId: widget.car.id,
+                                      expanded: _navDialogExpanded,
+                                      routeConfirmed: _navRouteConfirmed,
+                                      armedRouteIndex: _navRouteArmedIndex,
+                                      divergenceWarning:
+                                          _phoneTrackerDivergenceWarning(),
+                                      liveRemainingDistanceM:
+                                          _navRemainingDistanceM,
+                                      liveRemainingEtaSeconds:
+                                          _navRemainingEtaS,
+                                      music: _musicPlayerVisible
+                                          ? _nowPlaying
+                                          : null,
+                                      onMusicPlayPause: () => unawaited(
+                                        NowPlayingMediaService.instance
+                                            .playPause(),
+                                      ),
+                                      onMusicNext: () => unawaited(
+                                        NowPlayingMediaService.instance
+                                            .skipNext(),
+                                      ),
+                                      onMusicPrev: () => unawaited(
+                                        NowPlayingMediaService.instance
+                                            .skipPrevious(),
+                                      ),
+                                      onToggleExpanded: () => setState(() {
+                                        _navDialogExpanded =
+                                            !_navDialogExpanded;
+                                        if (_navDialogExpanded) {
+                                          _musicAutoCollapsedNav = true;
+                                        }
+                                      }),
+                                      onEndRoute: () =>
+                                          unawaited(_closeNavigationTask()),
+                                      onSelectRoute: (i) =>
+                                          unawaited(_onNavRouteChipTap(i)),
+                                      suggestions: _mapRouteSuggestions,
+                                      onPickSuggestion: (name) => unawaited(
+                                        _routeToSavedPlaceByName(name),
+                                      ),
+                                    ),
                                   ),
-                                  onMusicNext: () => unawaited(
-                                    NowPlayingMediaService.instance
-                                        .skipNext(),
-                                  ),
-                                  onMusicPrev: () => unawaited(
-                                    NowPlayingMediaService.instance
-                                        .skipPrevious(),
-                                  ),
-                                  onToggleExpanded: () => setState(() {
-                                    _navDialogExpanded = !_navDialogExpanded;
-                                    if (_navDialogExpanded) {
-                                      _musicAutoCollapsedNav = true;
-                                    }
-                                  }),
-                                  onEndRoute: () =>
-                                      unawaited(_closeNavigationTask()),
-                                  onSelectRoute: (i) =>
-                                      unawaited(_onNavRouteChipTap(i)),
-                                  suggestions: _mapRouteSuggestions,
-                                  onPickSuggestion: (name) => unawaited(
-                                    _routeToSavedPlaceByName(name),
-                                  ),
-                                ),
                                 ),
                               ),
                             ),
@@ -7889,8 +8136,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               ),
             ),
 
-            // Компас — самый верхний Flutter-слой (кроме композера), слева под шапкой.
-            // Нативный MapLibre-компас отключён: он периодически всплывал и клипался.
+            // Компас — 3D (Yandex tilt или Libre reserve), слева под шапкой.
             if (!_telemetryPanelVisible && mapSettings.show3d)
               Positioned(
                 left: 12,
@@ -7901,16 +8147,25 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                     duration: const Duration(milliseconds: 180),
                     opacity: _mapToolsExpanded ? 0 : 1,
                     child: MapCompassButton(
-                      bearingOf: () => _manualCameraPose
-                          ? _manualBearingDeg
-                          : (_cameraBridge.currentBearing?.call() ?? 0),
+                      bearingOf: () {
+                        if (_manualCameraPose) return _manualBearingDeg;
+                        if (_usesLibre3d(mapSettings)) {
+                          return _cameraBridge.currentBearing?.call() ?? 0;
+                        }
+                        return _manualBearingDeg;
+                      },
                       onResetNorth: () {
                         if (_manualCameraPose) {
                           setState(() => _manualBearingDeg = 0);
                         }
-                        unawaited(
-                          _cameraBridge.resetNorth?.call() ?? Future.value(),
-                        );
+                        if (_usesLibre3d(mapSettings)) {
+                          unawaited(
+                            _cameraBridge.resetNorth?.call() ??
+                                Future.value(),
+                          );
+                        } else {
+                          unawaited(_resetYandexNorth());
+                        }
                       },
                     ),
                   ),
@@ -9412,5 +9667,46 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       onSto: () => _openExternalSearch('СТО рядом', 'СТО'),
       onParking: () => _openExternalSearch('парковка рядом', 'парковки'),
     );
+  }
+}
+
+/// Сообщает фактический Size ребёнка после layout (для зазора orb ↔ панель).
+class _NavChromeSizeProbe extends SingleChildRenderObjectWidget {
+  const _NavChromeSizeProbe({
+    required this.onSize,
+    required Widget child,
+  }) : super(child: child);
+
+  final ValueChanged<Size> onSize;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) {
+    return _RenderNavChromeSizeProbe(onSize);
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _RenderNavChromeSizeProbe renderObject,
+  ) {
+    renderObject.onSize = onSize;
+  }
+}
+
+class _RenderNavChromeSizeProbe extends RenderProxyBox {
+  _RenderNavChromeSizeProbe(this.onSize);
+
+  ValueChanged<Size> onSize;
+  Size? _last;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final s = size;
+    if (_last == s) return;
+    _last = s;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      onSize(s);
+    });
   }
 }
