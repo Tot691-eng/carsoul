@@ -29,8 +29,9 @@ class NavigationMotion extends ChangeNotifier {
   bool _running = false;
   bool _hasPose = false;
 
-  /// Ячейка прогресса (~8 м) — когда меняется, можно обновить ленту на карте.
+  /// Ячейка прогресса (~3 м) — лента ближе к стрелке, без rebuild на каждый кадр.
   int _trimCell = -1;
+  static const double trimCellMeters = 3;
 
   GeoFix? _displayFix;
   int? _frameCallbackId;
@@ -222,15 +223,25 @@ class NavigationMotion extends ChangeNotifier {
       speedMps: _speedMps,
       courseDeg: _bearing,
     );
-    final cell = (_displayM / 8.0).floor();
-    final cellChanged = cell != _trimCell;
+    final cell = (_displayM / trimCellMeters).floor();
     _trimCell = cell;
     notifyListeners();
-    // cellChanged доступен снаружи через trimCell.
-    if (cellChanged) {
-      // уже notify
-    }
   }
+
+  /// Оставшиеся метры по кешированной длине маршрута.
+  double remainingMeters() {
+    if (_routeLen <= 0) return 0;
+    return (_routeLen - _displayM).clamp(0.0, _routeLen);
+  }
+
+  /// GPS старше этого — поза predicted / остановлена (см. _onFrame).
+  bool get gpsStale {
+    final at = _lastGpsAt;
+    if (at == null) return true;
+    return DateTime.now().toUtc().difference(at) > const Duration(seconds: 4);
+  }
+
+  bool get isPredicted => gpsStale && _speedMps >= 0.8 && !_offRoute;
 
   void _rebuildCum() {
     if (_route.length < 2) {

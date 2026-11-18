@@ -33,6 +33,8 @@ class MapNavDialog extends StatelessWidget {
     this.onMusicPlayPause,
     this.onMusicNext,
     this.onMusicPrev,
+    this.liveRemainingDistanceM,
+    this.liveRemainingEtaSeconds,
   });
 
   final NavigationTask task;
@@ -60,6 +62,10 @@ class MapNavDialog extends StatelessWidget {
   final VoidCallback? onMusicPlayPause;
   final VoidCallback? onMusicNext;
   final VoidCallback? onMusicPrev;
+
+  /// Живой остаток пути (м) / ETA (с) из NavigationMotion — не замороженный plan.
+  final double? liveRemainingDistanceM;
+  final int? liveRemainingEtaSeconds;
 
   @override
   Widget build(BuildContext context) {
@@ -131,6 +137,8 @@ class MapNavDialog extends StatelessWidget {
                                 task,
                                 selected,
                                 divergenceWarning: divergenceWarning,
+                                liveRemainingDistanceM: liveRemainingDistanceM,
+                                liveRemainingEtaSeconds: liveRemainingEtaSeconds,
                               ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -183,7 +191,8 @@ class MapNavDialog extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '${_etaLine(selected)} · ${_distanceLine(selected)}',
+                              '${_etaLine(selected, liveSeconds: liveRemainingEtaSeconds)} · '
+                              '${_distanceLine(selected, liveMeters: liveRemainingDistanceM)}',
                               style: theme.textTheme.titleMedium?.copyWith(
                                 fontWeight: FontWeight.w700,
                                 fontSize: 16,
@@ -365,6 +374,8 @@ class MapNavDialog extends StatelessWidget {
     NavigationTask task,
     RoutePlan? selected, {
     String? divergenceWarning,
+    double? liveRemainingDistanceM,
+    int? liveRemainingEtaSeconds,
   }) {
     final warn = (divergenceWarning ?? '').trim();
     if (warn.isNotEmpty) return warn;
@@ -382,22 +393,26 @@ class MapNavDialog extends StatelessWidget {
         if (selected == null) {
           return dest.isEmpty ? 'Маршрут готов' : 'Едем к $dest';
         }
-        final meta = '${_etaLine(selected)} · ${_distanceLine(selected)}';
+        final meta =
+            '${_etaLine(selected, liveSeconds: liveRemainingEtaSeconds)} · '
+            '${_distanceLine(selected, liveMeters: liveRemainingDistanceM)}';
         if (dest.isEmpty) return meta;
         return '$meta · $dest';
     }
   }
 
-  static String _etaLine(RoutePlan plan) {
-    final mins = (plan.etaSeconds / 60).round().clamp(1, 9999);
-    if (mins < 60) return '$mins мин в пути';
+  static String _etaLine(RoutePlan plan, {int? liveSeconds}) {
+    final sec = (liveSeconds ?? plan.etaSeconds.round()).clamp(1, 99999);
+    final mins = (sec / 60).round().clamp(1, 9999);
+    if (mins < 60) return '$mins мин';
     final h = mins ~/ 60;
     final m = mins % 60;
-    return m == 0 ? '$h ч в пути' : '$h ч $m мин в пути';
+    return m == 0 ? '$h ч' : '$h ч $m мин';
   }
 
-  static String _distanceLine(RoutePlan plan) {
-    final km = plan.distanceM / 1000.0;
+  static String _distanceLine(RoutePlan plan, {double? liveMeters}) {
+    final meters = liveMeters ?? plan.distanceM;
+    final km = meters / 1000.0;
     final kmStr = km >= 100
         ? km.toStringAsFixed(0)
         : km.toStringAsFixed(1).replaceAll('.', ',');

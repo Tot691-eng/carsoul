@@ -22,6 +22,7 @@ import '../navigation/drive_camera.dart';
 import '../navigation/map_camera_bridge.dart';
 import '../navigation/map_nav_dialog.dart';
 import '../navigation/navigation_motion.dart';
+import '../navigation/navigation_progress.dart';
 import '../navigation/navigation_task.dart';
 import '../navigation/navigation_voice.dart';
 import '../navigation/phone_fix_source.dart';
@@ -363,6 +364,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   final NavigationMotion _navMotion = NavigationMotion();
   int _lastNavMotionTrimCell = -1;
   DateTime? _lastNavUiAt;
+  Timer? _navUiTrailingTimer;
+  /// Живой остаток (кеш маршрута + progress) — не замороженный plan.eta.
+  double? _navRemainingDistanceM;
+  int? _navRemainingEtaS;
+  int _navEtaUiBucket = -1;
+  int _navDistUiBucket = -1;
   GeoFix? _trackerFix;
   bool _follow3d = true;
   bool _navChromeReady = false;
@@ -1826,7 +1833,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
     }
 
-    final me = _myLocationPoint;
+    // На активном маршруте — только стрелка guidance, без сырого «я».
+    final me = _navRouteActive ? null : _myLocationPoint;
     if (me != null && _mapkitIconsReady && _mapkitMyLocationIcon != null) {
       objects.add(
         ym.PlacemarkMapObject(
@@ -3035,20 +3043,71 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final phone = PhoneFixSource.instance.fix;
     if (phone != null) _navMotion.onPhoneGps(phone);
     _lastNavMotionTrimCell = _navMotion.trimCell;
+    _refreshNavRemainingStats();
+    // Системный слой «я» не конкурирует со стрелкой навигации.
+    unawaited(_releaseForegroundGps());
+  }
+
+  void _refreshNavRemainingStats() {
+    final plan = _navTask?.selectedRoute;
+    if (plan == null || !_navMotion.hasPose) {
+      _navRemainingDistanceM = null;
+      _navRemainingEtaS = null;
+      return;
+    }
+    final rem = NavigationProgress.remainingDistanceM(
+      routeLengthM: _navMotion.routeLengthMeters,
+      progressM: _navMotion.progressMeters,
+      planDistanceM: plan.distanceM,
+    );
+    final eta = NavigationProgress.remainingEtaSeconds(
+      plan: plan,
+      routeLengthM: _navMotion.routeLengthMeters,
+      progressM: _navMotion.progressMeters,
+      speedMps: _navMotion.displayFix?.speedMps,
+    );
+    _navRemainingDistanceM = rem;
+    _navRemainingEtaS = eta;
   }
 
   void _onNavMotionTick() {
     if (!mounted || !_navRouteActive) return;
+    _refreshNavRemainingStats();
     final cell = _navMotion.trimCell;
-    // Ленту/пробки обновляем только при смене ~8 м ячейки — не каждый кадр.
-    if (cell == _lastNavMotionTrimCell) return;
-    _lastNavMotionTrimCell = cell;
-    final now = DateTime.now();
-    final last = _lastNavUiAt;
-    if (last != null && now.difference(last) < const Duration(milliseconds: 120)) {
+    final cellChanged = cell != _lastNavMotionTrimCell;
+    final etaBucket = ((_navRemainingEtaS ?? 0) / 15).floor(); // ~15 с
+    final distBucket = ((_navRemainingDistanceM ?? 0) / 50).floor(); // ~50 м
+    final statsChanged =
+        etaBucket != _navEtaUiBucket || distBucket != _navDistUiBucket;
+    // Лёгкий setState только для ETA/км — без инвалидации всей карты.
+    if (!cellChanged) {
+      if (!statsChanged) return;
+      _navEtaUiBucket = etaBucket;
+      _navDistUiBucket = distBucket;
+      setState(() {});
       return;
     }
-    _lastNavUiAt = now;
+    // Trim-ячейка: trailing debounce — не теряем cell при throttle.
+    final now = DateTime.now();
+    final last = _lastNavUiAt;
+    if (last != null &&
+        now.difference(last) < const Duration(milliseconds: 100)) {
+      _navUiTrailingTimer?.cancel();
+      _navUiTrailingTimer = Timer(const Duration(milliseconds: 110), () {
+        if (!mounted || !_navRouteActive) return;
+        _applyNavTrimUi();
+      });
+      return;
+    }
+    _applyNavTrimUi();
+  }
+
+  void _applyNavTrimUi() {
+    _lastNavMotionTrimCell = _navMotion.trimCell;
+    _lastNavUiAt = DateTime.now();
+    _refreshNavRemainingStats();
+    _navEtaUiBucket = ((_navRemainingEtaS ?? 0) / 15).floor();
+    _navDistUiBucket = ((_navRemainingDistanceM ?? 0) / 50).floor();
     setState(() {
       _invalidateYandexMapObjectsCache();
     });
@@ -3070,9 +3129,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (_navRouteActive) {
       final guide = _navGuidanceFix;
       if (guide == null) return base;
+      // Не передаём сырой phone — иначе синяя точка рядом со стрелкой.
       return VehiclePositionChoice(
         car: base.car,
-        phone: base.phone,
+        phone: null,
         guidance: guide,
         recordSource: base.recordSource,
       );
@@ -3514,6 +3574,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     RouteTrafficColors.resetProgress();
     _navMotion.clear();
     _lastNavMotionTrimCell = -1;
+    _navRemainingDistanceM = null;
+    _navRemainingEtaS = null;
+    _navEtaUiBucket = -1;
+    _navDistUiBucket = -1;
     setState(() {
       _navTask = null;
       _navRouteConfirmed = false;
@@ -3620,6 +3684,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _phoneRecordUiTimer?.cancel();
     _saveMapStateDebounce?.cancel();
     _navFixUiTimer?.cancel();
+    _navUiTrailingTimer?.cancel();
     _navMotion.removeListener(_onNavMotionTick);
     _navMotion.dispose();
     _cameraBridge.clear();
@@ -7350,6 +7415,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                               armedRouteIndex: _navRouteArmedIndex,
                               divergenceWarning:
                                   _phoneTrackerDivergenceWarning(),
+                              liveRemainingDistanceM: _navRemainingDistanceM,
+                              liveRemainingEtaSeconds: _navRemainingEtaS,
                               music: _musicPlayerVisible ? _nowPlaying : null,
                               onMusicPlayPause: () => unawaited(
                                 NowPlayingMediaService.instance.playPause(),
@@ -8453,7 +8520,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
     }
 
-    final me = _myLocationPoint;
+    final me = _navRouteActive ? null : _myLocationPoint;
     if (me != null) {
       markers.add(
         Marker(

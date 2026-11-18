@@ -775,11 +775,13 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
             await c.updateSymbol(_arrow!, options);
           }
         }
+        // Активная навигация: только стрелка — сырой GPS не рисуем.
+        final hideRawPhone = widget.navigationMotion?.hasPose == true;
         final sameSpot = phoneFix != null &&
             vehicle != null &&
             (phoneFix.lat - vehicle.lat).abs() <= 0.00005 &&
             (phoneFix.lon - vehicle.lon).abs() <= 0.00005;
-        if (phoneFix == null || sameSpot) {
+        if (hideRawPhone || phoneFix == null || sameSpot) {
           if (_phone != null) {
             await c.removeSymbol(_phone!);
             _phone = null;
