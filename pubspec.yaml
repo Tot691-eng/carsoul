@@ -1,4 +1,4 @@
-﻿name: car_soul_flutter
+name: car_soul_flutter
 description: "A new Flutter project."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.0.306+397
+version: 2.0.307+398
 
 environment:
   sdk: ^3.10.7
@@ -37,81 +37,81 @@ dependencies:
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
 
-  # HTTP РєР»РёРµРЅС‚ РґР»СЏ СЂР°Р±РѕС‚С‹ СЃ API
+  # HTTP клиент для работы с API
   http: ^1.1.0
 
   # State management
   provider: ^6.1.1
 
-  # Р›РѕРєР°Р»СЊРЅРѕРµ С…СЂР°РЅРёР»РёС‰Рµ
+  # Локальное хранилище
   shared_preferences: ^2.2.2
 
-  # JSON СЃРµСЂРёР°Р»РёР·Р°С†РёСЏ
+  # JSON сериализация
   json_annotation: ^4.8.1
 
-  # РќР°РІРёРіР°С†РёСЏ
+  # Навигация
   go_router: ^12.1.3
 
-  # UI РєРѕРјРїРѕРЅРµРЅС‚С‹
+  # UI компоненты
   flutter_svg: ^2.0.9
   cached_network_image: ^3.3.0
 
-  # Р“РѕР»РѕСЃРѕРІС‹Рµ РєРѕРјР°РЅРґС‹ (7.3+ вЂ” Р±РµР· deprecated Registrar, СЃРѕРІРјРµСЃС‚РёРјРѕСЃС‚СЊ СЃ РЅРѕРІС‹Рј embedding)
+  # Голосовые команды (7.3+ — без deprecated Registrar, совместимость с новым embedding)
   speech_to_text: ^7.3.0
   flutter_tts: ^4.0.2
   just_audio: ^0.9.46
 
-  # Р Р°Р·СЂРµС€РµРЅРёСЏ
+  # Разрешения
   permission_handler: ^12.0.0
 
-  # РќРµРїСЂРµСЂС‹РІРЅС‹Р№ РјРёРєСЂРѕС„РѕРЅ Р·РІРѕРЅРєР°: РѕРґРЅР° Р·Р°РїРёСЃСЊ РЅР° РІРµСЃСЊ СЂР°Р·РіРѕРІРѕСЂ, Р±РµР· СЃРµСЃСЃРёР№ Android SpeechRecognizer.
+  # Непрерывный микрофон звонка: одна запись на весь разговор, без сессий Android SpeechRecognizer.
   vosk_flutter_fixed: ^0.1.4
 
-  # РўРµР»РµС„РѕРЅРЅР°СЏ РєРЅРёРіР° (РґСЂСѓР·СЊСЏ РІ В«РњРѕР№ РіР°СЂР°Р¶В»)
+  # Телефонная книга (друзья в «Мой гараж»)
   flutter_contacts: ^1.1.9+2
 
-  # РљР°РјРµСЂР° РґР»СЏ С„РѕС‚РѕРіСЂР°С„РёСЂРѕРІР°РЅРёСЏ РґРѕРєСѓРјРµРЅС‚РѕРІ
+  # Камера для фотографирования документов
   image_picker: ^1.0.7
 
-  # OCR (Р»РѕРєР°Р»СЊРЅРѕ РЅР° СѓСЃС‚СЂРѕР№СЃС‚РІРµ) РґР»СЏ СЂР°СЃРїРѕР·РЅР°РІР°РЅРёСЏ РґРѕРєСѓРјРµРЅС‚РѕРІ (VIN/РіРѕСЃРЅРѕРјРµСЂ/РјР°СЂРєР°/РјРѕРґРµР»СЊ)
+  # OCR (локально на устройстве) для распознавания документов (VIN/госномер/марка/модель)
   google_mlkit_text_recognition: ^0.15.0
 
-  # Р”Р»СЏ СЂР°Р±РѕС‚С‹ СЃ С„Р°Р№Р»Р°РјРё
+  # Для работы с файлами
   path_provider: ^2.1.1
   image: ^4.5.4
 
-  # РџРѕРґРµР»РёС‚СЊСЃСЏ С„Р°Р№Р»РѕРј (Р·Р°РєР°Р·-РЅР°СЂСЏРґ)
+  # Поделиться файлом (заказ-наряд)
   share_plus: ^10.0.2
 
-  # Р’С‹Р±РѕСЂ С„Р°Р№Р»Р° (PDF/РёР·РѕР±СЂР°Р¶РµРЅРёРµ РїРѕР»РёСЃР°)
+  # Выбор файла (PDF/изображение полиса)
   file_picker: ^8.0.0
 
-  # РћС‚РєСЂС‹С‚СЊ С„Р°Р№Р» РІРѕ РІРЅРµС€РЅРµРј РїСЂРёР»РѕР¶РµРЅРёРё
+  # Открыть файл во внешнем приложении
   open_filex: ^4.6.0
 
-  # РћС‚РєСЂС‹С‚РёРµ СЃСЃС‹Р»РѕРє (С‚РµР»РµС„РѕРЅ, telegram, email)
+  # Открытие ссылок (телефон, telegram, email)
   url_launcher: ^6.3.1
 
-  # РљР°СЂС‚Р°: OpenStreetMap С‡РµСЂРµР· flutter_map
+  # Карта: OpenStreetMap через flutter_map
   flutter_map: ^7.0.0
   latlong2: ^0.9.0
 
-  # РЇРЅРґРµРєСЃ.РљР°СЂС‚С‹ (MapKit)
+  # Яндекс.Карты (MapKit)
   yandex_mapkit: ^4.2.1
-  # 3D-РєР°СЂС‚Р°. РџРѕРґР»РѕР¶РєР° РІСЂРµРјРµРЅРЅР°СЏ, РЇРЅРґРµРєСЃ Рё OSM РѕСЃС‚Р°СЋС‚СЃСЏ.
+  # 3D-карта. Подложка временная, Яндекс и OSM остаются.
   maplibre_gl: ^0.27.1
 
-  # Р“РµРѕР»РѕРєР°С†РёСЏ (РјРµСЃС‚РѕРїРѕР»РѕР¶РµРЅРёРµ СЃРјР°СЂС‚С„РѕРЅР°)
+  # Геолокация (местоположение смартфона)
   geolocator: ^13.0.2
 
-  # Р¤РѕРЅРѕРІС‹Рµ Р·Р°РґР°С‡Рё (СЃРёРЅС…СЂРѕРЅРёР·Р°С†РёСЏ РѕРґРѕРјРµС‚СЂР°)
+  # Фоновые задачи (синхронизация одометра)
   workmanager: ^0.6.0
 
-  # Р›РѕРєР°Р»СЊРЅС‹Рµ push-СѓРІРµРґРѕРјР»РµРЅРёСЏ (СѓС‚СЂРѕ, РґРµРЅСЊ, Р°Р»РµСЂС‚С‹)
+  # Локальные push-уведомления (утро, день, алерты)
   flutter_local_notifications: ^18.0.1
   timezone: ^0.10.0
 
-  # РњРіРЅРѕРІРµРЅРЅС‹Рµ push СЃ СЃРµСЂРІРµСЂР° (FCM). РќСѓР¶РµРЅ android/app/google-services.json
+  # Мгновенные push с сервера (FCM). Нужен android/app/google-services.json
   firebase_core: ^3.8.1
   firebase_messaging: ^15.1.6
 
@@ -126,19 +126,19 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
 
-  # Р“РµРЅРµСЂР°С†РёСЏ РєРѕРґР° РґР»СЏ JSON
+  # Генерация кода для JSON
   build_runner: ^2.4.7
   json_serializable: ^6.7.1
 
-  # РРєРѕРЅРєР° РїСЂРёР»РѕР¶РµРЅРёСЏ РёР· Р»РѕРіРѕС‚РёРїР°
+  # Иконка приложения из логотипа
   flutter_launcher_icons: ^0.14.3
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
 
-# РРєРѕРЅРєР°: Р»РѕРіРѕС‚РёРї РїРѕ С†РµРЅС‚СЂСѓ, РЅРµ СЂР°СЃС‚СЏРЅСѓС‚. Р§С‚РѕР±С‹ Р»РѕРіРѕС‚РёРї Р±С‹Р» РЅРѕСЂРјР°Р»СЊРЅРѕРіРѕ СЂР°Р·РјРµСЂР° РїРѕ С†РµРЅС‚СЂСѓ,
-# РёСЃРїРѕР»СЊР·СѓР№С‚Рµ РёР·РѕР±СЂР°Р¶РµРЅРёРµ СЃ РїСЂРѕР·СЂР°С‡РЅС‹РјРё РѕС‚СЃС‚СѓРїР°РјРё (Р»РѕРіРѕС‚РёРї РІ С†РµРЅС‚СЂРµ, РЅР°РїСЂРёРјРµСЂ 1024x1024).
-# Р›РёР±Рѕ Р·Р°РјРµРЅРёС‚Рµ image_path РЅР° assets/logo_icon.png СЃ С‚Р°РєРёРј РёР·РѕР±СЂР°Р¶РµРЅРёРµРј.
+# Иконка: логотип по центру, не растянут. Чтобы логотип был нормального размера по центру,
+# используйте изображение с прозрачными отступами (логотип в центре, например 1024x1024).
+# Либо замените image_path на assets/logo_icon.png с таким изображением.
 flutter_launcher_icons:
   android: true
   ios: true

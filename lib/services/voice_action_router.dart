@@ -1,4 +1,5 @@
 import '../navigation/navigation_voice.dart';
+import '../services/carsoul_command_registry.dart';
 import '../utils/chat_intent.dart';
 
 /// Универсальные голосовые действия поверх существующих сервисов.
@@ -16,6 +17,10 @@ enum VoiceActionKind {
   navigationCancel,
   navigationRemaining,
   navigationAlt,
+  sos,
+  tripStart,
+  tripStop,
+  openScreen,
 }
 
 class VoiceAction {
@@ -41,6 +46,19 @@ class VoiceActionRouter {
   static VoiceAction resolve(String text) {
     final t = ChatIntent.norm(text);
     if (t.isEmpty) return const VoiceAction(VoiceActionKind.none);
+
+    if (CarsoulCommandRegistry.isSos(text)) {
+      return VoiceAction(VoiceActionKind.sos, raw: text);
+    }
+    if (CarsoulCommandRegistry.isTripStart(text)) {
+      return VoiceAction(VoiceActionKind.tripStart, raw: text);
+    }
+    if (CarsoulCommandRegistry.isTripStop(text)) {
+      return VoiceAction(VoiceActionKind.tripStop, raw: text);
+    }
+    if (CarsoulCommandRegistry.matchOpenOrAction(text) != null) {
+      return VoiceAction(VoiceActionKind.openScreen, raw: text);
+    }
 
     if (NavigationVoice.cancels(text)) {
       return VoiceAction(VoiceActionKind.navigationCancel, raw: text);

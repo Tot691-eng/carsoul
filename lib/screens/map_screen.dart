@@ -4104,6 +4104,41 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       case VoiceActionKind.musicOpen:
         await _handleMusicVoice(action.kind);
         return;
+      case VoiceActionKind.tripStart:
+        if (PhoneRouteRecorder.instance.recording) {
+          await _speakNav('Хозяин, мы уже записываем нашу поездку.');
+          return;
+        }
+        final started =
+            await PhoneRouteRecorder.instance.start(forCarId: widget.car.id);
+        await _speakNav(
+          started
+              ? 'Хорошо, хозяин. Записываю наш маршрут.'
+              : '${widget.car.nickname}: нужен доступ к геолокации.',
+        );
+        return;
+      case VoiceActionKind.tripStop:
+        if (!PhoneRouteRecorder.instance.recording) {
+          await _speakNav(
+            '${widget.car.nickname}: сейчас поездка не записывается.',
+          );
+          return;
+        }
+        final stopped = await PhoneRouteRecorder.instance.stop();
+        final km = stopped?.km;
+        await _speakNav(
+          km == null
+              ? 'Поездка завершена. Мало точек для маршрута.'
+              : 'Поездка завершена. Мы проехали ${km.toStringAsFixed(1)} километров.',
+        );
+        return;
+      case VoiceActionKind.sos:
+      case VoiceActionKind.openScreen:
+        // Полный SOS / вкладки — на главной (SosClient + MainScreen tabs).
+        await _speakNav(
+          '${widget.car.nickname}: скажи это на главной — так надёжнее.',
+        );
+        return;
       case VoiceActionKind.none:
         return;
     }

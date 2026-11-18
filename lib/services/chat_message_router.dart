@@ -1,4 +1,5 @@
 import '../services/car_auto_news_service.dart';
+import '../services/carsoul_command_registry.dart';
 import '../services/conversation_intelligence.dart';
 import '../services/car_routine_engagement_service.dart';
 import '../services/car_travel_ideas_service.dart';
@@ -9,6 +10,18 @@ import '../utils/chat_intent.dart';
 
 /// Куда направить сообщение пользователя до вызова AI/сети.
 enum ChatMessageRoute {
+  /// Экстренный SOS — выше LLM и обычного диалога.
+  sos,
+
+  /// Старт / стоп записи поездки (PhoneRouteRecorder).
+  tripRecord,
+
+  /// Открыть существующий раздел (вкладка MainScreen / настройки).
+  openScreen,
+
+  /// Объяснить конкретную функцию из реестра.
+  featureExplain,
+
   /// «Домой на ночь» / «ещё в пути» после вечернего вопроса.
   eveningTripReply,
 
@@ -103,11 +116,31 @@ class ChatMessageRouter {
     final text = ctx.text.trim();
     if (text.isEmpty) return ChatMessageRoute.aiAssistant;
 
+    // SOS — до LLM и вечерних реплик.
+    if (CarsoulCommandRegistry.isSos(text)) {
+      return ChatMessageRoute.sos;
+    }
+
+    if (CarsoulCommandRegistry.isTripStart(text) ||
+        CarsoulCommandRegistry.isTripStop(text)) {
+      return ChatMessageRoute.tripRecord;
+    }
+
     if (ctx.eveningAwaitingTripReply) {
       final ev = CarRoutineEngagementService.interpretEveningReply(text);
       if (ev != EveningTripReply.unclear) {
         return ChatMessageRoute.eveningTripReply;
       }
+    }
+
+    final openCmd = CarsoulCommandRegistry.matchOpenOrAction(text);
+    if (openCmd != null) {
+      return ChatMessageRoute.openScreen;
+    }
+
+    final explain = CarsoulCommandRegistry.matchExplain(text);
+    if (explain != null) {
+      return ChatMessageRoute.featureExplain;
     }
 
     if (CarAutoNewsService.looksLikeNewsRequest(text)) {

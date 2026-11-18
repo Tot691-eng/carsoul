@@ -231,6 +231,73 @@ extension _MainScreenChatHandlers on _MainScreenState {
       );
 
       switch (route) {
+        case ChatMessageRoute.sos:
+          final sosReply = await _handleVoiceSos();
+          if (!mounted) return;
+          setState(() {
+            _messages.add(
+              ChatMessage.ai(sosReply, emotion: ChatMessageEmotion.care),
+            );
+            _isLoading = false;
+          });
+          _scrollToBottom();
+          _schedulePersistChat();
+          await _speakResponse(sosReply);
+          return;
+
+        case ChatMessageRoute.tripRecord:
+          final tripReply = await _handleVoiceTripRecord(text);
+          if (!mounted) return;
+          setState(() {
+            _messages.add(
+              ChatMessage.ai(tripReply, emotion: ChatMessageEmotion.care),
+            );
+            _isLoading = false;
+          });
+          _scrollToBottom();
+          _schedulePersistChat();
+          await _speakResponse(tripReply);
+          return;
+
+        case ChatMessageRoute.openScreen:
+          final openReply = await _handleVoiceOpenScreen(text);
+          if (!mounted) return;
+          if (openReply.trim().isEmpty) {
+            setState(() => _isLoading = false);
+            CarVoiceWave.instance.idleIfThinking();
+            _scrollToBottom();
+            _schedulePersistChat();
+            return;
+          }
+          setState(() {
+            _messages.add(
+              ChatMessage.ai(openReply, emotion: ChatMessageEmotion.care),
+            );
+            _isLoading = false;
+          });
+          _scrollToBottom();
+          _schedulePersistChat();
+          await _speakResponse(openReply);
+          return;
+
+        case ChatMessageRoute.featureExplain:
+          final explainEntry = CarsoulCommandRegistry.matchExplain(text);
+          final name = _car.getDisplayName();
+          final explainReply = explainEntry == null
+              ? CarCapabilityHintService.appFeaturesReply(car: _car)
+              : CarsoulCommandRegistry.explainReply(explainEntry, name);
+          if (!mounted) return;
+          setState(() {
+            _messages.add(
+              ChatMessage.ai(explainReply, emotion: ChatMessageEmotion.care),
+            );
+            _isLoading = false;
+          });
+          _scrollToBottom();
+          _schedulePersistChat();
+          await _speakResponse(explainReply);
+          return;
+
         case ChatMessageRoute.newsRequest:
         final msg = await CarAutoNewsService.fetchNewsMessage(
           car: _car,
@@ -1279,6 +1346,129 @@ extension _MainScreenChatHandlers on _MainScreenState {
       setState(() => _isLoading = false);
         CarVoiceWave.instance.idleIfThinking();
     }
+  }
+
+  /// SOS через существующий SosClient — без ожидания LLM.
+  Future<String> _handleVoiceSos() async {
+    final name = _car.getDisplayName();
+    final now = DateTime.now();
+    final last = _lastVoiceSosAt;
+    if (last != null && now.difference(last) < const Duration(seconds: 45)) {
+      return '$name: сигнал SOS уже отправляли только что. Подождите немного.';
+    }
+    _lastVoiceSosAt = now;
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    double? lat;
+    double? lon;
+    try {
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 8),
+        ),
+      );
+      lat = pos.latitude;
+      lon = pos.longitude;
+    } catch (_) {}
+    if (lat == null || lon == null) {
+      return '$name: не удалось определить координаты для SOS. Разрешите геолокацию.';
+    }
+    try {
+      await SosClient.create(
+        api: auth.apiService,
+        latitude: lat,
+        longitude: lon,
+        message: 'SOS (голос)',
+        carId: _car.id,
+      );
+      return '$name: SOS отправлен друзьям на карте.';
+    } catch (e) {
+      final detail = e.toString().replaceFirst('Exception: ', '').trim();
+      return '$name: не удалось отправить SOS. $detail';
+    }
+  }
+
+  /// Запись поездки через PhoneRouteRecorder (без второго трекера).
+  Future<String> _handleVoiceTripRecord(String text) async {
+    final name = _car.getDisplayName();
+    final r = PhoneRouteRecorder.instance;
+    if (CarsoulCommandRegistry.isTripStart(text)) {
+      if (r.recording) {
+        return 'Хозяин, мы уже записываем нашу поездку.';
+      }
+      final ok = await r.start(forCarId: _car.id);
+      if (!ok) {
+        return '$name: нужен доступ к геолокации, чтобы начать запись.';
+      }
+      unawaited(WidgetDataService.updateWidgetData(_car));
+      return 'Хорошо, хозяин. Записываю наш маршрут.';
+    }
+    if (CarsoulCommandRegistry.isTripStop(text)) {
+      if (!r.recording) {
+        return '$name: сейчас поездка не записывается.';
+      }
+      final data = await r.stop();
+      await _commitPhoneTrip(data);
+      final km = data?.km;
+      if (km == null) {
+        return 'Поездка завершена. Мало точек для маршрута.';
+      }
+      return 'Поездка завершена. Мы проехали ${km.toStringAsFixed(1)} километров.';
+    }
+    return '$name: скажи «начни запись поездки» или «заверши поездку».';
+  }
+
+  /// Открытие существующих вкладок / настроек.
+  Future<String> _handleVoiceOpenScreen(String text) async {
+    final name = _car.getDisplayName();
+    final entry = CarsoulCommandRegistry.matchOpenOrAction(text);
+    if (entry == null) {
+      return '$name: не понял, какой раздел открыть. Скажи, например, «открой экономику».';
+    }
+    if (entry.action == CarsoulActionKind.telemetry) {
+      final handled = await _maybeHandleLocalTelemetryQuery('состояние автомобиля');
+      if (handled) return '';
+      return '$name: спроси «где ты?» или «напряжение» — отвечу по телематике.';
+    }
+    switch (entry.nav) {
+      case CarsoulNavTarget.map:
+        _goToMainSection(1);
+        break;
+      case CarsoulNavTarget.service:
+        _goToMainSection(2);
+        break;
+      case CarsoulNavTarget.history:
+        _goToMainSection(3);
+        break;
+      case CarsoulNavTarget.economy:
+        _goToMainSection(4);
+        break;
+      case CarsoulNavTarget.settings:
+        if (!mounted) return '$name: открываю настройки.';
+        unawaited(
+          Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const AppSettingsScreen()),
+          ),
+        );
+        break;
+      case CarsoulNavTarget.hub:
+        if (entry.id == CarsoulFeatureId.driveCommands) {
+          unawaited(_showDriveControls());
+          return 'Конечно, хозяин. Открываю быстрые команды.';
+        }
+        if (entry.id == CarsoulFeatureId.garage) {
+          _goHomeHub();
+          return 'Конечно, хозяин. На главной можно выбрать машину в гараже.';
+        }
+        _goHomeHub();
+        break;
+      case CarsoulNavTarget.none:
+        break;
+    }
+    if (entry.id == CarsoulFeatureId.receipts) {
+      return 'Конечно, хозяин. Открываю экономику — там можно добавить чек и расход.';
+    }
+    return 'Конечно, хозяин. Открываю «${entry.title}».';
   }
 
   /// Голосовое/текстовое управление музыкой телефона с главной.

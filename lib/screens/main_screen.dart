@@ -75,7 +75,10 @@ import '../services/car_travel_ideas_service.dart';
 import '../services/car_engagement_policy.dart';
 import '../services/car_midday_status_service.dart';
 import '../services/car_capability_hint_service.dart';
+import '../services/feature_discovery_service.dart';
+import '../services/carsoul_command_registry.dart';
 import '../services/car_cloud_sync_service.dart';
+import 'app_settings_screen.dart';
 import '../services/car_documents_hint_service.dart';
 import '../services/free_tier_mileage_engagement_service.dart';
 import '../services/hub_daily_insights_service.dart';
@@ -404,6 +407,8 @@ class _MainScreenState extends State<MainScreen>
   final CarSpeechService _carSpeech = CarSpeechService();
   bool _voiceResponseEnabled = false;
   DateTime? _lastUserSendAt;
+  /// Антидубль голосового SOS (см. `_handleVoiceSos`).
+  DateTime? _lastVoiceSosAt;
   bool _suppressOnboardingResume = false;
   /// Голосовой круг на главной: слушаем и отвечаем, не открывая чат.
   bool _hubVoiceLoop = false;
@@ -2761,6 +2766,19 @@ class _MainScreenState extends State<MainScreen>
       if (!CarEngagementPolicy.canSendCasualGap(prefs, _car.id)) return;
       await pushOne(
         () => CarCapabilityHintService.maybeBuildWeeklyHint(car: _car, prefs: prefs),
+        CasualEngagementKind.contentHint,
+      );
+      if (!CarEngagementPolicy.canSendCasualGap(prefs, _car.id)) return;
+      await pushOne(
+        () => FeatureDiscoveryService.maybeBuildNext(car: _car, prefs: prefs),
+        CasualEngagementKind.contentHint,
+      );
+      if (!CarEngagementPolicy.canSendCasualGap(prefs, _car.id)) return;
+      await pushOne(
+        () => FeatureDiscoveryService.maybeBuildAskCapabilitiesNudge(
+          car: _car,
+          prefs: prefs,
+        ),
         CasualEngagementKind.contentHint,
       );
       if (!CarEngagementPolicy.canSendCasualGap(prefs, _car.id)) return;
