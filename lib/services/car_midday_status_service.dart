@@ -3,7 +3,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/car.dart';
 import '../models/chat_message.dart';
 import 'car_life_engagement_service.dart';
-import 'car_living_context_service.dart';
 import 'car_personality_voice.dart';
 import 'virtual_odometer_service.dart';
 
@@ -50,17 +49,15 @@ class CarMiddayStatusService {
       serviceLine = 'до ближайшего ориентира по сервису ~$kmTo км';
     }
 
-    final living = await CarLivingContextService.compactLine(car: car, prefs: prefs);
-    var text = CarPersonalityVoice.middayStatus(
+    // Midday уже получает mileage/movement/service явно — не дописываем
+    // living compactLine (там расходы за неделю и дубль ТО).
+    final text = CarPersonalityVoice.middayStatus(
       car: car,
       prefs: prefs,
       mileageKm: effective,
       movementLine: movementLine,
       serviceLine: serviceLine,
     );
-    if (living != null && living.isNotEmpty && !text.contains(living)) {
-      text = '$text $living';
-    }
 
     return CarEngagementMessage(
       text: text,

@@ -6,6 +6,18 @@ import '../models/car.dart';
 import '../utils/constants.dart';
 import 'virtual_odometer_service.dart';
 
+/// Какие факты можно вставить в короткую приписку [compactLine].
+///
+/// Сценарий сам выбирает allow-list: погода — пустой набор (без приписок),
+/// дневной статус — только сервисный км, экономика — расходы и т.д.
+enum LivingContextHint {
+  /// «до ориентира по ТО ~N км»
+  serviceKm,
+
+  /// «за неделю расходов ~N ₽»
+  spend7d,
+}
+
 /// Компактный «живой» контекст машины для проактивных builders (без новой БД).
 class CarLivingContextService {
   CarLivingContextService._();
@@ -107,20 +119,32 @@ class CarLivingContextService {
   }
 
   /// Короткая приписка для проактивных текстов (1 фраза или null).
+  ///
+  /// [allow] — какие факты уместны в ЭТОМ сценарии. Пустой набор → всегда null
+  /// (погода/алерты безопасности не должны тащить экономику или ТО).
   static Future<String?> compactLine({
     required Car car,
     required SharedPreferences prefs,
+    Set<LivingContextHint> allow = const {
+      LivingContextHint.serviceKm,
+      LivingContextHint.spend7d,
+    },
   }) async {
+    if (allow.isEmpty) return null;
     final c = await buildLivingContext(car: car, prefs: prefs);
     if (c.isEmpty) return null;
     final parts = <String>[];
-    final kmTo = c['km_to_service'];
-    if (kmTo is int && kmTo > 0 && kmTo < 3000) {
-      parts.add('до ориентира по ТО ~$kmTo км');
+    if (allow.contains(LivingContextHint.serviceKm)) {
+      final kmTo = c['km_to_service'];
+      if (kmTo is int && kmTo > 0 && kmTo < 3000) {
+        parts.add('до ориентира по ТО ~$kmTo км');
+      }
     }
-    final spend = c['spend_7d_rub'];
-    if (spend is int && spend >= 1500) {
-      parts.add('за неделю расходов ~$spend ₽');
+    if (allow.contains(LivingContextHint.spend7d)) {
+      final spend = c['spend_7d_rub'];
+      if (spend is int && spend >= 1500) {
+        parts.add('за неделю расходов ~$spend ₽');
+      }
     }
     if (parts.isEmpty) return null;
     return '(${parts.join(', ')}.)';

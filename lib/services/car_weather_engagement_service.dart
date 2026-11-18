@@ -5,7 +5,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/car.dart';
 import '../models/chat_message.dart';
 import 'car_life_engagement_service.dart';
-import 'car_living_context_service.dart';
 
 /// Кэш погоды для проактивных реплик и подсказок в чате.
 class CarWeatherEngagementService {
@@ -103,8 +102,7 @@ class CarWeatherEngagementService {
     final lastSev = prefs.getInt(_pushSevKey(car.id)) ?? 0;
     if (lastDay == dayKey && priority <= lastSev) return null;
 
-    final living = await CarLivingContextService.compactLine(car: car, prefs: prefs);
-    final extra = living == null || living.isEmpty ? '' : ' $living';
+    // Только погода и риски на дороге — без расходов/ТО из living-контекста.
     final displayName =
         car.nickname.trim().isNotEmpty ? car.nickname.trim() : car.getDisplayName();
 
@@ -119,7 +117,7 @@ class CarWeatherEngagementService {
 
     return (
       message: CarEngagementMessage(
-        text: '$line$extra\n\n— $displayName',
+        text: '$line\n\n— $displayName',
         emotion: e,
       ),
       priority: priority,
@@ -223,14 +221,13 @@ class CarWeatherEngagementService {
       tip = ' Щётки и дистанция пригодятся.';
     }
 
-    final living = await CarLivingContextService.compactLine(car: car, prefs: prefs);
-    final livingBit = living == null || living.isEmpty ? '' : ' $living';
+    // Брифинг «на завтра» — только небо/температура/совет по вождению.
     final displayName =
         car.nickname.trim().isNotEmpty ? car.nickname.trim() : car.getDisplayName();
 
     return CarEngagementMessage(
       text:
-          'На завтра по моей точке: $sky, $tempPart. Я уже $ready предупредить.$tip$livingBit\n\n— $displayName',
+          'На завтра по моей точке: $sky, $tempPart. Я уже $ready предупредить.$tip\n\n— $displayName',
       emotion: (icon == 'storm' || icon == 'ice_rain' || code >= 95)
           ? ChatMessageEmotion.warning
           : ChatMessageEmotion.care,
