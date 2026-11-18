@@ -111,7 +111,7 @@ class MapMusicMiniPlayer extends StatelessWidget {
               ],
             ),
             if (progress != null) ...[
-              const SizedBox(height: 4),
+              const SizedBox(height: 6),
               ClipRRect(
                 borderRadius: BorderRadius.circular(99),
                 child: LinearProgressIndicator(
@@ -121,7 +121,7 @@ class MapMusicMiniPlayer extends StatelessWidget {
                   backgroundColor: HubTheme.subtleFillOf(context),
                 ),
               ),
-              const SizedBox(height: 2),
+              const SizedBox(height: 4),
               Row(
                 children: [
                   Text(
@@ -142,6 +142,8 @@ class MapMusicMiniPlayer extends StatelessWidget {
                 ],
               ),
             ],
+            // Запас снизу — строка времени не уходит под композер / край карточки.
+            const SizedBox(height: 6),
           ],
         ),
       ),

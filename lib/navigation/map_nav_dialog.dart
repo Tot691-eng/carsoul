@@ -354,7 +354,12 @@ class MapNavDialog extends StatelessWidget {
           color: HubTheme.panelOf(context),
         ),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+          padding: EdgeInsets.fromLTRB(
+            14,
+            12,
+            10,
+            (music?.showPlayer ?? false) ? 16 : 12,
+          ),
           child: Column(
             mainAxisSize:
                 fillAvailableHeight ? MainAxisSize.max : MainAxisSize.min,

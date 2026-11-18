@@ -7078,18 +7078,40 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     return _kMapControlFabSize * n + _kMapFabGap * (n - 1);
   }
 
-  /// Оценка высоты панели маршрута — чтобы zoom/orb сидели над ней.
+  /// Высота мини-плеера внутри панели (примерно) — для zoom/orb.
+  static const double _kMusicMiniPlayerReserve = 102.0;
+
+  bool get _musicPlayingInPanel =>
+      _musicPlayerVisible && _nowPlaying.showPlayer;
+
+  /// Оценка высоты панели маршрута/плеера — чтобы zoom/orb сидели над ней.
   double _navInfoReserveHeight(double maxHeight) {
-    if (_navTask == null && _mapRouteSuggestions.isEmpty) return 0;
     if (_mapToolsExpanded || _telemetryPanelVisible) return 0;
+    final music = _musicPlayingInPanel ? _kMusicMiniPlayerReserve : 0.0;
+    if (_navTask == null && _mapRouteSuggestions.isEmpty) {
+      // Только плеер — всё равно поднимаем шар и масштаб.
+      return music > 0 ? music + 24 : 0;
+    }
     if (_mapRouteSuggestions.isNotEmpty) {
       // Список адресов почти на весь экран над композером.
       return (maxHeight * 0.72).clamp(280.0, 640.0);
     }
     if (_navDialogExpanded) {
-      return (maxHeight * 0.34).clamp(120.0, 280.0);
+      return ((maxHeight * 0.38).clamp(140.0, 300.0) + music)
+          .clamp(140.0, 420.0);
     }
-    return 92.0;
+    // Свёрнутая шапка маршрута + опционально плеер.
+    return 92.0 + music;
+  }
+
+  /// maxHeight ConstrainedBox панели маршрута (с запасом под плеер).
+  double _navDialogMaxHeight(double maxHeight) {
+    final music = _musicPlayingInPanel ? _kMusicMiniPlayerReserve : 0.0;
+    if (_navDialogExpanded) {
+      return ((maxHeight * 0.42).clamp(160.0, 320.0) + music)
+          .clamp(160.0, 440.0);
+    }
+    return (100.0 + music).clamp(100.0, 220.0);
   }
 
   /// Верх компаса: стабильно слева под шапкой, ниже баннеров записи/превью.
@@ -7438,7 +7460,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               Positioned(
                 left: 12,
                 right: 12,
-                bottom: fabBottom + composerReserve + 8,
+                bottom: fabBottom + composerReserve + 14,
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 280),
                   switchInCurve: Curves.easeOutCubic,
@@ -7485,7 +7507,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 top: _mapRouteSuggestions.isNotEmpty
                     ? MediaQuery.paddingOf(context).top + 52
                     : null,
-                bottom: fabBottom + composerReserve + 8,
+                bottom: fabBottom +
+                    composerReserve +
+                    (_musicPlayingInPanel ? 14 : 10),
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 280),
                   switchInCurve: Curves.easeOutCubic,
@@ -7546,10 +7570,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                               alignment: Alignment.bottomCenter,
                               child: ConstrainedBox(
                                 constraints: BoxConstraints(
-                                  maxHeight: (constraints.maxHeight * 0.34)
-                                      .clamp(120.0, 280.0),
+                                  maxHeight: _navDialogMaxHeight(
+                                    constraints.maxHeight,
+                                  ),
                                 ),
-                                child: MapNavDialog(
+                                child: SingleChildScrollView(
+                                  reverse: false,
+                                  physics: const ClampingScrollPhysics(),
+                                  child: MapNavDialog(
                                   task: _navTask ??
                                       NavigationTask.waiting('Навигация'),
                                   carName: widget.car.nickname,
@@ -7591,6 +7619,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                                   onPickSuggestion: (name) => unawaited(
                                     _routeToSavedPlaceByName(name),
                                   ),
+                                ),
                                 ),
                               ),
                             ),
