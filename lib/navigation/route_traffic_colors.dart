@@ -65,6 +65,8 @@ class RouteTrafficColors {
     RoutePlan plan, {
     double? trimLat,
     double? trimLon,
+    /// Обрезать по прогрессу стрелки (метры) — синхронно с NavigationMotion.
+    double? trimProgressM,
     bool softBlends = false,
     int smoothIterations = 0,
     int blendSteps = 8,
@@ -101,14 +103,20 @@ class RouteTrafficColors {
     }
     if (_prep.isEmpty) return const [];
 
-    final clipped = (trimLat != null && trimLon != null)
-        ? _clipByVehicle(_prep, trimLat: trimLat, trimLon: trimLon)
-        : _prep;
+    final List<({List<({double lat, double lon})> points, Color color})>
+        clipped;
+    if (trimProgressM != null) {
+      clipped = _clipByProgressM(_prep, progressM: trimProgressM);
+    } else if (trimLat != null && trimLon != null) {
+      clipped = _clipByVehicle(_prep, trimLat: trimLat, trimLon: trimLon);
+    } else {
+      clipped = _prep;
+    }
 
-    // После trim только лёгкая склейка стыков — без softBlends/Chaikin.
-    return stitchEndpoints(
-      _coalesceShort(clipped, minMeters: 28),
-    );
+    // После trim НЕ coalesceShort: короткие ступени softBlends (~stepM)
+    // иначе сливаются в один цвет и градиент пробок пропадает.
+    // Только стыковка концов соседних кусков.
+    return stitchEndpoints(clipped);
   }
 
   /// Fillet+Chaikin на склейке всей геометрии, затем обратно куски по цвету.
@@ -244,6 +252,101 @@ class RouteTrafficColors {
     ];
     if (points.length < 2) return const [];
     return [(points: points, color: unknown)];
+  }
+
+  /// Обрезка по метрам вдоль склейки — та же прогрессия, что у стрелки.
+  static List<({List<({double lat, double lon})> points, Color color})>
+      _clipByProgressM(
+    List<({List<({double lat, double lon})> points, Color color})> pieces, {
+    required double progressM,
+  }) {
+    if (pieces.isEmpty || progressM <= 0) return pieces;
+    final flat = <({double lat, double lon})>[];
+    final owner = <int>[];
+    for (var i = 0; i < pieces.length; i++) {
+      final pts = pieces[i].points;
+      for (var j = 0; j < pts.length; j++) {
+        if (flat.isNotEmpty &&
+            j == 0 &&
+            (flat.last.lat - pts[j].lat).abs() < 1e-9 &&
+            (flat.last.lon - pts[j].lon).abs() < 1e-9) {
+          continue;
+        }
+        flat.add(pts[j]);
+        owner.add(i);
+      }
+    }
+    if (flat.length < 2) return pieces;
+
+    final cum = List<double>.filled(flat.length, 0);
+    var total = 0.0;
+    for (var i = 1; i < flat.length; i++) {
+      total += _haversineM(
+        flat[i - 1].lat,
+        flat[i - 1].lon,
+        flat[i].lat,
+        flat[i].lon,
+      );
+      cum[i] = total;
+    }
+    final m = progressM.clamp(0.0, total);
+    if (m >= total - 1) return const [];
+
+    var i = 0;
+    while (i < cum.length - 1 && cum[i + 1] < m) {
+      i++;
+    }
+    final a = flat[i];
+    final b = flat[(i + 1).clamp(0, flat.length - 1)];
+    final segStart = cum[i];
+    final segLen = (cum[(i + 1).clamp(0, cum.length - 1)] - segStart)
+        .clamp(0.05, double.infinity);
+    final t = ((m - segStart) / segLen).clamp(0.0, 1.0);
+    final start = (
+      lat: a.lat + (b.lat - a.lat) * t,
+      lon: a.lon + (b.lon - a.lon) * t,
+    );
+
+    final remainingFlat = <({double lat, double lon})>[start];
+    for (var j = i + 1; j < flat.length; j++) {
+      final p = flat[j];
+      final prev = remainingFlat.last;
+      if ((p.lat - prev.lat).abs() < 1e-9 &&
+          (p.lon - prev.lon).abs() < 1e-9) {
+        continue;
+      }
+      remainingFlat.add(p);
+    }
+    if (remainingFlat.length < 2) return const [];
+
+    final startEdge = i;
+    final out =
+        <({List<({double lat, double lon})> points, Color color})>[];
+    var pieceIdx = owner[startEdge.clamp(0, owner.length - 1)];
+    final firstPts = <({double lat, double lon})>[remainingFlat.first];
+    for (var fi = startEdge + 1; fi < flat.length; fi++) {
+      if (owner[fi] != pieceIdx) break;
+      firstPts.add(flat[fi]);
+    }
+    if (firstPts.length >= 2) {
+      out.add((points: firstPts, color: pieces[pieceIdx].color));
+    } else if (remainingFlat.length >= 2) {
+      out.add((
+        points: List.of(remainingFlat),
+        color: pieces[pieceIdx].color,
+      ));
+      return out;
+    }
+
+    var nextPiece = pieceIdx + 1;
+    while (nextPiece < pieces.length) {
+      final pts = pieces[nextPiece].points;
+      if (pts.length >= 2) {
+        out.add((points: List.of(pts), color: pieces[nextPiece].color));
+      }
+      nextPiece++;
+    }
+    return out;
   }
 
   /// Проекция машины на склейку всех кусков → отбросить пройденное.

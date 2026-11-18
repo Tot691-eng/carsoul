@@ -1031,16 +1031,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         );
       }
       final sel = task.selectedRoute;
-      if (sel != null && sel.geometry.length >= 2) {
-        final fix = _navGuidanceFix;
-        // 3D: fillet по всей ленте + ступенчатый lerp цветов.
+      // Выбранный маршрут рисует CarsoulLibreMap live-лентой (синхрон со стрелкой).
+      // Здесь только альтернативы / фоновые треки.
+      if (sel != null &&
+          sel.geometry.length >= 2 &&
+          !_navMotion.hasPose) {
         final segments = RouteTrafficColors.coloredSegments(
           sel,
-          trimLat: fix?.lat,
-          trimLon: fix?.lon,
           softBlends: true,
           smoothIterations: 1,
-          blendSteps: 10,
+          blendSteps: 12,
         );
         final casingPts = <({double lat, double lon})>[];
         for (final seg in segments) {
@@ -1833,8 +1833,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
     }
 
-    // На активном маршруте — только стрелка guidance, без сырого «я».
-    final me = _navRouteActive ? null : _myLocationPoint;
+    // Любая навигационная сессия — только стрелка, без сырого «я».
+    final me = _navTask != null ? null : _myLocationPoint;
     if (me != null && _mapkitIconsReady && _mapkitMyLocationIcon != null) {
       objects.add(
         ym.PlacemarkMapObject(
@@ -2061,8 +2061,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final selected = task.selectedRoute;
     if (selected != null && selected.geometry.length >= 2) {
       final fix = _navGuidanceFix;
-      // 2D: тот же ступенчатый lerp, что на 3D — MapKit gradientLength сам по себе
-      // даёт резкий стык; плюс лёгкий turnRadius на длинных кусках.
+      // 2D: старт ленты = displayFix стрелки (один источник прогресса).
       final segments = RouteTrafficColors.coloredSegments(
         selected,
         trimLat: fix?.lat,
@@ -3087,13 +3086,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       setState(() {});
       return;
     }
-    // Trim-ячейка: trailing debounce — не теряем cell при throttle.
+    // 2D: обновляем ленту почти сразу (3D режет ribbon сама по motion).
     final now = DateTime.now();
     final last = _lastNavUiAt;
     if (last != null &&
-        now.difference(last) < const Duration(milliseconds: 100)) {
+        now.difference(last) < const Duration(milliseconds: 32)) {
       _navUiTrailingTimer?.cancel();
-      _navUiTrailingTimer = Timer(const Duration(milliseconds: 110), () {
+      _navUiTrailingTimer = Timer(const Duration(milliseconds: 40), () {
         if (!mounted || !_navRouteActive) return;
         _applyNavTrimUi();
       });
@@ -3126,12 +3125,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   /// Во время маршрута — всегда guidance (телефон), иначе стрелка уезжает от ленты.
   VehiclePositionChoice get _positionChoiceFor3d {
     final base = _positionChoice;
-    if (_navRouteActive) {
-      final guide = _navGuidanceFix;
-      if (guide == null) return base;
+    if (_navTask != null) {
+      final guide = _navGuidanceFix ?? base.phone;
       // Не передаём сырой phone — иначе синяя точка рядом со стрелкой.
       return VehiclePositionChoice(
-        car: base.car,
+        car: guide,
         phone: null,
         guidance: guide,
         recordSource: base.recordSource,
@@ -3196,12 +3194,42 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   RouteLatLon? _resolveRouteOrigin() {
-    final choice = _positionChoice;
-    // Старт маршрута от точки ведения (телефон), иначе авто/трекер.
-    final fix = choice.guidance ?? choice.phone ?? choice.car;
-    if (fix == null) return null;
-    final point = RouteLatLon(lat: fix.lat, lon: fix.lon);
+    // Навигация всегда от телефона — трекер/авто не подменяют старт.
+    final phone = PhoneFixSource.instance.fix;
+    if (phone == null) return null;
+    final point = RouteLatLon(lat: phone.lat, lon: phone.lon);
     return point.isValid ? point : null;
+  }
+
+  /// Ждём GPS телефона перед построением маршрута (не строим от трекера).
+  Future<GeoFix?> _ensurePhoneOriginForRouting() async {
+    PhoneFixSource.instance.setWanted(true);
+    _syncPhoneFixWant();
+    final existing = PhoneFixSource.instance.fix;
+    if (existing != null) return existing;
+    try {
+      final ok = await _ensureLocationPermission();
+      if (!ok) return PhoneFixSource.instance.fix;
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.bestForNavigation,
+          distanceFilter: 0,
+        ),
+      );
+      final fix = GeoFix(
+        lat: pos.latitude,
+        lon: pos.longitude,
+        at: DateTime.now().toUtc(),
+        source: PositionSourceKind.phone,
+        accuracyM: pos.accuracy,
+        speedMps: pos.speed >= 0 ? pos.speed : null,
+        courseDeg: pos.heading >= 0 ? pos.heading : null,
+      );
+      PhoneFixSource.instance.seed(fix);
+      return fix;
+    } catch (_) {
+      return PhoneFixSource.instance.fix;
+    }
   }
 
   Future<void> _persistNavTask(NavigationTask task) async {
@@ -3245,7 +3273,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _trafficOverlay = TrafficOverlayModel.empty;
       _invalidateYandexMapObjectsCache();
     });
+    PhoneFixSource.instance.setWanted(true);
     _syncPhoneFixWant();
+    unawaited(_releaseForegroundGps());
     await _persistNavTask(task);
     await _runBackendRouting(task);
   }
@@ -3261,6 +3291,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _runBackendRouting(NavigationTask base) async {
+    await _ensurePhoneOriginForRouting();
     final origin = _resolveRouteOrigin();
     if (origin == null) {
       final failed = base.copyWith(
@@ -3268,7 +3299,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         routerReady: false,
         routes: const [],
         errorMessage:
-            'Нет актуальной позиции авто или телефона. Включите GPS или дождитесь трекера.',
+            'Нет GPS телефона. Включите геолокацию — маршрут строится от телефона, не от трекера.',
       );
       if (!mounted) return;
       setState(() {
@@ -7210,6 +7241,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       tracks: _tracksFor3d(),
                       chaseRoute: _chaseRouteFor3d(),
                       navigationMotion: _navRouteActive ? _navMotion : null,
+                      navigationPlan: _navRouteActive
+                          ? _navTask?.selectedRoute
+                          : null,
                       cameraBridge: _cameraBridge,
                       manualBearingDeg:
                           _manualCameraPose ? _manualBearingDeg : null,
@@ -8572,7 +8606,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
     }
 
-    final me = _navRouteActive ? null : _myLocationPoint;
+    final me = _navTask != null ? null : _myLocationPoint;
     if (me != null) {
       markers.add(
         Marker(

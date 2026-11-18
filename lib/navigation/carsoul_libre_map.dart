@@ -11,6 +11,8 @@ import 'carsoul_map_style.dart';
 import 'drive_camera.dart';
 import 'map_camera_bridge.dart';
 import 'navigation_motion.dart';
+import 'route_plan.dart';
+import 'route_traffic_colors.dart';
 import 'vehicle_position.dart';
 
 /// Линия маршрута/трека на 3D-карте.
@@ -49,6 +51,7 @@ class CarsoulLibreMap extends StatefulWidget {
     this.followEpoch = 0,
     this.onLongPressAt,
     this.navigationMotion,
+    this.navigationPlan,
     this.cameraBridge,
     this.manualBearingDeg,
     this.manualTiltDeg,
@@ -71,6 +74,9 @@ class CarsoulLibreMap extends StatefulWidget {
 
   /// Общая map-matched поза: стрелка без второго сглаживания поверх GPS.
   final NavigationMotion? navigationMotion;
+
+  /// Активный план — лента режется на каждом тике motion (синхронно со стрелкой).
+  final RoutePlan? navigationPlan;
 
   final MapCameraBridge? cameraBridge;
 
@@ -96,6 +102,7 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
   ml.Symbol? _arrow;
   ml.Symbol? _phone;
   final List<ml.Line> _trackLines = [];
+  final List<ml.Line> _navRibbonLines = [];
   bool _styleReady = false;
   bool _tilesFailed = false;
   bool _moving = false;
@@ -103,6 +110,9 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
   bool _paintingMarkers = false;
   bool _markersAgain = false;
   bool _paintingTracks = false;
+  bool _paintingNavRibbon = false;
+  bool _navRibbonAgain = false;
+  double _lastRibbonProgressM = -1;
   bool _followQueued = false;
   bool _followSnapQueued = false;
   /// Пользовательский зум (pinch) — follow его не затирает, только «К машине».
@@ -220,6 +230,13 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
       oldWidget.navigationMotion?.removeListener(_onNavMotion);
       widget.navigationMotion?.addListener(_onNavMotion);
     }
+    if (oldWidget.navigationPlan != widget.navigationPlan) {
+      if (widget.navigationPlan == null) {
+        unawaited(_clearNavRibbon());
+      } else {
+        unawaited(_syncNavRibbonLive());
+      }
+    }
     final focusAsked = widget.followEpoch != oldWidget.followEpoch;
     final chaseAppeared = oldWidget.chaseRoute.length < 2 &&
         widget.chaseRoute.length >= 2;
@@ -281,6 +298,8 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
       _bearing = fix.courseDeg!;
     }
     _requestMarkers(elapsed: _lastTick);
+    // Лента «съедается» на том же тике, что и стрелка.
+    unawaited(_syncNavRibbonLive());
     if (widget.follow &&
         !_locallyDetached &&
         !_moving &&
@@ -288,6 +307,137 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
         (_lastTick - _lastFollowPush) >= _followMinInterval) {
       _lastFollowPush = _lastTick;
       unawaited(_follow());
+    }
+  }
+
+  Future<void> _clearNavRibbon() async {
+    final c = _controller;
+    for (final line in _navRibbonLines) {
+      try {
+        if (c != null) await c.removeLine(line);
+      } catch (_) {}
+    }
+    _navRibbonLines.clear();
+    _lastRibbonProgressM = -1;
+  }
+
+  Future<void> _syncNavRibbonLive() async {
+    final c = _controller;
+    final plan = widget.navigationPlan;
+    final motion = widget.navigationMotion;
+    if (c == null || !_styleReady || plan == null || motion == null) {
+      await _clearNavRibbon();
+      return;
+    }
+    if (!motion.hasPose) return;
+    final fix = motion.displayFix;
+    if (fix == null) return;
+    final progress = motion.progressMeters;
+    // Не чаще ~0.4 м — иначе flood updateLine.
+    if (_lastRibbonProgressM >= 0 &&
+        (progress - _lastRibbonProgressM).abs() < 0.4 &&
+        _navRibbonLines.isNotEmpty) {
+      return;
+    }
+    if (_paintingNavRibbon) {
+      _navRibbonAgain = true;
+      return;
+    }
+    _paintingNavRibbon = true;
+    try {
+      do {
+        _navRibbonAgain = false;
+        // trim по displayFix (та же точка, что стрелка), не по метрам
+        // сглаженной prep-геометрии — иначе лента отстаёт/уплывает.
+        final segments = RouteTrafficColors.coloredSegments(
+          plan,
+          trimLat: fix.lat,
+          trimLon: fix.lon,
+          softBlends: true,
+          smoothIterations: 1,
+          blendSteps: 12,
+        );
+        final tracks = <CarsoulMapTrack>[];
+        final casingPts = <({double lat, double lon})>[];
+        for (final seg in segments) {
+          for (final p in seg.points) {
+            if (casingPts.isEmpty ||
+                (casingPts.last.lat - p.lat).abs() > 1e-9 ||
+                (casingPts.last.lon - p.lon).abs() > 1e-9) {
+              casingPts.add(p);
+            }
+          }
+        }
+        // Те же ширины, что у статического 3D-трека.
+        const casingW = 10.5;
+        const routeW = 7.5;
+        if (casingPts.length >= 2) {
+          tracks.add(
+            CarsoulMapTrack(
+              points: casingPts,
+              color: RouteTrafficColors.casing,
+              width: casingW,
+            ),
+          );
+        }
+        for (final seg in segments) {
+          if (seg.points.length < 2) continue;
+          tracks.add(
+            CarsoulMapTrack(
+              points: seg.points,
+              color: seg.color,
+              width: routeW,
+            ),
+          );
+        }
+        var updatedInPlace = false;
+        if (_navRibbonLines.length == tracks.length && tracks.isNotEmpty) {
+          updatedInPlace = true;
+          for (var i = 0; i < tracks.length; i++) {
+            try {
+              await c.updateLine(
+                _navRibbonLines[i],
+                ml.LineOptions(
+                  geometry: tracks[i]._latLngs,
+                  lineColor: tracks[i]._hex,
+                  lineWidth: tracks[i].width,
+                ),
+              );
+            } catch (_) {
+              updatedInPlace = false;
+              break;
+            }
+          }
+        }
+        if (!updatedInPlace) {
+          for (final line in _navRibbonLines) {
+            try {
+              await c.removeLine(line);
+            } catch (_) {}
+          }
+          _navRibbonLines.clear();
+          for (final track in tracks) {
+            try {
+              final line = await c.addLine(
+                ml.LineOptions(
+                  geometry: track._latLngs,
+                  lineColor: track._hex,
+                  lineWidth: track.width,
+                  lineOpacity: 0.98,
+                  lineJoin: 'bevel',
+                  lineBlur: 1.15,
+                ),
+              );
+              _navRibbonLines.add(line);
+            } catch (_) {}
+          }
+        }
+        _lastRibbonProgressM = progress;
+      } while (_navRibbonAgain);
+    } catch (_) {
+      _navRibbonLines.clear();
+    } finally {
+      _paintingNavRibbon = false;
     }
   }
 
@@ -471,10 +621,13 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     _arrow = null;
     _phone = null;
     _trackLines.clear();
+    _navRibbonLines.clear();
     _tracksSig = '';
+    _lastRibbonProgressM = -1;
     _captureTarget(snap: true);
     await _paintImages();
     await _syncTracks(fit: !widget.follow);
+    await _syncNavRibbonLive();
     if (widget.follow) {
       await _follow(snap: true);
     } else {
@@ -775,13 +928,15 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
             await c.updateSymbol(_arrow!, options);
           }
         }
-        // Активная навигация: только стрелка — сырой GPS не рисуем.
-        final hideRawPhone = widget.navigationMotion?.hasPose == true;
+        // Активная навигация / любой motion: только стрелка — сырой GPS не рисуем.
+        final hideRawPhone = widget.navigationMotion != null ||
+            widget.navigationPlan != null ||
+            phoneFix == null;
         final sameSpot = phoneFix != null &&
             vehicle != null &&
             (phoneFix.lat - vehicle.lat).abs() <= 0.00005 &&
             (phoneFix.lon - vehicle.lon).abs() <= 0.00005;
-        if (hideRawPhone || phoneFix == null || sameSpot) {
+        if (hideRawPhone || sameSpot) {
           if (_phone != null) {
             await c.removeSymbol(_phone!);
             _phone = null;

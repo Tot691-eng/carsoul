@@ -29,9 +29,9 @@ class NavigationMotion extends ChangeNotifier {
   bool _running = false;
   bool _hasPose = false;
 
-  /// Ячейка прогресса (~3 м) — лента ближе к стрелке, без rebuild на каждый кадр.
+  /// Ячейка прогресса (~1 м) — UI-trim ближе к кадру стрелки.
   int _trimCell = -1;
-  static const double trimCellMeters = 3;
+  static const double trimCellMeters = 1;
 
   GeoFix? _displayFix;
   int? _frameCallbackId;
@@ -232,6 +232,31 @@ class NavigationMotion extends ChangeNotifier {
   double remainingMeters() {
     if (_routeLen <= 0) return 0;
     return (_routeLen - _displayM).clamp(0.0, _routeLen);
+  }
+
+  /// Геометрия хвоста с той же точки, что и стрелка ([progressMeters]).
+  List<({double lat, double lon})> remainingGeometry() {
+    if (_route.length < 2) return List.of(_route);
+    if (!_hasPose) return List.of(_route);
+    final along = _pointAt(_displayM);
+    final out = <({double lat, double lon})>[
+      (lat: along.lat, lon: along.lon),
+    ];
+    var i = 0;
+    while (i < _cum.length - 1 && _cum[i + 1] < _displayM) {
+      i++;
+    }
+    for (var j = i + 1; j < _route.length; j++) {
+      final p = _route[j];
+      final prev = out.last;
+      if ((p.lat - prev.lat).abs() < 1e-9 &&
+          (p.lon - prev.lon).abs() < 1e-9) {
+        continue;
+      }
+      out.add(p);
+    }
+    if (out.length < 2) out.add(_route.last);
+    return out;
   }
 
   /// GPS старше этого — поза predicted / остановлена (см. _onFrame).
