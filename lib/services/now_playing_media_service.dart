@@ -1,0 +1,323 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Снимок «сейчас играет» с Android MediaSession (без собственного каталога).
+@immutable
+class NowPlayingSnapshot {
+  const NowPlayingSnapshot({
+    required this.available,
+    required this.accessGranted,
+    required this.playing,
+    this.title,
+    this.artist,
+    this.durationMs,
+    this.positionMs,
+    this.packageName,
+    this.appLabel,
+  });
+
+  final bool available;
+  final bool accessGranted;
+  final bool playing;
+  final String? title;
+  final String? artist;
+  final int? durationMs;
+  final int? positionMs;
+  final String? packageName;
+  final String? appLabel;
+
+  static const empty = NowPlayingSnapshot(
+    available: false,
+    accessGranted: false,
+    playing: false,
+  );
+
+  bool get hasTrack {
+    final t = (title ?? '').trim();
+    return t.isNotEmpty;
+  }
+
+  bool get showPlayer => accessGranted && (playing || hasTrack);
+
+  factory NowPlayingSnapshot.fromMap(Map<dynamic, dynamic>? map) {
+    if (map == null) return empty;
+    int? asInt(dynamic v) {
+      if (v == null) return null;
+      if (v is int) return v;
+      if (v is num) return v.toInt();
+      return int.tryParse('$v');
+    }
+
+    String? asStr(dynamic v) {
+      final s = (v ?? '').toString().trim();
+      return s.isEmpty ? null : s;
+    }
+
+    return NowPlayingSnapshot(
+      available: map['available'] == true,
+      accessGranted: map['accessGranted'] == true,
+      playing: map['playing'] == true,
+      title: asStr(map['title']),
+      artist: asStr(map['artist']),
+      durationMs: asInt(map['durationMs']),
+      positionMs: asInt(map['positionMs']),
+      packageName: asStr(map['packageName']),
+      appLabel: asStr(map['appLabel']),
+    );
+  }
+}
+
+class MusicAppInfo {
+  const MusicAppInfo({required this.packageName, required this.label});
+  final String packageName;
+  final String label;
+}
+
+class MusicSourceOption {
+  const MusicSourceOption({
+    required this.id,
+    required this.label,
+    required this.packageName,
+    required this.installed,
+    this.subtitle,
+  });
+
+  final String id;
+  final String label;
+  final String packageName;
+  final bool installed;
+  final String? subtitle;
+}
+
+/// Мост к системным MediaSession / MediaController.
+class NowPlayingMediaService extends ChangeNotifier {
+  NowPlayingMediaService._();
+  static final NowPlayingMediaService instance = NowPlayingMediaService._();
+
+  static const _method = MethodChannel('carsoul/media_session');
+  static const _events = EventChannel('carsoul/media_session_events');
+
+  static const preferredSourceKey = 'carsoul_music_preferred_pkg_v1';
+  static const yandexMusicPkg = 'com.yandex.music';
+  static const vkMusicPkg = 'com.vk.music';
+
+  NowPlayingSnapshot _snapshot = NowPlayingSnapshot.empty;
+  StreamSubscription<dynamic>? _sub;
+  bool _started = false;
+  DateTime? _lastCommandAt;
+  int _pollIntervalMs = 1000;
+
+  NowPlayingSnapshot get snapshot => _snapshot;
+
+  Future<void> start() async {
+    if (!Platform.isAndroid) return;
+    if (_started) return;
+    _started = true;
+    _sub = _events.receiveBroadcastStream().listen(
+      (event) {
+        if (event is Map) {
+          _apply(NowPlayingSnapshot.fromMap(event));
+        }
+      },
+      onError: (_) {},
+    );
+    await setPollIntervalMs(1000);
+    await refresh();
+  }
+
+  Future<void> stop() async {
+    await _sub?.cancel();
+    _sub = null;
+    _started = false;
+  }
+
+  Future<void> refresh() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final raw = await _method.invokeMethod<dynamic>('getNowPlaying');
+      if (raw is Map) {
+        _apply(NowPlayingSnapshot.fromMap(raw));
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> isNotificationAccessGranted() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _method.invokeMethod<bool>('isNotificationAccessGranted') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> openNotificationAccessSettings() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _method.invokeMethod<void>('openNotificationAccessSettings');
+    } catch (_) {}
+  }
+
+  /// Карточка приложения: снять «Ограниченный доступ» у APK (Android 13+ / Xiaomi).
+  Future<void> openAppDetailsSettings() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _method.invokeMethod<void>('openAppDetailsSettings');
+    } catch (_) {}
+  }
+
+  Future<bool> playPause() => _cmd('playPause');
+  Future<bool> play() => _cmd('play');
+  Future<bool> pause() => _cmd('pause');
+  Future<bool> skipNext() => _cmd('skipNext');
+  Future<bool> skipPrevious() => _cmd('skipPrevious');
+
+  Future<bool> volumeUp() => _cmd('adjustVolume', {'direction': 1});
+  Future<bool> volumeDown() => _cmd('adjustVolume', {'direction': -1});
+
+  Future<List<MusicAppInfo>> listMusicApps() async {
+    if (!Platform.isAndroid) return const [];
+    try {
+      final raw = await _method.invokeMethod<dynamic>('listMusicApps');
+      if (raw is! List) return const [];
+      final out = <MusicAppInfo>[];
+      for (final item in raw) {
+        if (item is! Map) continue;
+        final pkg = (item['package'] ?? '').toString().trim();
+        final label = (item['label'] ?? '').toString().trim();
+        if (pkg.isEmpty || label.isEmpty) continue;
+        out.add(MusicAppInfo(packageName: pkg, label: label));
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<bool> launchApp(String packageName) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _method.invokeMethod<bool>(
+            'launchApp',
+            {'package': packageName},
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Адаптивный poll MediaSession: быстрее при видимом плеере, медленнее в idle.
+  Future<void> setPollIntervalMs(int ms) async {
+    if (!Platform.isAndroid) return;
+    final clamped = ms.clamp(400, 5000);
+    if (_pollIntervalMs == clamped && _started) {
+      // всё равно пушим в native — после recreate bridge
+    }
+    _pollIntervalMs = clamped;
+    try {
+      await _method.invokeMethod<void>('setPollIntervalMs', {'ms': clamped});
+    } catch (_) {}
+  }
+
+  /// Три фиксированных источника для sheet «Что включить?».
+  Future<List<MusicSourceOption>> curatedMusicSources() async {
+    final installed = await listMusicApps();
+    final byPkg = {for (final a in installed) a.packageName: a};
+    MusicAppInfo? phone;
+    for (final a in installed) {
+      if (a.packageName == yandexMusicPkg || a.packageName == vkMusicPkg) {
+        continue;
+      }
+      phone = a;
+      break;
+    }
+    return [
+      MusicSourceOption(
+        id: 'yandex',
+        label: 'Яндекс Музыка',
+        packageName: yandexMusicPkg,
+        installed: byPkg.containsKey(yandexMusicPkg),
+      ),
+      MusicSourceOption(
+        id: 'vk',
+        label: 'VK Музыка',
+        packageName: vkMusicPkg,
+        installed: byPkg.containsKey(vkMusicPkg),
+      ),
+      MusicSourceOption(
+        id: 'phone',
+        label: 'Музыка на телефоне',
+        packageName: phone?.packageName ?? '',
+        installed: phone != null,
+        subtitle: phone?.label,
+      ),
+    ];
+  }
+
+  Future<void> rememberPreferredSource(String packageName) async {
+    final pkg = packageName.trim();
+    if (pkg.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(preferredSourceKey, pkg);
+  }
+
+  /// Для голосового open без UI: prefs → Яндекс → VK → любой плеер.
+  Future<MusicAppInfo?> resolvePreferredMusicApp() async {
+    final apps = await listMusicApps();
+    if (apps.isEmpty) return null;
+    MusicAppInfo? byPkg(String pkg) {
+      for (final a in apps) {
+        if (a.packageName == pkg) return a;
+      }
+      return null;
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    final preferred = (prefs.getString(preferredSourceKey) ?? '').trim();
+    if (preferred.isNotEmpty) {
+      final hit = byPkg(preferred);
+      if (hit != null) return hit;
+    }
+    return byPkg(yandexMusicPkg) ?? byPkg(vkMusicPkg) ?? apps.first;
+  }
+
+  Future<bool> _cmd(String method, [Map<String, Object?>? args]) async {
+    if (!Platform.isAndroid) return false;
+    final now = DateTime.now();
+    final last = _lastCommandAt;
+    if (last != null &&
+        now.difference(last) < const Duration(milliseconds: 280)) {
+      return false;
+    }
+    _lastCommandAt = now;
+    try {
+      final ok = await _method.invokeMethod<bool>(method, args) ?? false;
+      await refresh();
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _apply(NowPlayingSnapshot next) {
+    final prev = _snapshot;
+    final metaSame = prev.available == next.available &&
+        prev.accessGranted == next.accessGranted &&
+        prev.playing == next.playing &&
+        prev.title == next.title &&
+        prev.artist == next.artist &&
+        prev.durationMs == next.durationMs &&
+        prev.packageName == next.packageName &&
+        prev.hasTrack == next.hasTrack;
+    final posDelta = ((prev.positionMs ?? 0) - (next.positionMs ?? 0)).abs();
+    _snapshot = next;
+    if (!metaSame || posDelta >= 500) {
+      notifyListeners();
+    }
+  }
+}

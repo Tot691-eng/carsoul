@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#FFFFFF</color>
+    <color name="widget_critical_red">#B71C1C</color>
+    <color name="widget_warning_orange">#E65100</color>
+    <color name="widget_critical_bg">#FFEBEE</color>
+</resources>

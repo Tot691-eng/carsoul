@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "78110859849",
+    "project_id": "carsoul-a8027",
+    "storage_bucket": "carsoul-a8027.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:78110859849:android:a7a6845519c7e241879598",
+        "android_client_info": {
+          "package_name": "com.example.car_soul_flutter"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC6HvoYSfPD-uMnJ6ZUcTm7oxX8si4WA5E"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

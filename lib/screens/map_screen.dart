@@ -1,0 +1,8847 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:yandex_mapkit/yandex_mapkit.dart' as ym;
+import 'package:latlong2/latlong.dart' as latlng;
+import 'package:speech_to_text/speech_to_text.dart';
+import '../navigation/carsoul_libre_map.dart';
+import '../navigation/map_nav_dialog.dart';
+import '../navigation/navigation_task.dart';
+import '../navigation/navigation_voice.dart';
+import '../navigation/phone_fix_source.dart';
+import '../navigation/route_plan.dart';
+import '../navigation/route_traffic_colors.dart';
+import '../navigation/traffic_overlay_model.dart';
+import '../navigation/vehicle_position.dart';
+import '../navigation/vehicle_position_settings.dart';
+import '../services/backend_geocoding_service.dart';
+import '../services/backend_routing_service.dart';
+import '../services/car_speech_service.dart';
+import '../services/car_voice_choice.dart';
+import '../services/now_playing_media_service.dart';
+import '../services/voice_action_router.dart';
+import '../widgets/map_composer_bar.dart';
+import '../widgets/map_music_mini_player.dart';
+import '../models/car.dart';
+import '../models/community_map_point.dart';
+import '../models/saved_place.dart';
+import '../providers/auth_provider.dart';
+import '../services/api_service.dart';
+import '../providers/map_provider_settings.dart';
+import '../services/mileage_sync_service.dart';
+import '../services/odometer_refresh_coordinator.dart';
+import '../services/telemetry_snapshot_service.dart';
+import '../services/user_account_store.dart';
+import '../services/virtual_odometer_service.dart';
+import '../services/car_telemetry_cache.dart';
+import '../services/car_weather_engagement_service.dart';
+import '../utils/app_locale.dart';
+import '../services/widget_data_service.dart';
+import '../services/telemetry_poll_gate.dart';
+import '../services/telemetry_track_loader.dart';
+import '../utils/constants.dart';
+import '../utils/distance_format.dart';
+import '../utils/gps_segment_filter.dart';
+import '../utils/telemetry_coords_utils.dart';
+import '../utils/telemetry_link.dart';
+import '../utils/telemetry_time_utils.dart';
+import '../utils/prefs_parsing.dart';
+import '../utils/feature_flags.dart';
+import '../widgets/outline_voice_button.dart';
+import '../utils/saved_places_storage.dart';
+import '../services/track_road_fill_service.dart';
+import '../services/pedestrian_route_service.dart';
+import '../services/car_park_case_service.dart';
+import '../services/nearby_poi_service.dart';
+import '../services/sos_client.dart';
+import '../models/sos_alert.dart';
+import '../widgets/map_places_actions_panel.dart';
+import '../widgets/map_weather_chip.dart';
+import '../widgets/tab_circle_action_button.dart';
+import 'garage_chat_thread_screen.dart';
+import '../widgets/free_tier_ui.dart';
+import 'tracker_benefits_screen.dart';
+import '../ui/hub_theme.dart';
+import '../models/geo_point.dart';
+import '../services/gpx_service.dart';
+import '../widgets/routes_menu_sheet.dart';
+import '../widgets/save_route_sheet.dart';
+import '../widgets/sos_help_sheet.dart';
+import '../services/phone_route_recorder.dart';
+import '../services/saved_route_map_preview.dart';
+import '../models/saved_route.dart';
+
+part 'map_community.part.dart';
+part 'map_telemetry.part.dart';
+part 'map_sos.part.dart';
+part 'map_routes.part.dart';
+
+/// Единый стиль карты для Яндекс / 2ГИС / OSM
+const double _kMapDefaultLat = 55.751244;
+const double _kMapDefaultLon = 37.618423;
+const double _kMapDefaultZoom = 12.0;
+const double _kCarFocusZoom = 15.5;
+const double _kMapCarCircleRadius = 20.0;
+const double _kMapLabelFontSize = 10.2;
+const double _kMapLabelFontSizeCompact = 9.6;
+const double _kMapTrackMarkerExtent = 22.0;
+const double _kMapTrackInnerExtent = 12.0;
+const double _kMapTrackBorderWidth = 2.0;
+const int _kMapTrackYandexBitmapPx = 66;
+
+/// Круглые кнопки «Авто» / «Я» у нижней панели карты.
+const double _kMapControlFabSize = 48.0;
+const int _kMapMyLocationYandexBitmapPx = 72;
+// Yandex MapKit визуально рисует BitmapDescriptor меньше, чем Flutter widgets,
+// поэтому поднимаем scale, чтобы совпасть с 2ГИС/OSM.
+const double _kYandexMeScale = 1.8;
+const double _kYandexTrackScale = 1.6;
+
+/// Маркер сохранённого места на Яндексе: bitmap уже в физических пикселях (36×logical×DPR), scale ≈ 1.
+const double _kYandexSavedPlacePlacemarkScale = 1.0;
+
+/// Размер квадрата маркера сохранённых мест на 2ГИС/OSM (flutter_map).
+const double _kSavedPlaceMarkerExtent = 36;
+
+/// Результат поиска POI (заправки, СТО, парковки) через Overpass API
+class _PoiResult {
+  final latlng.LatLng point;
+  final String name;
+  _PoiResult({required this.point, required this.name});
+}
+
+/// Точка трека с полями, нужными для раскраски и отображения параметров.
+class _TrackPointData {
+  final latlng.LatLng latLng;
+  final double? speed;
+  final DateTime? timestamp;
+  final double? course;
+  final int? mileage;
+  final bool? ignition;
+  final double? altitude;
+  /// Точка достроена вместо GPS-прострела — не ставим на неё маркер.
+  final bool synthetic;
+  /// Перед этой точкой — разрыв трека (долго не было данных).
+  final bool breakBefore;
+
+  const _TrackPointData({
+    required this.latLng,
+    this.speed,
+    this.timestamp,
+    this.course,
+    this.mileage,
+    this.ignition,
+    this.altitude,
+    this.synthetic = false,
+    this.breakBefore = false,
+  });
+}
+
+/// Экран карты
+class MapScreen extends StatefulWidget {
+  final Car car;
+
+  /// При true при открытии экрана автоматически запускается поиск ближайших СТО (например, из раздела «Ближайшие СТО»).
+  final bool initialSearchSto;
+
+  /// Вызывается после выполнения initialSearchSto, чтобы сбросить флаг в родителе.
+  final VoidCallback? onSearchStoDone;
+  /// С чата «дело после парковки» — центрировать камеру на точке.
+  final bool focusParkCase;
+
+  /// Вкладка карты на экране. В фоне слой «я» Яндекса выключается, запись поездки не трогается.
+  final bool active;
+
+  const MapScreen({
+    super.key,
+    required this.car,
+    this.active = true,
+    this.initialSearchSto = false,
+    this.onSearchStoDone,
+    this.focusParkCase = false,
+  });
+
+  @override
+  State<MapScreen> createState() => _MapScreenState();
+}
+
+class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
+  bool _listExpanded = false;
+  bool _carsPickerExpanded = false;
+  List<Car> _userCars = const [];
+  /// Доп. машины на карте (кроме текущей [widget.car]).
+  final Set<int> _overlayCarIds = {};
+  final Map<int, latlng.LatLng> _overlayCarPoints = {};
+  final Map<int, String> _overlayCarLabels = {};
+  /// Когда последний раз получили координаты (для зелёного/красного сигнала).
+  final Map<int, DateTime> _carTelemetryAt = {};
+  /// Иконки оверлей-машин (своя аватарка / кличка на каждую).
+  final Map<int, ym.BitmapDescriptor> _mapkitOverlayCarIcons = {};
+  int? _mapFocusCarId;
+  final MapController _mapController = MapController();
+  bool _flutterMapReady = false;
+
+  /// Лимит кадров ожидания [onMapReady] flutter_map (избегаем бесконечного цикла).
+  static const int _kFlutterMapReadyMaxFrames = 120;
+  List<SavedPlace> _savedPlaces = [];
+  CarParkCase? _parkCase;
+  bool _communityLayerVisible = false;
+  List<CommunityMapPoint> _communityPoints = [];
+  Set<String> _communityEnabledCategories = {};
+  bool _communityLoading = false;
+  Timer? _communityReloadDebounce;
+  List<SosAlert> _activeSosAlerts = const [];
+  Timer? _sosPollTimer;
+
+  void _replaceActiveSosAlerts(List<SosAlert> items) {
+    if (!mounted) return;
+    setState(() {
+      _activeSosAlerts = items;
+      _invalidateYandexMapObjectsCache();
+    });
+  }
+
+  String get _savedPlacesKey {
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    return SavedPlacesStorage.storageKey(
+      userEmail: auth.email ?? '',
+    );
+  }
+
+  latlng.LatLng? _lastMapCenter;
+
+  /// Точки трека, который рисуем на карте (полилиния)
+  List<latlng.LatLng> _trackPoints = [];
+
+  /// Богатые точки трека (скорость/зажигание/время) для раскраски и тап-деталей.
+  List<_TrackPointData> _trackData = [];
+  Timer? _carLocationAutoRefreshTimer;
+  Timer? _mapMileageCatchupTimer;
+  Timer? _telemetryPanelRefreshTimer;
+  bool _isRefreshingCarLocation = false;
+  bool _yandexTilesChecked = false;
+  ym.YandexMapController? _yandexController;
+  final Map<String, ym.BitmapDescriptor> _mapkitIconCache = {};
+  bool _mapkitIconsReady = false;
+  ym.BitmapDescriptor? _mapkitCarIcon;
+  ym.BitmapDescriptor? _mapkitPlaceIcon;
+  ym.BitmapDescriptor? _mapkitTrackPointIcon;
+  ym.BitmapDescriptor? _mapkitMyLocationIcon;
+  String? _carAvatarPhotoPath;
+  String? _userAvatarPhotoPath;
+  String _userMapLabel = 'Я';
+
+  // Плавающее окно с треком/периодом/датчиками (вместо bottom sheet)
+  bool _telemetryPanelVisible = false;
+  String? _telemetryPanelTitle;
+  List<Widget> _telemetryPanelBodyWidgets = [];
+  /// Для какой машины открыта панель телематики (иначе refresh сбрасывает на основную).
+  int? _telemetryPanelCarId;
+
+  /// Подпись периода загруженного трека и длина линии по точкам (для бейджа у маркера авто).
+  String? _trackSummaryPeriodText;
+  double? _trackSummaryPathKm;
+  bool _freeTierDemoTrackLoaded = false;
+
+  /// Воспроизведение построенного трека (машинка едет по линии).
+  bool _trackReplayActive = false;
+  bool _trackReplayPlaying = false;
+  /// Шаг скорости: 0=обычная (×1), 1=×2, 2=×4 от реального времени трека.
+  int _trackReplaySpeedStep = 0;
+  static const List<double> _trackReplaySpeedRates = [1.0, 2.0, 4.0];
+  latlng.LatLng? _trackReplayPoint;
+  int _trackReplaySeg = 0;
+  double _trackReplaySegT = 0;
+  /// 0..1 прогресс вдоль трека (для ползунка).
+  double _trackReplayProgress = 0;
+  DateTime? _trackReplayLastTick;
+  Timer? _trackReplayTimer;
+  DateTime? _trackReplayLastCameraFollow;
+  bool _trackReplayScrubbing = false;
+  DateTime? _phoneRecordLastCameraFit;
+  Timer? _phoneRecordUiTimer;
+  Timer? _saveMapStateDebounce;
+  Timer? _navFixUiTimer;
+  DateTime? _lastNavFixUiAt;
+  bool _navFixUiScheduled = false;
+  /// Кумулятивные длительности сегментов (мс) для seek.
+  List<double> _trackReplayCumMs = const [0];
+
+  // Ручной выбор периода трека (UTC)
+  late DateTime _manualTrackFromUtc;
+  late DateTime _manualTrackToUtc;
+  List<_PoiResult> _poiResults = [];
+  bool _poiSearchLoading = false;
+  latlng.LatLng? _myLocationPoint;
+  List<latlng.LatLng> _walkToCarPoints = const [];
+  bool _walkToCarBusy = false;
+  latlng.LatLng? _carLocationPoint;
+  /// Яндекс: встроенный user layer (без placemark и без пересоздания карты).
+  bool _myLocationLayerVisible = false;
+  NavigationTask? _navTask;
+  BackendRoutingService? _routingService;
+  BackendGeocodingService? _geocodingService;
+  final CarSpeechService _navSpeech = CarSpeechService();
+  bool _navSpeechReady = false;
+  NowPlayingSnapshot _nowPlaying = NowPlayingSnapshot.empty;
+  bool _musicPanelPinned = false;
+  /// Видимость мини-плеера на карте (нота включает/выключает UI, не play/pause).
+  bool _musicUiVisible = false;
+  DateTime? _lastMusicOfferAt;
+  /// Чтобы музыка не запрещала руками раскрыть панель маршрута.
+  bool _wasMusicShowingPlayer = false;
+  /// Автосворачивание панели — один раз на сессию плеера (без хлопков от тиков MediaSession).
+  bool _musicAutoCollapsedNav = false;
+
+  bool get _musicPlayerVisible =>
+      _musicUiVisible && (_nowPlaying.showPlayer || _musicPanelPinned);
+
+  void _showMusicUi() {
+    _musicPanelPinned = true;
+    _musicUiVisible = true;
+  }
+
+  void _hideMusicUi() {
+    _musicPanelPinned = false;
+    _musicUiVisible = false;
+  }
+  List<GeocodeResult> _geocodeCandidates = const [];
+  bool _geocodeBusy = false;
+  /// Задел: сегменты пробок пока не рисуем.
+  // ignore: unused_field
+  TrafficOverlayModel _trafficOverlay = TrafficOverlayModel.empty;
+
+  /// Яркая линия маршрута; на 3D шире + обводка, цвет по пробкам из манёвров.
+  static const Color _kNavRouteSelectedColor = Color(0xFF1E88E5);
+  static const Color _kNavRouteAltColor = Color(0xFF90CAF9);
+  static const Color _kNavDestinationColor = Color(0xFFB71C1C);
+  /// 2D как у Яндекса: тонкая цветная лента + чуть шире белая рубашка.
+  static const double _kNavRouteSelectedWidth = 6.5;
+  static const double _kNavRouteAltWidth = 4.5;
+  static const double _kNavRouteCasingExtra = 2.5;
+  /// 3D: тонкая лента + лёгкая белая рубашка (как 2D, чуть крупнее на перспективе).
+  static const double _kNavRouteSelectedWidth3d = 7.5;
+  static const double _kNavRouteCasingWidth3d = 10.5;
+  static const double _kNavRouteAltWidth3d = 5.5;
+
+  bool _mapToolsExpanded = false;
+  bool _navDialogExpanded = true;
+  /// Маршрут подтверждён двойным тапом — альты скрыты, едем.
+  bool _navRouteConfirmed = false;
+  int? _navRouteArmedIndex;
+  DateTime? _navRouteArmedAt;
+  /// 2D: пользователь увёл карту — показать «К машине».
+  bool _navCameraDetached = false;
+  final TextEditingController _mapComposerController = TextEditingController();
+  List<String> _mapRouteSuggestions = const [];
+  bool _mapVoiceListening = false;
+  final SpeechToText _mapSpeech = SpeechToText();
+  final GuidanceHold _guidanceHold = GuidanceHold();
+  GeoFix? _trackerFix;
+  bool _follow3d = true;
+  bool _navChromeReady = false;
+  int _follow3dEpoch = 0;
+  /// car | phone — кто сейчас в фокусе 3D; кнопки не перебивают друг друга.
+  String _follow3dTarget = 'car';
+  bool _myLocationBusy = false;
+  int _myLocationRequestGen = 0;
+
+  /// Снимок погоды (точка последнего GPS машины), с бэкенда / Open-Meteo.
+  Map<String, dynamic>? _carWeatherJson;
+  DateTime? _weatherFetchedAt;
+  latlng.LatLng? _weatherFetchedForPoint;
+  static const Duration _weatherMinRefresh = Duration(minutes: 12);
+  static const double _weatherRelocateKm = 40.0;
+  List<ym.MapObject>? _yandexMapObjectsCache;
+  String? _yandexMapObjectsCacheKey;
+
+  bool _sameMapPoint(latlng.LatLng? a, latlng.LatLng b, {double maxMeters = 4}) {
+    if (a == null) return false;
+    return _haversineKmLatLng(a, b) * 1000.0 <= maxMeters;
+  }
+
+  String _yandexMapObjectsCacheSignature() {
+    final p = _carLocationPoint;
+    final r = _trackReplayPoint;
+    final guide = _navGuidanceFix;
+    // trim-ячейка ~11 м — лента обновляется по ходу, без полной пересборки на каждый см.
+    final trimCell = guide == null
+        ? 'x'
+        : '${(guide.lat * 1e4).round()}_${(guide.lon * 1e4).round()}';
+    return 'c${widget.car.id}_'
+        'p${p?.latitude.toStringAsFixed(5)}_${p?.longitude.toStringAsFixed(5)}_'
+        'r${_trackReplayActive ? 1 : 0}_'
+        '${r?.latitude.toStringAsFixed(5)}_${r?.longitude.toStringAsFixed(5)}_'
+        'i${(_mapkitIconsReady && _mapkitCarIcon != null) ? 1 : 0}_'
+        't${_trackData.length}_'
+        's${_savedPlaces.length}_'
+        'pc${_parkCase?.lat.toStringAsFixed(5)}_${_parkCase?.lon.toStringAsFixed(5)}_'
+        'w${_walkToCarPoints.length}_'
+        'me${_myLocationPoint?.latitude.toStringAsFixed(5)}_${_myLocationPoint?.longitude.toStringAsFixed(5)}_'
+        'co${_communityLayerVisible ? _filteredCommunityPoints.length : 0}_'
+        'sr${SavedRouteMapPreview.instance.points.length}_'
+        'pr${PhoneRouteRecorder.instance.recording ? PhoneRouteRecorder.instance.pointCount : 0}_'
+        'sos${_activeSosAlerts.map((a) => '${a.id}:${a.latitude.toStringAsFixed(4)},${a.longitude.toStringAsFixed(4)}').join('|')}_'
+        'nav${_navTask?.phase.name}_${_navTask?.selectedRouteIndex}_'
+        '${_navTask?.routes.length ?? 0}_'
+        '${_navTask?.selectedRoute?.geometry.length ?? 0}_'
+        'trim${trimCell}_'
+        'tf${RouteTrafficColors.fingerprint(_navTask?.selectedRoute)}';
+  }
+
+  bool get _phoneRouteRecordingActive => PhoneRouteRecorder.instance.recording;
+
+  List<ym.MapObject> _dedupeYandexMapObjects(List<ym.MapObject> raw) {
+    final seen = <String>{};
+    final out = <ym.MapObject>[];
+    for (final o in raw) {
+      final id = o.mapId.value;
+      if (seen.contains(id)) continue;
+      seen.add(id);
+      out.add(o);
+    }
+    return out;
+  }
+
+  List<ym.MapObject> _yandexMapObjectsForWidget() {
+    final sig = _yandexMapObjectsCacheSignature();
+    if (_yandexMapObjectsCache != null && _yandexMapObjectsCacheKey == sig) {
+      return _yandexMapObjectsCache!;
+    }
+    final built = _dedupeYandexMapObjects(_buildYandexMapObjects());
+    _yandexMapObjectsCacheKey = sig;
+    _yandexMapObjectsCache = built;
+    return built;
+  }
+
+  void _invalidateYandexMapObjectsCache() {
+    _yandexMapObjectsCache = null;
+    _yandexMapObjectsCacheKey = null;
+  }
+
+  Widget _buildCarMarkerWidget() {
+    final p = _carAvatarPhotoPath;
+    if (p != null && p.isNotEmpty) {
+      return ClipOval(
+        child: Image.file(
+          File(p),
+          width: 40,
+          height: 40,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) =>
+              const Icon(Icons.directions_car, color: Colors.red, size: 32),
+        ),
+      );
+    }
+    return const Icon(Icons.directions_car, color: Colors.red, size: 32);
+  }
+
+  String _normalizePlaceName(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return trimmed;
+    return trimmed.length <= 10 ? trimmed : trimmed.substring(0, 10);
+  }
+
+  String _carPanelTitle() {
+    final name = widget.car.getDisplayName().trim();
+    final plate = widget.car.licensePlate.trim();
+    if (plate.isEmpty) return name;
+    return '$name  $plate';
+  }
+
+  /// Небольшие emoji-иконки для сохранённых мест по их типу.
+  String _emojiForPlace(String iconId) {
+    switch (iconId) {
+      case SavedPlaceIcons.home:
+        return '🏠';
+      case SavedPlaceIcons.work:
+        return '💼';
+      case SavedPlaceIcons.star:
+        return '⭐';
+      case SavedPlaceIcons.favorite:
+        return '❤️';
+      case SavedPlaceIcons.car:
+        return '🚗';
+      default:
+        return '📍';
+    }
+  }
+
+  Color _colorForPlace(String iconId) {
+    switch (iconId) {
+      case SavedPlaceIcons.home:
+        return const Color(0xFF2E7D32); // зелёный
+      case SavedPlaceIcons.work:
+        return const Color(0xFF6A1B9A); // фиолетовый
+      case SavedPlaceIcons.star:
+        return const Color(0xFFF9A825); // жёлтый
+      case SavedPlaceIcons.favorite:
+        return const Color(0xFFD32F2F); // красный
+      case SavedPlaceIcons.car:
+        return const Color(0xFF1565C0); // синий
+      default:
+        return const Color(0xFF1E88E5); // синий
+    }
+  }
+
+  /// Текст под иконкой авто — как в маркере 2ГИС/OSM (имя и номер в одну строку).
+  String _carMapLabelOneLine() {
+    final t = _carPanelTitle().replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (t.isEmpty) return 'Авто';
+    return t.length <= 22 ? t : '${t.substring(0, 22)}…';
+  }
+
+  Widget _buildFlutterMapMyLocationMarkerChild(
+    BoxConstraints layoutConstraints,
+  ) {
+    final narrow = layoutConstraints.maxWidth < 380;
+    final labelFs = narrow ? _kMapLabelFontSizeCompact : _kMapLabelFontSize;
+    final labelText = _userMapLabel;
+    final hasAvatar =
+        _userAvatarPhotoPath != null && _userAvatarPhotoPath!.isNotEmpty;
+    const accent = Color(0xFF1E88E5);
+
+    final topCircle = SizedBox(
+      width: _kMapCarCircleRadius * 2,
+      height: _kMapCarCircleRadius * 2,
+      child: Container(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: Colors.white,
+          border: Border.all(
+            color: hasAvatar ? Colors.black.withValues(alpha: 0.12) : accent,
+            width: hasAvatar ? 1.0 : 1.2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.14),
+              blurRadius: 3.5,
+              offset: const Offset(0, 1.5),
+            ),
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: hasAvatar
+            ? Image.file(
+                File(_userAvatarPhotoPath!),
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => Icon(
+                  Icons.person_rounded,
+                  color: accent,
+                  size: _kMapCarCircleRadius * 1.35,
+                ),
+              )
+            : Icon(
+                Icons.person_rounded,
+                color: accent,
+                size: _kMapCarCircleRadius * 1.35,
+              ),
+      ),
+    );
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        topCircle,
+        const SizedBox(height: 2),
+        Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: narrow ? 7 : 8,
+            vertical: narrow ? 2.5 : 3,
+          ),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: accent, width: 0.9),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.13),
+                blurRadius: 3.5,
+                offset: const Offset(0, 1.5),
+              ),
+            ],
+          ),
+          child: Text(
+            labelText,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: labelFs,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.1,
+              color: Theme.of(context).colorScheme.onSurface,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFlutterMapCarMarkerChild(BoxConstraints layoutConstraints) {
+    final narrow = layoutConstraints.maxWidth < 380;
+    final labelFs = narrow ? _kMapLabelFontSizeCompact : _kMapLabelFontSize;
+    final labelText = _carMapLabelOneLine();
+    final hasAvatar =
+        _carAvatarPhotoPath != null && _carAvatarPhotoPath!.isNotEmpty;
+
+    final topCircle = SizedBox(
+      width: _kMapCarCircleRadius * 2,
+      height: _kMapCarCircleRadius * 2,
+      child: Container(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: Colors.white,
+          border: Border.all(
+            color: hasAvatar
+                ? Colors.black.withValues(alpha: 0.12)
+                : const Color(0xFFB30000),
+            width: hasAvatar ? 1.0 : 1.2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.14),
+              blurRadius: 3.5,
+              offset: const Offset(0, 1.5),
+            ),
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: _carAvatarPhotoPath != null && _carAvatarPhotoPath!.isNotEmpty
+            ? Image.file(
+                File(_carAvatarPhotoPath!),
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => Icon(
+                  Icons.directions_car_rounded,
+                  color: const Color(0xFFB30000),
+                  size: _kMapCarCircleRadius * 1.35,
+                ),
+              )
+            : Icon(
+                Icons.directions_car_rounded,
+                color: const Color(0xFFB30000),
+                size: _kMapCarCircleRadius * 1.35,
+              ),
+      ),
+    );
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        topCircle,
+        const SizedBox(height: 2),
+        Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: narrow ? 7 : 8,
+            vertical: narrow ? 2.5 : 3,
+          ),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFFB30000), width: 0.9),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.13),
+                blurRadius: 3.5,
+                offset: const Offset(0, 1.5),
+              ),
+            ],
+          ),
+          child: Text(
+            labelText,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: labelFs,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.1,
+              color: Theme.of(context).colorScheme.onSurface,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOverlayFlutterMapCarMarker(int carId, String label) {
+    return FutureBuilder<String?>(
+      future: SharedPreferences.getInstance().then((prefs) async {
+        final raw = prefs.getString(
+          'car_${carId}_${AppConstants.avatarPhotoPathSuffix}',
+        );
+        if (raw == null || raw.trim().isEmpty) return null;
+        return await File(raw).exists() ? raw : null;
+      }),
+      builder: (context, snap) {
+        final path = snap.data;
+        final hasAvatar = path != null && path.isNotEmpty;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: _kMapCarCircleRadius * 2,
+              height: _kMapCarCircleRadius * 2,
+              child: Container(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white,
+                  border: Border.all(
+                    color: hasAvatar
+                        ? Colors.black.withValues(alpha: 0.12)
+                        : const Color(0xFFB30000),
+                    width: hasAvatar ? 1.0 : 1.2,
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: hasAvatar
+                    ? Image.file(
+                        File(path!),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const Icon(
+                          Icons.directions_car_rounded,
+                          color: Color(0xFFB30000),
+                          size: 22,
+                        ),
+                      )
+                    : const Icon(
+                        Icons.directions_car_rounded,
+                        color: Color(0xFFB30000),
+                        size: 22,
+                      ),
+              ),
+            ),
+            const SizedBox(height: 2),
+            Container(
+              constraints: const BoxConstraints(maxWidth: 140),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.black12),
+              ),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _loadSavedPlaces();
+    unawaited(_loadParkCase());
+    _restoreMapState();
+    _loadCarAvatarPath().then((_) async {
+      await _loadUserProfileForMap();
+      if (mounted) await _prepareMapkitIcons();
+    });
+
+    final nowUtc = DateTime.now().toUtc();
+    _manualTrackToUtc = nowUtc;
+    _manualTrackFromUtc = nowUtc.subtract(const Duration(hours: 1));
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_loadUserCarsForMap());
+      _startCarLocationAutoRefresh();
+      _maybeVerifyYandexTiles();
+      // При старте фокусируем карту на авто, список машин не раскрываем.
+      unawaited(_showCarLocation(zoomIn: false, togglePicker: false));
+      unawaited(_runMapScreenMileageCatchup(force: true));
+      unawaited(_initSosLayer());
+      final auth = Provider.of<AuthProvider>(context, listen: false);
+      if (auth.isFreeTier && !_freeTierDemoTrackLoaded) {
+        _freeTierDemoTrackLoaded = true;
+        final now = DateTime.now().toUtc();
+        unawaited(_applySyntheticDemoTrack(
+          rangeFrom: now.subtract(const Duration(hours: 2)),
+          rangeTo: now,
+        ));
+      }
+    });
+
+    if (widget.initialSearchSto) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _searchNearby('СТО', 'СТО').then((_) => widget.onSearchStoDone?.call());
+      });
+    }
+
+    PhoneRouteRecorder.instance.addListener(_onPhoneRouteRecorderUpdate);
+    PhoneFixSource.instance.addListener(_onNavigationFix);
+    VehiclePositionSettings.instance.addListener(_onNavigationFix);
+    unawaited(_loadNavigationChrome());
+    unawaited(_initNavSpeech());
+    unawaited(_initNowPlaying());
+    SavedRouteMapPreview.instance.addListener(_onSavedRouteMapPreviewUpdate);
+    if (PhoneRouteRecorder.instance.recording) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onPhoneRouteRecorderUpdate();
+      });
+    }
+  }
+
+  static const Color _kPhoneRecordTrackColor = Color(0xFFD32F2F);
+  static const Color _kSavedRoutePreviewColor = Color(0xFF6A1B9A);
+
+  int _phoneRecordFollowPoints = -1;
+
+  void _onPhoneRouteRecorderUpdate() {
+    if (!mounted) return;
+    final r = PhoneRouteRecorder.instance;
+    if (r.recording) {
+      _ensurePhoneRecordUiTimer();
+      // Только elapsed-label — без полного rebuild (таймер UI ниже).
+      if (r.pointCount == _phoneRecordFollowPoints) return;
+      _phoneRecordFollowPoints = r.pointCount;
+      if (r.points.isNotEmpty) {
+        final last = r.points.last;
+        final fix = latlng.LatLng(last.lat, last.lon);
+        _myLocationPoint = fix;
+        _carLocationPoint = fix;
+        unawaited(_followPhoneRouteRecordingCamera());
+      }
+    } else if (r.parkedAt != null) {
+      _phoneRecordFollowPoints = -1;
+      _carLocationPoint = latlng.LatLng(r.parkedAt!.lat, r.parkedAt!.lon);
+    }
+    if (!r.recording) {
+      _phoneRecordLastCameraFit = null;
+      _phoneRecordUiTimer?.cancel();
+      _phoneRecordUiTimer = null;
+    }
+    setState(() {});
+    _invalidateYandexMapObjectsCache();
+  }
+
+  void _ensurePhoneRecordUiTimer() {
+    if (!_phoneRouteRecordingActive) {
+      _phoneRecordUiTimer?.cancel();
+      _phoneRecordUiTimer = null;
+      return;
+    }
+    if (_phoneRecordUiTimer != null) return;
+    // 2 с достаточно для таймера записи; 1 Гц дублировал GPS setState.
+    _phoneRecordUiTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (!mounted || !PhoneRouteRecorder.instance.recording) {
+        _phoneRecordUiTimer?.cancel();
+        _phoneRecordUiTimer = null;
+        return;
+      }
+      if (!widget.active) return;
+      setState(() {});
+    });
+  }
+
+  String _phoneRecordElapsedLabel() {
+    final d = PhoneRouteRecorder.instance.elapsed;
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    final h = d.inHours;
+    return h > 0 ? '$h:$m:$s' : '$m:$s';
+  }
+
+  Future<void> _followPhoneRouteRecordingCamera() async {
+    if (!mounted || !_phoneRouteRecordingActive) return;
+    if (_trackReplayActive || _trackReplayPlaying) return;
+    final pts = _phoneRecordMapPoints();
+    if (pts.isEmpty) return;
+    final now = DateTime.now();
+    final head = pts.last;
+    if (pts.length == 1) {
+      await _moveCameraTo(head.latitude, head.longitude, zoom: 16, animate: true);
+      _phoneRecordLastCameraFit = now;
+      return;
+    }
+    if (_phoneRecordLastCameraFit != null &&
+        now.difference(_phoneRecordLastCameraFit!) <
+            const Duration(milliseconds: 1400)) {
+      final z = await _currentMapZoom();
+      await _moveCameraTo(
+        head.latitude,
+        head.longitude,
+        zoom: z ?? 15,
+        animate: true,
+      );
+      return;
+    }
+    _phoneRecordLastCameraFit = now;
+    await _fitCameraToLatLngPoints(pts);
+  }
+
+  Widget _buildPhoneRouteRecordingBanner() {
+    final r = PhoneRouteRecorder.instance;
+    if (!r.recording) return const SizedBox.shrink();
+    final km = r.distanceKm.toStringAsFixed(2);
+    return Material(
+      elevation: 4,
+      borderRadius: BorderRadius.circular(20),
+      color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.96),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 10,
+              height: 10,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                color: Color(0xFFD32F2F),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                'Запись маршрута · $km км · ${_phoneRecordElapsedLabel()}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _onSavedRouteMapPreviewUpdate() {
+    if (!mounted) return;
+    final preview = SavedRouteMapPreview.instance;
+    final show3d = context.read<MapProviderSettings>().show3d;
+    setState(() {
+      // В 3D follow уводил бы камеру на машину вместо маршрута.
+      if (preview.active && show3d) _follow3d = false;
+    });
+    _invalidateYandexMapObjectsCache();
+    if (preview.active) {
+      final pts = preview.points
+          .map((p) => latlng.LatLng(p.lat, p.lon))
+          .toList();
+      unawaited(_fitCameraToLatLngPoints(pts));
+    }
+  }
+
+  /// Полная геометрия выбранного маршрута для chase-cam (курс вдоль ленты).
+  List<({double lat, double lon})> _chaseRouteFor3d() {
+    final sel = _navTask?.selectedRoute;
+    if (sel == null || sel.geometry.length < 2) return const [];
+    return [for (final p in sel.geometry) (lat: p.lat, lon: p.lon)];
+  }
+
+  List<CarsoulMapTrack> _tracksFor3d() {
+    final out = <CarsoulMapTrack>[];
+    final saved = _savedRoutePreviewMapPoints();
+    if (saved.length >= 2) {
+      out.add(
+        CarsoulMapTrack(
+          points: [
+            for (final p in saved) (lat: p.latitude, lon: p.longitude),
+          ],
+          color: _kSavedRoutePreviewColor,
+          width: 5.5,
+        ),
+      );
+    }
+    final phone = _phoneRecordMapPoints();
+    if (phone.length >= 2) {
+      out.add(
+        CarsoulMapTrack(
+          points: [
+            for (final p in phone) (lat: p.latitude, lon: p.longitude),
+          ],
+          color: _kPhoneRecordTrackColor,
+          width: 5,
+        ),
+      );
+    }
+    if (!_phoneRouteRecordingActive && _trackData.length >= 2) {
+      out.add(
+        CarsoulMapTrack(
+          points: [
+            for (final p in _trackData)
+              (lat: p.latLng.latitude, lon: p.latLng.longitude),
+          ],
+          color: const Color(0xFF1565C0),
+          width: 4.5,
+        ),
+      );
+    }
+    final task = _navTask;
+    if (task != null &&
+        task.phase == NavigationTaskPhase.ready &&
+        task.routes.isNotEmpty) {
+      for (var i = 0; i < task.routes.length; i++) {
+        if (i == task.selectedRouteIndex) continue;
+        final geom = task.routes[i].geometry;
+        if (geom.length < 2) continue;
+        out.add(
+          CarsoulMapTrack(
+            points: [for (final p in geom) (lat: p.lat, lon: p.lon)],
+            color: _kNavRouteAltColor,
+            width: _kNavRouteAltWidth3d,
+          ),
+        );
+      }
+      final sel = task.selectedRoute;
+      if (sel != null && sel.geometry.length >= 2) {
+        final fix = _navGuidanceFix;
+        // 3D: fillet по всей ленте + ступенчатый lerp цветов.
+        final segments = RouteTrafficColors.coloredSegments(
+          sel,
+          trimLat: fix?.lat,
+          trimLon: fix?.lon,
+          softBlends: true,
+          smoothIterations: 1,
+          blendSteps: 10,
+        );
+        final casingPts = <({double lat, double lon})>[];
+        for (final seg in segments) {
+          for (final p in seg.points) {
+            if (casingPts.isEmpty ||
+                (casingPts.last.lat - p.lat).abs() > 1e-9 ||
+                (casingPts.last.lon - p.lon).abs() > 1e-9) {
+              casingPts.add(p);
+            }
+          }
+        }
+        if (casingPts.length >= 2) {
+          out.add(
+            CarsoulMapTrack(
+              points: casingPts,
+              color: RouteTrafficColors.casing,
+              width: _kNavRouteCasingWidth3d,
+            ),
+          );
+        }
+        for (final seg in segments) {
+          if (seg.points.length < 2) continue;
+          out.add(
+            CarsoulMapTrack(
+              points: seg.points,
+              color: seg.color,
+              width: _kNavRouteSelectedWidth3d,
+            ),
+          );
+        }
+      }
+    }
+    return out;
+  }
+
+  List<latlng.LatLng> _savedRoutePreviewMapPoints() {
+    final p = SavedRouteMapPreview.instance;
+    if (!p.active) return const [];
+    return p.points.map((e) => latlng.LatLng(e.lat, e.lon)).toList();
+  }
+
+  List<latlng.LatLng> _phoneRecordMapPoints() {
+    final r = PhoneRouteRecorder.instance;
+    if (!r.recording || r.pointCount < 1) return const [];
+    return r.points.map((p) => latlng.LatLng(p.lat, p.lon)).toList();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (!TelemetryPollGate.mapTabActive) return;
+      unawaited(() async {
+        await _loadUserProfileForMap();
+        await _loadCarAvatarPath();
+        if (mounted) await _prepareMapkitIcons();
+      }());
+    }
+  }
+
+  Future<void> _loadUserProfileForMap() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final email = prefs.getString(AppConstants.userEmailKey);
+      final profile = await UserAccountStore.load(prefs, email);
+      var path = profile.avatarPhotoPath;
+      if (path != null && path.isNotEmpty && !await File(path).exists()) {
+        path = null;
+      }
+      if (!mounted) return;
+      setState(() {
+        _userAvatarPhotoPath = path;
+        _userMapLabel = profile.mapLabel();
+      });
+    } catch (_) {}
+  }
+
+  double _mapDevicePixelRatio() {
+    if (!mounted) return 2.0;
+    return MediaQuery.devicePixelRatioOf(context);
+  }
+
+  Future<void> _prepareMapkitIcons() async {
+    // Иконки генерируем на лету (без ассетов), чтобы MapKit был самодостаточным.
+    try {
+      final dpr = _mapDevicePixelRatio();
+      // Маркер авто: те же размеры/шрифт/обводка, что и во FlutterMap (2ГИС/OSM).
+      final avatarBytes =
+          (_carAvatarPhotoPath != null && _carAvatarPhotoPath!.isNotEmpty)
+          ? await File(_carAvatarPhotoPath!).readAsBytes()
+          : null;
+      final carLabel = _carMapLabelOneLine();
+      _mapkitCarIcon = await _yandexCarMarkerCompositeBitmap(
+        cacheKey:
+            'car_y_v6_${widget.car.id}_${carLabel.hashCode}_${avatarBytes?.length ?? 0}',
+        label: carLabel,
+        avatarBytes: avatarBytes,
+      );
+
+      final userBytes =
+          (_userAvatarPhotoPath != null && _userAvatarPhotoPath!.isNotEmpty)
+          ? await File(_userAvatarPhotoPath!).readAsBytes()
+          : null;
+      final meLabel = _userMapLabel;
+      _mapkitMyLocationIcon = await _yandexUserMarkerCompositeBitmap(
+        cacheKey: 'me_y_v1_${meLabel.hashCode}_${userBytes?.length ?? 0}',
+        label: meLabel,
+        avatarBytes: userBytes,
+      );
+
+      _mapkitPlaceIcon = await _circleIcon(
+        cacheKey: 'place_blue_16',
+        color: const Color(0xFF1E88E5),
+        sizePx: 16,
+      );
+      final tpPx = _kMapTrackYandexBitmapPx;
+      _mapkitTrackPointIcon = await _trackTapPointIcon(
+        cacheKey: 'tp_base_$tpPx',
+        borderColor: const Color(0xFF1E88E5),
+        sizePx: tpPx,
+      );
+      for (final c in const <Color>[
+        Color(0xFF78909C),
+        Color(0xFF1E88E5),
+        Color(0xFF43A047),
+        Color(0xFFD32F2F),
+      ]) {
+        _mapkitIconCache['tp_${c.value}_$tpPx'] = await _trackTapPointIcon(
+          cacheKey: 'tp_${c.value}_$tpPx',
+          borderColor: c,
+          sizePx: tpPx,
+        );
+      }
+
+      // Сохранённые места: квадрат 36×36 как на 2ГИС/OSM, рендер в DPR для чёткого текста.
+      for (final sp in _savedPlaces) {
+        final icon = await _savedPlaceSquareYandexIcon(
+          place: sp,
+          pixelRatio: dpr,
+        );
+        _mapkitIconCache[_savedPlaceYandexCacheKey(sp.id, dpr)] = icon;
+      }
+      if (mounted) {
+        setState(() => _mapkitIconsReady = true);
+        _invalidateYandexMapObjectsCache();
+      }
+    } catch (_) {
+      // Если не получилось — MapKit всё равно покажет объекты без кастомных иконок.
+      if (mounted) {
+        setState(() => _mapkitIconsReady = true);
+        _invalidateYandexMapObjectsCache();
+      }
+    }
+  }
+
+  Future<void> _loadCarAvatarPath() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = 'car_${widget.car.id}_${AppConstants.avatarPhotoPathSuffix}';
+      final raw = prefs.getString(key);
+      if (!mounted) return;
+      if (raw == null || raw.trim().isEmpty) {
+        setState(() => _carAvatarPhotoPath = null);
+        return;
+      }
+      final ok = await File(raw).exists();
+      if (!mounted) return;
+      setState(() => _carAvatarPhotoPath = ok ? raw : null);
+      _invalidateYandexMapObjectsCache();
+    } catch (_) {
+      if (mounted) setState(() => _carAvatarPhotoPath = null);
+    }
+  }
+
+  Future<Uint8List?> _avatarBytesForCarId(int carId) async {
+    if (carId == widget.car.id) {
+      final p = _carAvatarPhotoPath;
+      if (p == null || p.isEmpty) return null;
+      try {
+        return await File(p).readAsBytes();
+      } catch (_) {
+        return null;
+      }
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(
+        'car_${carId}_${AppConstants.avatarPhotoPathSuffix}',
+      );
+      if (raw == null || raw.trim().isEmpty) return null;
+      if (!await File(raw).exists()) return null;
+      return await File(raw).readAsBytes();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _labelForCarId(int carId) {
+    if (carId == widget.car.id) return _carMapLabelOneLine();
+    return (_overlayCarLabels[carId] ?? 'Авто $carId').trim();
+  }
+
+  Future<void> _ensureOverlayCarIcon(int carId) async {
+    if (carId == widget.car.id) return;
+    try {
+      final label = _labelForCarId(carId);
+      final avatarBytes = await _avatarBytesForCarId(carId);
+      final icon = await _yandexCarMarkerCompositeBitmap(
+        cacheKey:
+            'car_ov_v1_${carId}_${label.hashCode}_${avatarBytes?.length ?? 0}',
+        label: label,
+        avatarBytes: avatarBytes,
+      );
+      if (!mounted) return;
+      _mapkitOverlayCarIcons[carId] = icon;
+      _invalidateYandexMapObjectsCache();
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
+
+  static void _paintMaterialCarGlyph(
+    ui.Canvas canvas,
+    ui.Offset center,
+    double avatarR,
+  ) {
+    final icon = Icons.directions_car_rounded;
+    final tp = TextPainter(
+      textDirection: TextDirection.ltr,
+      textAlign: TextAlign.center,
+      text: TextSpan(
+        text: String.fromCharCode(icon.codePoint),
+        style: TextStyle(
+          fontSize: avatarR * 1.35,
+          fontFamily: icon.fontFamily,
+          package: icon.fontPackage,
+          color: const Color(0xFFB30000),
+        ),
+      ),
+    );
+    tp.layout();
+    tp.paint(
+      canvas,
+      ui.Offset(center.dx - tp.width / 2.0, center.dy - tp.height / 2.0),
+    );
+  }
+
+  /// Маркер авто для Яндекс.Карт: как 2ГИС/OSM — красная обводка круга только без фото; с фото — без неё; подпись с красной обводкой.
+  Future<ym.BitmapDescriptor> _yandexCarMarkerCompositeBitmap({
+    required String cacheKey,
+    required String label,
+    required Uint8List? avatarBytes,
+  }) async {
+    final existing = _mapkitIconCache[cacheKey];
+    if (existing != null) return existing;
+
+    // Круг аватара — того же логического размера, что и маркер «Я» (_kMapMyLocationYandexBitmapPx),
+    // подпись и отступы масштабируем как на 2ГИС/OSM относительно этого круга.
+    final avatarR = (_kMapMyLocationYandexBitmapPx / 2.0) * 0.92;
+    final labelScale =
+        _kMapMyLocationYandexBitmapPx / (_kMapCarCircleRadius * 2.0);
+    final labelFs = _kMapLabelFontSize * labelScale;
+    final labelPadH = 8.0 * labelScale;
+    final labelPadV = 3.0 * labelScale;
+    final gapLabel = 2.0 * labelScale;
+    final strokeBubble = 0.9 * labelScale;
+    final strokeOuter = 1.2 * labelScale;
+    final bubbleRadius = 10.0 * labelScale;
+    final hasPhoto = avatarBytes != null && avatarBytes.isNotEmpty;
+
+    final labelTp = TextPainter(
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+      textAlign: TextAlign.center,
+      text: TextSpan(
+        text: label,
+        style: TextStyle(
+          color: const Color(0xFF111111),
+          fontSize: labelFs,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.1,
+        ),
+      ),
+    );
+    labelTp.layout(maxWidth: 280);
+    final bubbleW = (labelTp.width + labelPadH * 2).clamp(avatarR * 2, 260.0);
+    final bubbleH = labelFs + labelPadV * 2 + 3;
+
+    final w = math.max(
+      bubbleW + 8.0 * labelScale,
+      avatarR * 2 + 8.0 * labelScale,
+    );
+    // Без фото — красная обводка круга (stroke) не должна обрезаться сверху.
+    final topPad = hasPhoto ? 3.0 : (strokeOuter + 3.0);
+    final h = (topPad + avatarR * 2 + gapLabel + bubbleH + 6 * labelScale)
+        .ceilToDouble();
+
+    final centerX = w / 2.0;
+    final ac = ui.Offset(centerX, topPad + avatarR);
+
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+
+    canvas.drawCircle(ac, avatarR, ui.Paint()..color = const Color(0xFFFFFFFF));
+    if (avatarBytes != null && avatarBytes.isNotEmpty) {
+      try {
+        final codec = await ui.instantiateImageCodec(avatarBytes);
+        final frame = await codec.getNextFrame();
+        final img = frame.image;
+        final rect = ui.Rect.fromCircle(center: ac, radius: avatarR);
+        final clipPath = ui.Path()..addOval(rect);
+        canvas.save();
+        canvas.clipPath(clipPath);
+        canvas.drawImageRect(
+          img,
+          ui.Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+          rect,
+          ui.Paint(),
+        );
+        canvas.restore();
+      } catch (_) {
+        _paintMaterialCarGlyph(canvas, ac, avatarR);
+      }
+    } else {
+      _paintMaterialCarGlyph(canvas, ac, avatarR);
+    }
+
+    if (!hasPhoto) {
+      final redStroke = ui.Paint()
+        ..color = const Color(0xFFB30000)
+        ..style = ui.PaintingStyle.stroke
+        ..strokeWidth = strokeOuter;
+      canvas.drawCircle(ac, avatarR, redStroke);
+    }
+
+    final labelTop = topPad + avatarR * 2 + gapLabel;
+    final bubbleLeft = centerX - bubbleW / 2;
+    final rrect = ui.RRect.fromRectAndRadius(
+      ui.Rect.fromLTWH(bubbleLeft, labelTop, bubbleW, bubbleH),
+      ui.Radius.circular(bubbleRadius),
+    );
+    canvas.drawRRect(rrect, ui.Paint()..color = const Color(0xFFFFFFFF));
+    final bubbleBorder = ui.Paint()
+      ..color = const Color(0xFFB30000)
+      ..style = ui.PaintingStyle.stroke
+      ..strokeWidth = strokeBubble;
+    canvas.drawRRect(rrect, bubbleBorder);
+
+    labelTp.paint(
+      canvas,
+      ui.Offset(centerX - labelTp.width / 2, labelTop + labelPadV + 1),
+    );
+
+    final picture = recorder.endRecording();
+    final img = await picture.toImage(w.ceil(), h.ceil());
+    final bd = await img.toByteData(format: ui.ImageByteFormat.png);
+    final bytes = bd?.buffer.asUint8List() ?? Uint8List(0);
+    final icon = ym.BitmapDescriptor.fromBytes(bytes);
+    _mapkitIconCache[cacheKey] = icon;
+    return icon;
+  }
+
+  void _paintMaterialPersonGlyph(
+    ui.Canvas canvas,
+    ui.Offset center,
+    double avatarR,
+  ) {
+    const accent = Color(0xFF1E88E5);
+    final icon = Icons.person_rounded;
+    final tp = TextPainter(
+      textDirection: TextDirection.ltr,
+      textAlign: TextAlign.center,
+      text: TextSpan(
+        text: String.fromCharCode(icon.codePoint),
+        style: TextStyle(
+          fontSize: avatarR * 1.35,
+          fontFamily: icon.fontFamily,
+          package: icon.fontPackage,
+          color: accent,
+        ),
+      ),
+    );
+    tp.layout();
+    tp.paint(
+      canvas,
+      ui.Offset(center.dx - tp.width / 2.0, center.dy - tp.height / 2.0),
+    );
+  }
+
+  /// Маркер «Я» для Яндекс.Карт — как авто, но синяя тема.
+  Future<ym.BitmapDescriptor> _yandexUserMarkerCompositeBitmap({
+    required String cacheKey,
+    required String label,
+    required Uint8List? avatarBytes,
+  }) async {
+    final existing = _mapkitIconCache[cacheKey];
+    if (existing != null) return existing;
+
+    const accent = Color(0xFF1E88E5);
+    final avatarR = (_kMapMyLocationYandexBitmapPx / 2.0) * 0.92;
+    final labelScale =
+        _kMapMyLocationYandexBitmapPx / (_kMapCarCircleRadius * 2.0);
+    final labelFs = _kMapLabelFontSize * labelScale;
+    final labelPadH = 8.0 * labelScale;
+    final labelPadV = 3.0 * labelScale;
+    final gapLabel = 2.0 * labelScale;
+    final strokeBubble = 0.9 * labelScale;
+    final strokeOuter = 1.2 * labelScale;
+    final bubbleRadius = 10.0 * labelScale;
+    final hasPhoto = avatarBytes != null && avatarBytes.isNotEmpty;
+
+    final labelTp = TextPainter(
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+      textAlign: TextAlign.center,
+      text: TextSpan(
+        text: label,
+        style: TextStyle(
+          color: const Color(0xFF111111),
+          fontSize: labelFs,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.1,
+        ),
+      ),
+    );
+    labelTp.layout(maxWidth: 280);
+    final bubbleW = (labelTp.width + labelPadH * 2).clamp(avatarR * 2, 260.0);
+    final bubbleH = labelFs + labelPadV * 2 + 3;
+
+    final w = math.max(
+      bubbleW + 8.0 * labelScale,
+      avatarR * 2 + 8.0 * labelScale,
+    );
+    final topPad = hasPhoto ? 3.0 : (strokeOuter + 3.0);
+    final h = (topPad + avatarR * 2 + gapLabel + bubbleH + 6 * labelScale)
+        .ceilToDouble();
+
+    final centerX = w / 2.0;
+    final ac = ui.Offset(centerX, topPad + avatarR);
+
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+
+    canvas.drawCircle(ac, avatarR, ui.Paint()..color = const Color(0xFFFFFFFF));
+    if (avatarBytes != null && avatarBytes.isNotEmpty) {
+      try {
+        final codec = await ui.instantiateImageCodec(avatarBytes);
+        final frame = await codec.getNextFrame();
+        final img = frame.image;
+        final rect = ui.Rect.fromCircle(center: ac, radius: avatarR);
+        final clipPath = ui.Path()..addOval(rect);
+        canvas.save();
+        canvas.clipPath(clipPath);
+        canvas.drawImageRect(
+          img,
+          ui.Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+          rect,
+          ui.Paint(),
+        );
+        canvas.restore();
+      } catch (_) {
+        _paintMaterialPersonGlyph(canvas, ac, avatarR);
+      }
+    } else {
+      _paintMaterialPersonGlyph(canvas, ac, avatarR);
+    }
+
+    if (!hasPhoto) {
+      final stroke = ui.Paint()
+        ..color = accent
+        ..style = ui.PaintingStyle.stroke
+        ..strokeWidth = strokeOuter;
+      canvas.drawCircle(ac, avatarR, stroke);
+    }
+
+    final labelTop = topPad + avatarR * 2 + gapLabel;
+    final bubbleLeft = centerX - bubbleW / 2;
+    final rrect = ui.RRect.fromRectAndRadius(
+      ui.Rect.fromLTWH(bubbleLeft, labelTop, bubbleW, bubbleH),
+      ui.Radius.circular(bubbleRadius),
+    );
+    canvas.drawRRect(rrect, ui.Paint()..color = const Color(0xFFFFFFFF));
+    final bubbleBorder = ui.Paint()
+      ..color = accent
+      ..style = ui.PaintingStyle.stroke
+      ..strokeWidth = strokeBubble;
+    canvas.drawRRect(rrect, bubbleBorder);
+
+    labelTp.paint(
+      canvas,
+      ui.Offset(centerX - labelTp.width / 2, labelTop + labelPadV + 1),
+    );
+
+    final picture = recorder.endRecording();
+    final img = await picture.toImage(w.ceil(), h.ceil());
+    final bd = await img.toByteData(format: ui.ImageByteFormat.png);
+    final bytes = bd?.buffer.asUint8List() ?? Uint8List(0);
+    final icon = ym.BitmapDescriptor.fromBytes(bytes);
+    _mapkitIconCache[cacheKey] = icon;
+    return icon;
+  }
+
+  String _savedPlaceYandexCacheKey(String placeId, double dpr) =>
+      'pl_circ_${placeId}_${(dpr * 100).round()}';
+
+  /// Маркер «моего места» на Яндексе — как на 2ГИС/OSM: круг + одна строка подписи (до 10 символов).
+  Future<ym.BitmapDescriptor> _savedPlaceSquareYandexIcon({
+    required SavedPlace place,
+    required double pixelRatio,
+  }) async {
+    final pr = pixelRatio.clamp(1.0, 4.0);
+    final cacheKey = _savedPlaceYandexCacheKey(place.id, pr);
+    final existing = _mapkitIconCache[cacheKey];
+    if (existing != null) return existing;
+
+    final L = _kSavedPlaceMarkerExtent;
+    final placeCircleR = _kMapCarCircleRadius / 2.0;
+    final emoji = _emojiForPlace(place.iconId);
+    final nameOneLine = _normalizePlaceName(place.name);
+
+    final emojiTp = TextPainter(
+      textDirection: TextDirection.ltr,
+      textAlign: TextAlign.center,
+      text: TextSpan(
+        text: emoji,
+        style: const TextStyle(fontSize: 13, height: 1.0),
+      ),
+    )..layout();
+
+    final nameTp = TextPainter(
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+      textAlign: TextAlign.center,
+      text: TextSpan(
+        text: nameOneLine,
+        style: const TextStyle(
+          color: Color(0xFF111111),
+          fontSize: 10,
+          height: 1.05,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    )..layout(maxWidth: L);
+
+    const gap = 2.0;
+    final topPad = 1.0;
+    final cx = L / 2.0;
+    final cy = topPad + placeCircleR;
+    final h = topPad + placeCircleR * 2 + gap + nameTp.height + 2;
+
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    canvas.scale(pr);
+
+    canvas.drawCircle(
+      ui.Offset(cx, cy),
+      placeCircleR,
+      ui.Paint()..color = const Color(0xFFFFFFFF),
+    );
+
+    final accent = _colorForPlace(place.iconId);
+    canvas.drawCircle(
+      ui.Offset(cx, cy),
+      placeCircleR,
+      ui.Paint()
+        ..color = accent.withValues(alpha: 0.7)
+        ..style = ui.PaintingStyle.stroke
+        ..strokeWidth = 1.1,
+    );
+
+    emojiTp.paint(
+      canvas,
+      ui.Offset(cx - emojiTp.width / 2, cy - emojiTp.height / 2),
+    );
+
+    final labelTop = topPad + placeCircleR * 2 + gap;
+    nameTp.paint(canvas, ui.Offset(cx - nameTp.width / 2, labelTop));
+
+    final picture = recorder.endRecording();
+    final outW = (L * pr).ceil();
+    final outH = (h * pr).ceil();
+    final img = await picture.toImage(outW, outH);
+    final bd = await img.toByteData(format: ui.ImageByteFormat.png);
+    final bytes = bd?.buffer.asUint8List() ?? Uint8List(0);
+    final icon = ym.BitmapDescriptor.fromBytes(bytes);
+    _mapkitIconCache[cacheKey] = icon;
+    return icon;
+  }
+
+  Future<ym.BitmapDescriptor> _circleIcon({
+    required String cacheKey,
+    required Color color,
+    required int sizePx,
+  }) async {
+    final existing = _mapkitIconCache[cacheKey];
+    if (existing != null) return existing;
+
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    final paint = ui.Paint()..color = color;
+    final r = sizePx / 2.0;
+    canvas.drawCircle(ui.Offset(r, r), r, paint);
+    final picture = recorder.endRecording();
+    final img = await picture.toImage(sizePx, sizePx);
+    final bd = await img.toByteData(format: ui.ImageByteFormat.png);
+    final bytes = bd?.buffer.asUint8List() ?? Uint8List(0);
+    final icon = ym.BitmapDescriptor.fromBytes(bytes);
+    _mapkitIconCache[cacheKey] = icon;
+    return icon;
+  }
+
+  Future<ym.BitmapDescriptor> _trackTapPointIcon({
+    required String cacheKey,
+    required Color borderColor,
+    required int sizePx,
+  }) async {
+    final existing = _mapkitIconCache[cacheKey];
+    if (existing != null) return existing;
+
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+
+    final r = sizePx / 2.0;
+    final center = ui.Offset(r, r);
+
+    // subtle shadow
+    final shadowPaint = ui.Paint()..color = const Color(0x22000000);
+    canvas.drawCircle(center.translate(0, 1.2), r * 0.62, shadowPaint);
+
+    // white fill
+    final fillPaint = ui.Paint()..color = const Color(0xFFFFFFFF);
+    canvas.drawCircle(center, r * 0.58, fillPaint);
+
+    // colored border
+    final borderPaint = ui.Paint()
+      ..color = borderColor
+      ..style = ui.PaintingStyle.stroke
+      ..strokeWidth = (sizePx * 0.12).clamp(2.0, 6.0);
+    canvas.drawCircle(center, r * 0.58, borderPaint);
+
+    final picture = recorder.endRecording();
+    final img = await picture.toImage(sizePx, sizePx);
+    final bd = await img.toByteData(format: ui.ImageByteFormat.png);
+    final bytes = bd?.buffer.asUint8List() ?? Uint8List(0);
+    final icon = ym.BitmapDescriptor.fromBytes(bytes);
+    _mapkitIconCache[cacheKey] = icon;
+    return icon;
+  }
+
+  Future<ym.BitmapDescriptor> _materialIconBitmapDescriptor({
+    required String cacheKey,
+    required IconData icon,
+    required Color color,
+    required int sizePx,
+  }) async {
+    final existing = _mapkitIconCache[cacheKey];
+    if (existing != null) return existing;
+
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    final r = sizePx / 2.0;
+    final center = ui.Offset(r, r);
+
+    // Лёгкая подложка/контур (чтобы было читаемо на карте)
+    final shadowPaint = ui.Paint()..color = const Color(0x22000000);
+    canvas.drawCircle(center.translate(0, 1.5), r * 0.92, shadowPaint);
+
+    final bgPaint = ui.Paint()..color = const Color(0xFFFFFFFF);
+    canvas.drawCircle(center, r * 0.92, bgPaint);
+
+    // Material icon glyph
+    final tp = TextPainter(
+      textDirection: TextDirection.ltr,
+      textAlign: TextAlign.center,
+      text: TextSpan(
+        text: String.fromCharCode(icon.codePoint),
+        style: TextStyle(
+          fontSize: sizePx * 0.78,
+          fontFamily: icon.fontFamily,
+          package: icon.fontPackage,
+          color: color,
+        ),
+      ),
+    );
+    tp.layout();
+    tp.paint(
+      canvas,
+      ui.Offset(center.dx - tp.width / 2.0, center.dy - tp.height / 2.0),
+    );
+
+    final picture = recorder.endRecording();
+    final img = await picture.toImage(sizePx, sizePx);
+    final bd = await img.toByteData(format: ui.ImageByteFormat.png);
+    final bytes = bd?.buffer.asUint8List() ?? Uint8List(0);
+    final out = ym.BitmapDescriptor.fromBytes(bytes);
+    _mapkitIconCache[cacheKey] = out;
+    return out;
+  }
+
+  Future<ym.BitmapDescriptor> _ringDotIcon({
+    required String cacheKey,
+    required Color dotColor,
+    required int sizePx,
+  }) async {
+    final existing = _mapkitIconCache[cacheKey];
+    if (existing != null) return existing;
+
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    final r = sizePx / 2.0;
+    final center = ui.Offset(r, r);
+
+    final ringPaint = ui.Paint()..color = const Color(0xFFFFFFFF);
+    canvas.drawCircle(center, r, ringPaint);
+
+    final dotPaint = ui.Paint()..color = dotColor;
+    canvas.drawCircle(center, r * 0.62, dotPaint);
+
+    final borderPaint = ui.Paint()
+      ..color = const Color(0x22000000)
+      ..style = ui.PaintingStyle.stroke
+      ..strokeWidth = 2;
+    canvas.drawCircle(center, r - 1, borderPaint);
+
+    final picture = recorder.endRecording();
+    final img = await picture.toImage(sizePx, sizePx);
+    final bd = await img.toByteData(format: ui.ImageByteFormat.png);
+    final bytes = bd?.buffer.asUint8List() ?? Uint8List(0);
+    final icon = ym.BitmapDescriptor.fromBytes(bytes);
+    _mapkitIconCache[cacheKey] = icon;
+    return icon;
+  }
+
+  List<ym.MapObject> _buildYandexMapObjects() {
+    final objects = <ym.MapObject>[];
+
+    // Маркер авто — только с готовой иконкой, иначе MapKit может нарисовать дубликат.
+    // Во время replay двигаем тот же placemark (тот же mapId), иначе иконка появляется только со 2-го play.
+    final replay = _trackReplayActive ? _trackReplayPoint : null;
+    final p = replay ?? _carLocationPoint;
+    if (p != null && _mapkitIconsReady && _mapkitCarIcon != null) {
+      objects.add(
+        ym.PlacemarkMapObject(
+          mapId: ym.MapObjectId('car_location_${widget.car.id}'),
+          point: ym.Point(latitude: p.latitude, longitude: p.longitude),
+          opacity: 1,
+          icon: ym.PlacemarkIcon.single(
+            ym.PlacemarkIconStyle(
+              image: _mapkitCarIcon!,
+              scale: _kYandexMeScale,
+              anchor: const Offset(0.5, 0),
+            ),
+          ),
+          onTap: (_, __) {
+            if (replay != null) return;
+            _onCarMarkerTap(point: p, carId: widget.car.id);
+          },
+        ),
+      );
+    }
+
+    if (replay == null && _mapkitIconsReady) {
+      for (final entry in _overlayCarPoints.entries) {
+        if (entry.key == widget.car.id) continue;
+        if (!_overlayCarIds.contains(entry.key)) continue;
+        final icon = _mapkitOverlayCarIcons[entry.key] ?? _mapkitCarIcon;
+        if (icon == null) continue;
+        final op = entry.value;
+        objects.add(
+          ym.PlacemarkMapObject(
+            mapId: ym.MapObjectId('car_location_overlay_${entry.key}'),
+            point: ym.Point(latitude: op.latitude, longitude: op.longitude),
+            opacity: 1,
+            icon: ym.PlacemarkIcon.single(
+              ym.PlacemarkIconStyle(
+                image: icon,
+                scale: _kYandexMeScale * 0.92,
+                anchor: const Offset(0.5, 0),
+              ),
+            ),
+            onTap: (_, __) => _onCarMarkerTap(point: op, carId: entry.key),
+          ),
+        );
+      }
+    }
+
+    final me = _myLocationPoint;
+    if (me != null && _mapkitIconsReady && _mapkitMyLocationIcon != null) {
+      objects.add(
+        ym.PlacemarkMapObject(
+          mapId: const ym.MapObjectId('my_location_pin'),
+          point: ym.Point(latitude: me.latitude, longitude: me.longitude),
+          opacity: 1,
+          icon: ym.PlacemarkIcon.single(
+            ym.PlacemarkIconStyle(
+              image: _mapkitMyLocationIcon!,
+              scale: _kYandexMeScale,
+              anchor: const Offset(0.5, 0),
+            ),
+          ),
+          onTap: (_, __) {
+            unawaited(_onMyLocationMarkerTap());
+          },
+        ),
+      );
+    }
+
+    final park = _parkCase;
+    if (park != null) {
+      objects.add(
+        ym.CircleMapObject(
+          mapId: const ym.MapObjectId('park_case_circle'),
+          circle: ym.Circle(
+            center: ym.Point(latitude: park.lat, longitude: park.lon),
+            radius: 45,
+          ),
+          fillColor: const Color(0x331565C0),
+          strokeColor: const Color(0xFF1565C0),
+          strokeWidth: 2,
+          consumeTapEvents: true,
+          onTap: (_, __) => unawaited(_onParkCaseTap()),
+        ),
+      );
+    }
+
+    if (_walkToCarPoints.length >= 2) {
+      objects.add(
+        ym.PolylineMapObject(
+          mapId: const ym.MapObjectId('walk_to_car'),
+          polyline: ym.Polyline(
+            points: _walkToCarPoints
+                .map((e) => ym.Point(latitude: e.latitude, longitude: e.longitude))
+                .toList(),
+          ),
+          strokeWidth: 4,
+          strokeColor: const Color(0xFF1565C0),
+          dashLength: 14,
+          gapLength: 10,
+        ),
+      );
+    }
+
+    _appendCommunityYandexObjects(objects);
+    _appendSosYandexObjects(objects);
+
+    // Сохранённые места (круг + подпись, anchor по центру — как Marker на 2ГИС/OSM)
+    final dpr = _mapDevicePixelRatio();
+    for (final sp in _savedPlaces) {
+      final placeIcon =
+          _mapkitIconCache[_savedPlaceYandexCacheKey(sp.id, dpr)] ??
+          _mapkitPlaceIcon;
+      final label = '${_emojiForPlace(sp.iconId)} ${_normalizePlaceName(sp.name)}';
+      objects.add(
+        ym.PlacemarkMapObject(
+          mapId: ym.MapObjectId('place_${sp.id}'),
+          point: ym.Point(latitude: sp.latitude, longitude: sp.longitude),
+          opacity: 0.95,
+          icon: placeIcon != null
+              ? ym.PlacemarkIcon.single(
+                  ym.PlacemarkIconStyle(
+                    image: placeIcon,
+                    scale: _kYandexSavedPlacePlacemarkScale,
+                    anchor: const Offset(0.5, 0.5),
+                  ),
+                )
+              : null,
+          text: placeIcon == null
+              ? ym.PlacemarkText(
+                  text: label,
+                  style: ym.PlacemarkTextStyle(
+                    size: 10,
+                    color: const Color(0xFFB30000),
+                  ),
+                )
+              : null,
+          onTap: (_, __) => _showSavedPlaceNavSheet(sp),
+        ),
+      );
+    }
+
+    // Трек телематики — не перекрываем live-запись с телефона.
+    if (!_phoneRouteRecordingActive && _trackData.length >= 2) {
+      final segs = _buildSpeedColoredTrackPolylines();
+      for (var i = 0; i < segs.length; i++) {
+        final seg = segs[i];
+        final pts = seg.points
+            .map((e) => ym.Point(latitude: e.latitude, longitude: e.longitude))
+            .toList();
+        if (pts.length < 2) continue;
+        objects.add(
+          ym.PolylineMapObject(
+            mapId: ym.MapObjectId('track_polyline_$i'),
+            polyline: ym.Polyline(points: pts),
+            strokeWidth: (seg.strokeWidth ?? 4).toDouble(),
+            strokeColor: seg.color,
+            dashLength: seg.pattern.segments != null ? 12.0 : 0.0,
+            gapLength: seg.pattern.segments != null ? 8.0 : 0.0,
+          ),
+        );
+      }
+
+      // Точки трека для тапа (делаем крупнее, чтобы было удобно нажимать)
+      if (_mapkitTrackPointIcon != null) {
+        final sampled = _sampleTrackPointsForTapMarkers(_trackData);
+        for (final tp in sampled) {
+          final ts = tp.timestamp ?? DateTime.now().toUtc();
+          final c = _trackSegmentColor(tp.speed);
+          final icon =
+              _mapkitIconCache['tp_${c.value}_${_kMapTrackYandexBitmapPx}'] ??
+              _mapkitTrackPointIcon!;
+          objects.add(
+            ym.PlacemarkMapObject(
+              mapId: ym.MapObjectId(
+                'tp_${ts.millisecondsSinceEpoch}_${tp.latLng.latitude}_${tp.latLng.longitude}',
+              ),
+              point: ym.Point(
+                latitude: tp.latLng.latitude,
+                longitude: tp.latLng.longitude,
+              ),
+              opacity: 0.9,
+              icon: ym.PlacemarkIcon.single(
+                ym.PlacemarkIconStyle(
+                  image: icon,
+                  scale: _kYandexTrackScale,
+                  anchor: const Offset(0.5, 0.5),
+                ),
+              ),
+              onTap: (_, __) {
+                _showTrackPointDetails(tp);
+              },
+            ),
+          );
+        }
+      }
+    }
+
+    final phonePts = _phoneRecordMapPoints();
+    if (phonePts.length >= 2) {
+      objects.add(
+        ym.PolylineMapObject(
+          mapId: const ym.MapObjectId('phone_record_track'),
+          polyline: ym.Polyline(
+            points: phonePts
+                .map((e) => ym.Point(latitude: e.latitude, longitude: e.longitude))
+                .toList(),
+          ),
+          strokeWidth: 5,
+          strokeColor: _kPhoneRecordTrackColor,
+        ),
+      );
+    }
+
+    final savedRoutePts = _savedRoutePreviewMapPoints();
+    if (savedRoutePts.length >= 2) {
+      objects.add(
+        ym.PolylineMapObject(
+          mapId: const ym.MapObjectId('saved_route_preview'),
+          polyline: ym.Polyline(
+            points: savedRoutePts
+                .map((e) => ym.Point(latitude: e.latitude, longitude: e.longitude))
+                .toList(),
+          ),
+          strokeWidth: 5,
+          strokeColor: _kSavedRoutePreviewColor,
+        ),
+      );
+    }
+
+    _appendBackendNavYandexObjects(objects);
+
+    return objects;
+  }
+
+  void _appendBackendNavYandexObjects(List<ym.MapObject> objects) {
+    final task = _navTask;
+    if (task == null) return;
+
+    if (task.hasDestination) {
+      objects.add(
+        ym.PlacemarkMapObject(
+          mapId: const ym.MapObjectId('nav_destination'),
+          point: ym.Point(
+            latitude: task.destinationLat!,
+            longitude: task.destinationLon!,
+          ),
+          opacity: 1,
+          icon: _mapkitPlaceIcon != null
+              ? ym.PlacemarkIcon.single(
+                  ym.PlacemarkIconStyle(
+                    image: _mapkitPlaceIcon!,
+                    scale: _kYandexSavedPlacePlacemarkScale,
+                    anchor: const Offset(0.5, 0.5),
+                  ),
+                )
+              : null,
+          text: ym.PlacemarkText(
+            text: task.destinationLabel ?? 'Цель',
+            style: ym.PlacemarkTextStyle(
+              size: 11,
+              color: _kNavDestinationColor,
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (task.phase != NavigationTaskPhase.ready || task.routes.isEmpty) {
+      return;
+    }
+
+    final selected = task.selectedRoute;
+    if (selected != null && selected.geometry.length >= 2) {
+      final fix = _navGuidanceFix;
+      // 2D: тот же ступенчатый lerp, что на 3D — MapKit gradientLength сам по себе
+      // даёт резкий стык; плюс лёгкий turnRadius на длинных кусках.
+      final segments = RouteTrafficColors.coloredSegments(
+        selected,
+        trimLat: fix?.lat,
+        trimLon: fix?.lon,
+        softBlends: true,
+        smoothIterations: 1,
+        blendSteps: 12,
+      );
+      final casingPts = <ym.Point>[];
+      for (final seg in segments) {
+        for (final p in seg.points) {
+          final pt = ym.Point(latitude: p.lat, longitude: p.lon);
+          if (casingPts.isEmpty ||
+              (casingPts.last.latitude - pt.latitude).abs() > 1e-9 ||
+              (casingPts.last.longitude - pt.longitude).abs() > 1e-9) {
+            casingPts.add(pt);
+          }
+        }
+      }
+      if (casingPts.length >= 2) {
+        objects.add(
+          ym.PolylineMapObject(
+            mapId: const ym.MapObjectId('nav_route_case'),
+            polyline: ym.Polyline(points: casingPts),
+            strokeWidth: _kNavRouteSelectedWidth + _kNavRouteCasingExtra,
+            strokeColor: RouteTrafficColors.casing,
+            zIndex: 40,
+            turnRadius: 10,
+            arcApproximationStep: 12,
+          ),
+        );
+      }
+      for (var i = 0; i < segments.length; i++) {
+        final seg = segments[i];
+        if (seg.points.length < 2) continue;
+        final pts = [
+          for (final p in seg.points)
+            ym.Point(latitude: p.lat, longitude: p.lon),
+        ];
+        final short = RouteTrafficColors.approxLengthM(seg.points) < 35;
+        objects.add(
+          ym.PolylineMapObject(
+            mapId: ym.MapObjectId('nav_route_selected_$i'),
+            polyline: ym.Polyline(points: pts),
+            strokeWidth: _kNavRouteSelectedWidth,
+            strokeColor: seg.color,
+            outlineColor: const Color(0x00FFFFFF),
+            outlineWidth: 0,
+            gradientLength: i == 0 ? 0 : (short ? 18 : 36),
+            zIndex: 50 + i * 0.01,
+            turnRadius: short ? 0 : 8,
+            arcApproximationStep: 12,
+            isInnerOutlineEnabled: false,
+          ),
+        );
+      }
+    }
+
+    // Альты после выбранного — не встают в цепочку gradientLength.
+    for (var i = 0; i < task.routes.length; i++) {
+      if (i == task.selectedRouteIndex) continue;
+      final geom = task.routes[i].geometry;
+      if (geom.length < 2) continue;
+      objects.add(
+        ym.PolylineMapObject(
+          mapId: ym.MapObjectId('nav_route_alt_$i'),
+          polyline: ym.Polyline(
+            points: [
+              for (final p in geom)
+                ym.Point(latitude: p.lat, longitude: p.lon),
+            ],
+          ),
+          strokeWidth: _kNavRouteAltWidth,
+          strokeColor: _kNavRouteAltColor.withValues(alpha: 0.85),
+          zIndex: 35,
+          turnRadius: 0,
+        ),
+      );
+    }
+  }
+
+  Future<void> _maybeVerifyYandexTiles() async {
+    if (_yandexTilesChecked) return;
+    _yandexTilesChecked = true;
+
+    final providerSettings = Provider.of<MapProviderSettings>(
+      context,
+      listen: false,
+    );
+    if (providerSettings.mapProvider != AppConstants.mapProviderYandex) return;
+    if (AppConstants.yandexTilesApiKey.isEmpty) return;
+
+    try {
+      final uri = Uri.parse(
+        'https://tiles.api-maps.yandex.ru/v1/tiles/'
+        '?x=0&y=0&z=0&lang=ru_RU&l=map&apikey=${AppConstants.yandexTilesApiKey}',
+      );
+      final client = HttpClient();
+      client.connectionTimeout = const Duration(seconds: 8);
+      final req = await client.getUrl(uri);
+      req.headers.set('User-Agent', 'CarSoul/1.0');
+      final resp = await req.close();
+      final status = resp.statusCode;
+      client.close(force: true);
+      if (!mounted) return;
+
+      if (status != 200) {
+        await providerSettings.setMapProvider(AppConstants.mapProviderOsm);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Яндекс-тайлы недоступны (HTTP $status). Переключил карту на OSM. '
+              'Скорее всего ключ не имеет доступа к Yandex Tiles API.',
+            ),
+            duration: const Duration(seconds: 8),
+          ),
+        );
+      }
+    } catch (_) {
+      // не мешаем пользователю, если временно нет сети
+    }
+  }
+
+  Future<void> _loadSavedPlaces() async {
+    final prefs = await SharedPreferences.getInstance();
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    final places = await SavedPlacesStorage.load(
+      prefs: prefs,
+      userEmail: auth.email ?? '',
+    );
+    if (!mounted) return;
+    setState(() => _savedPlaces = places);
+  }
+
+  Future<void> _loadParkCase() async {
+    final prefs = await SharedPreferences.getInstance();
+    final c = await CarParkCaseService.loadPending(prefs, widget.car.id);
+    if (!mounted) return;
+    setState(() => _parkCase = c);
+    _invalidateYandexMapObjectsCache();
+    if (c != null && widget.focusParkCase) {
+      await _moveCameraTo(c.lat, c.lon, zoom: _kCarFocusZoom, animate: true);
+    }
+  }
+
+  Future<void> _onParkCaseTap() async {
+    final c = _parkCase;
+    if (c == null || !mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(c.title, style: Theme.of(ctx).textTheme.titleMedium),
+                const SizedBox(height: 6),
+                Text(
+                  '${c.distanceLabel} от машины${c.hint.isEmpty ? '' : '. ${c.hint}'}',
+                  style: Theme.of(ctx).textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    FilledButton(
+                      onPressed: () async {
+                        Navigator.of(ctx).pop();
+                        await NearbyPoiService.openInNavigator(
+                          lat: c.lat,
+                          lon: c.lon,
+                          name: c.title,
+                        );
+                      },
+                      child: const Text('Маршрут'),
+                    ),
+                    const SizedBox(width: 12),
+                    TextButton(
+                      onPressed: () async {
+                        Navigator.of(ctx).pop();
+                        final prefs = await SharedPreferences.getInstance();
+                        await CarParkCaseService.clearPending(prefs, widget.car.id);
+                        if (!mounted) return;
+                        setState(() => _parkCase = null);
+                        _invalidateYandexMapObjectsCache();
+                      },
+                      child: const Text('Скрыть'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _saveSavedPlaces() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(
+      _savedPlacesKey,
+      _savedPlaces.map((p) => jsonEncode(p.toJson())).toList(),
+    );
+  }
+
+  Future<void> _restoreMapState() async {
+    final prefs = await SharedPreferences.getInstance();
+    final carKeyPrefix = 'map_${widget.car.id}_';
+    final carLat = prefs.getDouble('${carKeyPrefix}car_lat');
+    final carLon = prefs.getDouble('${carKeyPrefix}car_lon');
+    final meLat = prefs.getDouble('map_me_lat');
+    final meLon = prefs.getDouble('map_me_lon');
+    final centerLat = prefs.getDouble('${carKeyPrefix}center_lat');
+    final centerLon = prefs.getDouble('${carKeyPrefix}center_lon');
+
+    final storedTs = TelemetryTimeUtils.parseUtc(
+      prefs.getString('car_${widget.car.id}_last_telemetry_ts'),
+    );
+    setState(() {
+      if (storedTs != null) {
+        _carTelemetryAt[widget.car.id] = storedTs;
+      }
+      if (carLat != null && carLon != null) {
+        _carLocationPoint = latlng.LatLng(carLat, carLon);
+      }
+      final isYandex =
+          context.read<MapProviderSettings>().mapProvider ==
+          AppConstants.mapProviderYandex;
+      if (meLat != null && meLon != null && !isYandex) {
+        _myLocationPoint = latlng.LatLng(meLat, meLon);
+      }
+      if (centerLat != null && centerLon != null) {
+        _lastMapCenter = latlng.LatLng(centerLat, centerLon);
+      }
+    });
+    _invalidateYandexMapObjectsCache();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_carLocationPoint != null) {
+        _moveCameraTo(
+          _carLocationPoint!.latitude,
+          _carLocationPoint!.longitude,
+          zoom: 14,
+        );
+        _lastMapCenter = _carLocationPoint;
+        final p = _carLocationPoint!;
+        unawaited(_maybeRefreshCarWeather(p.latitude, p.longitude));
+      } else if (_lastMapCenter != null) {
+        _moveCameraTo(
+          _lastMapCenter!.latitude,
+          _lastMapCenter!.longitude,
+          zoom: 14,
+        );
+      } else {
+        // Первый запуск: как во FlutterMap — Москва, зум 12.
+        _moveCameraTo(_kMapDefaultLat, _kMapDefaultLon, zoom: _kMapDefaultZoom);
+      }
+    });
+  }
+
+  /// С жестов камеры — только через debounce (не thrash SharedPreferences).
+  void _scheduleSaveMapState() {
+    _saveMapStateDebounce?.cancel();
+    _saveMapStateDebounce = Timer(const Duration(milliseconds: 450), () {
+      unawaited(_saveMapState());
+    });
+  }
+
+  Future<void> _saveMapState() async {
+    final prefs = await SharedPreferences.getInstance();
+    final carKeyPrefix = 'map_${widget.car.id}_';
+    if (_carLocationPoint != null) {
+      await prefs.setDouble(
+        '${carKeyPrefix}car_lat',
+        _carLocationPoint!.latitude,
+      );
+      await prefs.setDouble(
+        '${carKeyPrefix}car_lon',
+        _carLocationPoint!.longitude,
+      );
+    }
+    if (_myLocationPoint != null) {
+      await prefs.setDouble('map_me_lat', _myLocationPoint!.latitude);
+      await prefs.setDouble('map_me_lon', _myLocationPoint!.longitude);
+    } else {
+      await prefs.remove('map_me_lat');
+      await prefs.remove('map_me_lon');
+    }
+    if (_lastMapCenter != null) {
+      await prefs.setDouble(
+        '${carKeyPrefix}center_lat',
+        _lastMapCenter!.latitude,
+      );
+      await prefs.setDouble(
+        '${carKeyPrefix}center_lon',
+        _lastMapCenter!.longitude,
+      );
+    }
+  }
+
+  /// Первая установка камеры MapKit (до этого `_yandexController` был null — move игнорировался).
+  Future<void> _applyYandexCameraFromState() async {
+    final c = _yandexController;
+    if (c == null) return;
+    double lat;
+    double lon;
+    double zoom;
+    if (_carLocationPoint != null) {
+      lat = _carLocationPoint!.latitude;
+      lon = _carLocationPoint!.longitude;
+      zoom = 14;
+    } else if (_lastMapCenter != null) {
+      lat = _lastMapCenter!.latitude;
+      lon = _lastMapCenter!.longitude;
+      zoom = 14;
+    } else {
+      lat = _kMapDefaultLat;
+      lon = _kMapDefaultLon;
+      zoom = _kMapDefaultZoom;
+    }
+    await c.moveCamera(
+      ym.CameraUpdate.newCameraPosition(
+        ym.CameraPosition(
+          target: ym.Point(latitude: lat, longitude: lon),
+          zoom: zoom,
+          azimuth: 0,
+          tilt: 0,
+        ),
+      ),
+    );
+  }
+
+  /// Операции [MapController] допустимы только после первого кадра [FlutterMap] (`onMapReady`).
+  void _runWhenFlutterMapReady(VoidCallback op, {int attempt = 0}) {
+    if (!mounted) return;
+    if (attempt >= _kFlutterMapReadyMaxFrames) return;
+    final isOsm =
+        context.read<MapProviderSettings>().mapProvider !=
+        AppConstants.mapProviderYandex;
+    if (!isOsm) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (context.read<MapProviderSettings>().mapProvider ==
+          AppConstants.mapProviderYandex) {
+        return;
+      }
+      if (!_flutterMapReady) {
+        _runWhenFlutterMapReady(op, attempt: attempt + 1);
+        return;
+      }
+      try {
+        op();
+      } catch (_) {
+        _runWhenFlutterMapReady(op, attempt: attempt + 1);
+      }
+    });
+  }
+
+  Future<void> _moveCameraTo(
+    double lat,
+    double lon, {
+    double zoom = 14,
+    bool animate = false,
+  }) async {
+    final settings = context.read<MapProviderSettings>();
+    if (settings.show3d) {
+      // Просмотр сохранённого маршрута: камеру двигает CarsoulLibreMap по треку.
+      if (SavedRouteMapPreview.instance.active) {
+        if (mounted && _follow3d) setState(() => _follow3d = false);
+        _syncPhoneFixWant();
+        return;
+      }
+      // Не форсируем follow/zoom здесь — иначе каждый GPS-тик срывает pinch.
+      // Follow включает только «К машине» / явный 3D-focus.
+      _syncPhoneFixWant();
+      return;
+    }
+    final currentMapProvider = settings.mapProvider;
+    if (currentMapProvider == AppConstants.mapProviderYandex) {
+      final c = _yandexController;
+      if (c != null) {
+        try {
+          await c.moveCamera(
+            ym.CameraUpdate.newCameraPosition(
+              ym.CameraPosition(
+                target: ym.Point(latitude: lat, longitude: lon),
+                zoom: zoom,
+                azimuth: 0,
+                tilt: 0,
+              ),
+            ),
+            animation: animate
+                ? const ym.MapAnimation(
+                    type: ym.MapAnimationType.smooth,
+                    duration: 1.15,
+                  )
+                : null,
+          );
+        } catch (e) {
+          if (kDebugMode) debugPrint('moveCamera skipped: $e');
+        }
+      }
+      return;
+    }
+
+    _runWhenFlutterMapReady(() {
+      _mapController.move(latlng.LatLng(lat, lon), zoom);
+    });
+  }
+
+  Future<double?> _currentMapZoom() async {
+    try {
+      final currentMapProvider = context.read<MapProviderSettings>().mapProvider;
+      if (currentMapProvider == AppConstants.mapProviderYandex) {
+        final c = _yandexController;
+        if (c == null) return null;
+        return (await c.getCameraPosition()).zoom;
+      }
+      if (_flutterMapReady) return _mapController.camera.zoom;
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _focusCameraOnCar(double lat, double lon) async {
+    var zoom = _kCarFocusZoom;
+    final current = await _currentMapZoom();
+    if (current != null && current > zoom) zoom = current;
+    await _moveCameraTo(lat, lon, zoom: zoom, animate: true);
+  }
+
+  /// После обновления списка объектов MapKit нередко слегка сдвигает камеру — возвращаем прежнюю позицию.
+  Future<void> _withPreservedYandexCamera(VoidCallback updateMapObjects) async {
+    final currentMapProvider = context.read<MapProviderSettings>().mapProvider;
+    final c = _yandexController;
+    ym.CameraPosition? saved;
+    if (currentMapProvider == AppConstants.mapProviderYandex && c != null) {
+      try {
+        saved = await c.getCameraPosition();
+      } catch (_) {}
+    }
+    updateMapObjects();
+    final toRestore = saved;
+    if (toRestore != null && mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        final ctrl = _yandexController;
+        if (ctrl == null) return;
+        try {
+          await ctrl.moveCamera(ym.CameraUpdate.newCameraPosition(toRestore));
+        } catch (_) {}
+      });
+    }
+  }
+
+  /// Перевод LatLng в экранные координаты внутри `FlutterMap`.
+  /// Используется для якорения плавающего окна над маркером.
+  Offset? _latLngToScreenOffset(latlng.LatLng point) {
+    try {
+      final camera = _mapController.camera;
+      // camera.getOffsetFromOrigin возвращает смещение относительно
+      // top-left области карты внутри FlutterMap.
+      return camera.getOffsetFromOrigin(point);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _maybeRefreshCarWeather(double lat, double lon) async {
+    final api = Provider.of<AuthProvider>(context, listen: false).apiService;
+    if (api.token == 'demo_token' || api.token == 'test2_token') return;
+
+    final now = DateTime.now();
+    final prevPoint = _weatherFetchedForPoint;
+    if (_weatherFetchedAt != null &&
+        now.difference(_weatherFetchedAt!) < _weatherMinRefresh) {
+      if (prevPoint != null) {
+        final moved = _haversineKmLatLng(
+          prevPoint,
+          latlng.LatLng(lat, lon),
+        );
+        if (moved < _weatherRelocateKm) return;
+      } else {
+        return;
+      }
+    }
+
+    try {
+      final data = await api.getTelemetryWeather(widget.car.id);
+      if (!mounted) return;
+      final prefs = await SharedPreferences.getInstance();
+      await CarWeatherEngagementService.persistSnapshot(
+        prefs,
+        widget.car.id,
+        Map<String, dynamic>.from(data),
+      );
+      setState(() {
+        _carWeatherJson = Map<String, dynamic>.from(data);
+        _weatherFetchedAt = DateTime.now();
+        _weatherFetchedForPoint = latlng.LatLng(lat, lon);
+      });
+    } catch (e) {
+      if (kDebugMode) debugPrint('Weather refresh: $e');
+    }
+  }
+
+  /// Получить координаты авто по внутренней телематике (через /telemetry/{car_id}/location).
+  /// Если [moveCamera] = false — обновляем только маркер на карте.
+  Future<bool> _tryShowCarLocationViaTelemetry({
+    bool moveCamera = true,
+    bool showSnackBarOnError = false,
+    bool zoomToCar = false,
+  }) async {
+    final api = Provider.of<AuthProvider>(context, listen: false).apiService;
+    if (api.token == 'demo_token' || api.token == 'test2_token') {
+      if (api.token == 'demo_token') {
+        final point = _trackPoints.isNotEmpty
+            ? _trackPoints.last
+            : const latlng.LatLng(55.7558, 37.6173);
+        if (!mounted) return false;
+        setState(() {
+          _carLocationPoint = point;
+          _markCarTelemetry(widget.car.id);
+        });
+        _invalidateYandexMapObjectsCache();
+        if (moveCamera) {
+          if (zoomToCar) {
+            await _focusCameraOnCar(point.latitude, point.longitude);
+          } else {
+            await _moveCameraTo(point.latitude, point.longitude);
+          }
+          await _saveMapState();
+        }
+        return true;
+      }
+      return false;
+    }
+    try {
+      final data = await TelemetrySnapshotService.fetchLocation(
+        api: api,
+        carId: widget.car.id,
+        ttl: const Duration(seconds: 18),
+      );
+      final lat = (data['latitude'] as num?)?.toDouble();
+      final lon = (data['longitude'] as num?)?.toDouble();
+      if (lat == null || lon == null) {
+        // Свежих координат нет — не сбрасываем маркер сразу: короткие пакеты без GPS
+        // (или пока сервер догоняет сжатые 0x08) иначе карта «мигает».
+        final cached = _carLocationPoint;
+        if (cached != null && mounted) {
+          setState(() {
+            _rememberPointTime(widget.car.id, data['timestamp']);
+          });
+          return true;
+        }
+        if (mounted) {
+          setState(() {
+            _carLocationPoint = null;
+            _carWeatherJson = null;
+            _weatherFetchedAt = null;
+            _weatherFetchedForPoint = null;
+          });
+          _invalidateYandexMapObjectsCache();
+          await _saveMapState();
+        }
+        if (showSnackBarOnError && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Нет координат телеметрии для этого автомобиля'),
+              duration: Duration(seconds: 6),
+            ),
+          );
+        }
+        return false;
+      }
+
+      final point = latlng.LatLng(lat, lon);
+      if (!mounted) return false;
+      final samePoint = _sameMapPoint(_carLocationPoint, point);
+      if (!samePoint) {
+        setState(() {
+          _carLocationPoint = point;
+          _rememberPointTime(widget.car.id, data['timestamp']);
+        });
+        _invalidateYandexMapObjectsCache();
+      } else {
+        setState(() {
+          _rememberPointTime(widget.car.id, data['timestamp']);
+        });
+      }
+      // Даже при тех же координатах — вернуть камеру к машине (пользователь мог увести карту).
+      if (moveCamera) {
+        final show3d = context.read<MapProviderSettings>().show3d;
+        if (show3d) {
+          // Только если сейчас фокус на авто — иначе не перебиваем телефон.
+          if (_follow3dTarget == 'car') {
+            await _followSelectedCarIn3d();
+          }
+        } else if (zoomToCar) {
+          await _focusCameraOnCar(lat, lon);
+        } else {
+          await _moveCameraTo(lat, lon);
+        }
+        await _saveMapState();
+      }
+      if (!samePoint) {
+        unawaited(_maybeRefreshCarWeather(lat, lon));
+      }
+      return true;
+    } catch (e) {
+      if (kDebugMode) debugPrint('Telemetry location error: $e');
+      if (showSnackBarOnError && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Ошибка телеметрии: $e'),
+            duration: const Duration(seconds: 6),
+          ),
+        );
+      }
+      return false;
+    }
+  }
+
+  void _startCarLocationAutoRefresh() {
+    _carLocationAutoRefreshTimer?.cancel();
+    _mapMileageCatchupTimer?.cancel();
+    _carLocationAutoRefreshTimer = Timer.periodic(const Duration(seconds: 35), (
+      _,
+    ) async {
+      if (!mounted) return;
+      if (!TelemetryPollGate.allowMapLocationPoll) return;
+      if (_isRefreshingCarLocation) return;
+      _isRefreshingCarLocation = true;
+      try {
+        await _tryShowCarLocationViaTelemetry(moveCamera: false);
+        await _loadNavigationChrome();
+        if (_telemetryPanelVisible) {
+          await _refreshTelemetryPanelBody();
+        }
+      } finally {
+        _isRefreshingCarLocation = false;
+      }
+    });
+    _mapMileageCatchupTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+      if (!mounted) return;
+      if (!TelemetryPollGate.allowMapBackgroundWork) return;
+      if (!TelemetryPollGate.allowOdometerSync) return;
+      unawaited(_runMapScreenMileageCatchup());
+    });
+  }
+
+  @override
+  void didUpdateWidget(MapScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.car.id != widget.car.id) {
+      _carLocationPoint = null;
+      _trackerFix = null;
+      _navChromeReady = false;
+      _follow3d = true;
+      _lastMapCenter = null;
+      unawaited(_loadNavigationChrome());
+      unawaited(_restoreMapState());
+      unawaited(_loadCarAvatarPath());
+    }
+    if (oldWidget.active && !widget.active) {
+      unawaited(_releaseForegroundGps());
+      // Не держим wakeups карты, пока вкладка скрыта (IndexedStack keep-alive).
+      _sosPollTimer?.cancel();
+      _sosPollTimer = null;
+      _carLocationAutoRefreshTimer?.cancel();
+      _carLocationAutoRefreshTimer = null;
+      _mapMileageCatchupTimer?.cancel();
+      _mapMileageCatchupTimer = null;
+      unawaited(NowPlayingMediaService.instance.setPollIntervalMs(2000));
+    }
+    if (widget.active && !oldWidget.active) {
+      unawaited(_loadNavigationChrome());
+      unawaited(_initSosLayer());
+      _startCarLocationAutoRefresh();
+      unawaited(_syncMediaPollInterval());
+    }
+    _syncPhoneFixWant();
+  }
+
+  void _onNavigationFix() {
+    if (!mounted) return;
+    _syncPhoneFixWant();
+    // Запись: UI уже обновляет recorder-listener — не дублируем setState.
+    if (PhoneRouteRecorder.instance.recording) return;
+    // Вкладка скрыта — не греем IndexedStack rebuild.
+    if (!widget.active) return;
+    final now = DateTime.now();
+    final last = _lastNavFixUiAt;
+    if (last != null &&
+        now.difference(last) < const Duration(milliseconds: 220)) {
+      if (_navFixUiScheduled) return;
+      _navFixUiScheduled = true;
+      _navFixUiTimer?.cancel();
+      _navFixUiTimer = Timer(const Duration(milliseconds: 220), () {
+        _navFixUiScheduled = false;
+        if (!mounted || !widget.active) return;
+        if (PhoneRouteRecorder.instance.recording) return;
+        _lastNavFixUiAt = DateTime.now();
+        setState(() {});
+      });
+      return;
+    }
+    _lastNavFixUiAt = now;
+    setState(() {});
+  }
+
+  Future<void> _loadNavigationChrome() async {
+    final prefs = await SharedPreferences.getInstance();
+    await VehiclePositionSettings.instance.load(prefs);
+    final task = await NavigationTaskStore.load(prefs);
+    final tracker = _trackerFromPrefs(prefs) ?? _savedMapCarFix(prefs);
+    if (!mounted) return;
+    setState(() {
+      _navTask = task;
+      _trackerFix = tracker;
+      _navChromeReady = true;
+    });
+    _syncPhoneFixWant();
+    // Чат положил waiting(text) без координат — запускаем геокодер.
+    if (task != null &&
+        task.phase == NavigationTaskPhase.waiting &&
+        !task.hasDestination &&
+        task.title.trim().isNotEmpty) {
+      final dest = _extractRouteDestination(task.title);
+      if (dest.isNotEmpty) {
+        unawaited(_handleMapRouteQuery(dest));
+      }
+    }
+  }
+
+  BackendGeocodingService _geocoding() {
+    final existing = _geocodingService;
+    if (existing != null) return existing;
+    final created = BackendGeocodingService(context.read<AuthProvider>().apiService);
+    _geocodingService = created;
+    return created;
+  }
+
+  Future<void> _speakNav(String text) async {
+    if (!VehiclePositionSettings.instance.voiceOn) return;
+    final t = text.trim();
+    if (t.isEmpty) return;
+    if (!_navSpeechReady) {
+      await _initNavSpeech();
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final genderRaw =
+          prefs.getString('car_${widget.car.id}_car_gender') ?? '';
+      final female = CarVoiceChoice.explicitPersona(genderRaw) != 'male';
+      final api = mounted
+          ? context.read<AuthProvider>().apiService
+          : null;
+      await _navSpeech.speak(
+        t,
+        api: api,
+        female: female,
+        carId: widget.car.id,
+        navigation: true,
+      );
+    } catch (_) {}
+  }
+
+  /// Последняя сохранённая точка этой машины, если свежей телеметрии ещё нет.
+  GeoFix? _savedMapCarFix(SharedPreferences prefs) {
+    final lat = prefs.getDouble('map_${widget.car.id}_car_lat');
+    final lon = prefs.getDouble('map_${widget.car.id}_car_lon');
+    if (lat == null || lon == null) return null;
+    return GeoFix(
+      lat: lat,
+      lon: lon,
+      at: DateTime.now().toUtc(),
+      source: PositionSourceKind.tracker,
+    );
+  }
+
+  GeoFix? _trackerFromPrefs(SharedPreferences prefs) {
+    final lat = prefs.getDouble('car_${widget.car.id}_move_lat');
+    final lon = prefs.getDouble('car_${widget.car.id}_move_lon');
+    if (lat == null || lon == null) return null;
+    final raw = prefs.getString('car_${widget.car.id}_last_telemetry_ts') ??
+        prefs.getString('car_${widget.car.id}_move_ts');
+    final at = DateTime.tryParse(raw ?? '')?.toUtc() ?? DateTime.now().toUtc();
+    final speed = double.tryParse(
+      prefs.getString('car_${widget.car.id}_last_speed_kmh') ?? '',
+    );
+    final course = prefs.getDouble('car_${widget.car.id}_last_course');
+    return GeoFix(
+      lat: lat,
+      lon: lon,
+      at: at,
+      source: PositionSourceKind.tracker,
+      speedMps: speed == null ? null : speed / 3.6,
+      courseDeg: course,
+    );
+  }
+
+  /// Точка авто для 3D-follow даже если телеметрия «протухла» для AUTO.
+  GeoFix? _carFixFor3dFocus() {
+    final tracker = _trackerFix;
+    if (tracker != null) return tracker;
+    final p = _carLocationPoint;
+    if (p != null) {
+      return GeoFix(
+        lat: p.latitude,
+        lon: p.longitude,
+        at: DateTime.now().toUtc(),
+        source: PositionSourceKind.tracker,
+      );
+    }
+    return null;
+  }
+
+  /// Точка ведения по маршруту: телефон (guidance), иначе авто/трекер.
+  GeoFix? get _navGuidanceFix =>
+      _positionChoice.guidance ??
+      _positionChoice.phone ??
+      _positionChoice.car;
+
+  /// Активная навигация по маршруту — стрелка и лента из одного источника.
+  bool get _navRouteActive {
+    final t = _navTask;
+    return t != null &&
+        t.phase == NavigationTaskPhase.ready &&
+        t.selectedRoute != null;
+  }
+
+  bool _shouldShowReturnToCarFab(bool show3d) {
+    if (_telemetryPanelVisible || _listExpanded || _carsPickerExpanded) {
+      return false;
+    }
+    if (show3d && !_follow3d) return true;
+    if (_navRouteActive && _navCameraDetached) return true;
+    return false;
+  }
+
+  /// Для 3D: follow целится в выбранную кнопку (авто или телефон).
+  /// Во время маршрута — всегда guidance (телефон), иначе стрелка уезжает от ленты.
+  VehiclePositionChoice get _positionChoiceFor3d {
+    final base = _positionChoice;
+    if (_navRouteActive) {
+      final guide = _navGuidanceFix;
+      if (guide == null) return base;
+      return VehiclePositionChoice(
+        car: base.car,
+        phone: base.phone,
+        guidance: guide,
+        recordSource: base.recordSource,
+      );
+    }
+    if (_follow3dTarget == 'phone' ||
+        VehiclePositionSettings.instance.mode == PositionMode.phone) {
+      final phone = base.phone ?? base.guidance;
+      if (phone == null) return base;
+      return VehiclePositionChoice(
+        car: phone,
+        phone: base.phone,
+        guidance: phone,
+        recordSource: base.recordSource,
+      );
+    }
+    if (VehiclePositionSettings.instance.mode == PositionMode.auto &&
+        PhoneRouteRecorder.instance.recording) {
+      return base;
+    }
+    final car = _carFixFor3dFocus();
+    if (car == null) return base;
+    return VehiclePositionChoice(
+      car: car,
+      phone: base.phone,
+      guidance: car,
+      recordSource: base.recordSource,
+    );
+  }
+
+  VehiclePositionChoice get _positionChoice => VehiclePositionSelector.select(
+        mode: VehiclePositionSettings.instance.mode,
+        now: DateTime.now(),
+        phone: PhoneFixSource.instance.fix,
+        tracker: _trackerFix,
+        phoneRecording: PhoneRouteRecorder.instance.recording,
+        hold: _guidanceHold,
+      );
+
+  void _syncPhoneFixWant() {
+    if (!mounted) return;
+    final mode = VehiclePositionSettings.instance.mode;
+    final show3d = context.read<MapProviderSettings>().show3d;
+    final recording = PhoneRouteRecorder.instance.recording;
+    // Запись — всегда. Остальное только на активной вкладке карты (не греть GPS в фоне).
+    final want = recording ||
+        (widget.active &&
+            (mode == PositionMode.phone ||
+                _navTask != null ||
+                (mode != PositionMode.tracker && show3d && _follow3d)));
+    PhoneFixSource.instance.setWanted(want);
+  }
+
+  BackendRoutingService _routing() {
+    final existing = _routingService;
+    if (existing != null) return existing;
+    final api = context.read<AuthProvider>().apiService;
+    final created = BackendRoutingService(api);
+    _routingService = created;
+    return created;
+  }
+
+  RouteLatLon? _resolveRouteOrigin() {
+    final choice = _positionChoice;
+    // Старт маршрута от точки ведения (телефон), иначе авто/трекер.
+    final fix = choice.guidance ?? choice.phone ?? choice.car;
+    if (fix == null) return null;
+    final point = RouteLatLon(lat: fix.lat, lon: fix.lon);
+    return point.isValid ? point : null;
+  }
+
+  Future<void> _persistNavTask(NavigationTask task) async {
+    final prefs = await SharedPreferences.getInstance();
+    await NavigationTaskStore.save(prefs, task);
+  }
+
+  Future<void> _startBackendRouteTo({
+    required double lat,
+    required double lon,
+    String? label,
+  }) async {
+    final dest = RouteLatLon(lat: lat, lon: lon);
+    if (!dest.isValid) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Некорректная точка назначения')),
+      );
+      return;
+    }
+
+    _routing().cancelPending();
+    final title = (label != null && label.trim().isNotEmpty)
+        ? label.trim()
+        : 'Маршрут';
+    var task = NavigationTask.forDestination(
+      title: title,
+      lat: lat,
+      lon: lon,
+      label: label,
+    ).copyWith(phase: NavigationTaskPhase.building, clearError: true);
+    if (!mounted) return;
+    setState(() {
+      _navTask = task;
+      _navDialogExpanded = true;
+      _navRouteConfirmed = false;
+      _navRouteArmedIndex = null;
+      _navRouteArmedAt = null;
+      _navCameraDetached = false;
+      _mapRouteSuggestions = const [];
+      _trafficOverlay = TrafficOverlayModel.empty;
+      _invalidateYandexMapObjectsCache();
+    });
+    _syncPhoneFixWant();
+    await _persistNavTask(task);
+    await _runBackendRouting(task);
+  }
+
+  Future<void> _rebuildCurrentNavRoute() async {
+    final task = _navTask;
+    if (task == null || !task.hasDestination) return;
+    await _startBackendRouteTo(
+      lat: task.destinationLat!,
+      lon: task.destinationLon!,
+      label: task.destinationLabel ?? task.title,
+    );
+  }
+
+  Future<void> _runBackendRouting(NavigationTask base) async {
+    final origin = _resolveRouteOrigin();
+    if (origin == null) {
+      final failed = base.copyWith(
+        phase: NavigationTaskPhase.error,
+        routerReady: false,
+        routes: const [],
+        errorMessage:
+            'Нет актуальной позиции авто или телефона. Включите GPS или дождитесь трекера.',
+      );
+      if (!mounted) return;
+      setState(() {
+        _navTask = failed;
+        _invalidateYandexMapObjectsCache();
+      });
+      await _persistNavTask(failed);
+      return;
+    }
+
+    try {
+      final response = await _routing().fetchRoute(
+        origin: origin,
+        destination: RouteLatLon(
+          lat: base.destinationLat!,
+          lon: base.destinationLon!,
+        ),
+        alternatives: true,
+      );
+      if (!mounted) return;
+      // Пользователь мог закрыть задание или выбрать другую точку.
+      final current = _navTask;
+      if (current == null ||
+          current.destinationLat != base.destinationLat ||
+          current.destinationLon != base.destinationLon) {
+        return;
+      }
+      final ready = current.copyWith(
+        phase: NavigationTaskPhase.ready,
+        routerReady: true,
+        clearError: true,
+        originLat: origin.lat,
+        originLon: origin.lon,
+        routes: response.routes,
+        selectedRouteIndex: 0,
+        points: [
+          for (final p in response.routes.first.geometry)
+            (lat: p.lat, lon: p.lon),
+        ],
+      );
+      setState(() {
+        _navTask = ready;
+        _navRouteConfirmed = false;
+        _navRouteArmedIndex = null;
+        _navRouteArmedAt = null;
+        _navCameraDetached = false;
+        _invalidateYandexMapObjectsCache();
+      });
+      RouteTrafficColors.resetProgress();
+      await _persistNavTask(ready);
+      final geom = ready.selectedRoute?.geometry ?? const <RouteLatLon>[];
+      if (geom.length >= 2) {
+        await _fitCameraToLatLngPoints([
+          for (final p in geom) latlng.LatLng(p.lat, p.lon),
+        ]);
+      }
+      final selected = ready.selectedRoute;
+      if (selected != null) {
+        await _speakNav(
+          NavigationVoice.routeBuiltSpeech(
+            carName: widget.car.nickname,
+            selected: selected,
+            alternatives: ready.routes,
+            destinationLabel: ready.destinationLabel ?? ready.title,
+          ),
+        );
+        await _maybeOfferMusicAfterRoute();
+      }
+    } on RoutingException catch (e) {
+      if (e.code == 'CANCELLED') return;
+      if (!mounted) return;
+      final current = _navTask;
+      if (current == null ||
+          current.destinationLat != base.destinationLat ||
+          current.destinationLon != base.destinationLon) {
+        return;
+      }
+      final failed = current.copyWith(
+        phase: NavigationTaskPhase.error,
+        routerReady: false,
+        routes: const [],
+        errorMessage: e.message,
+      );
+      setState(() {
+        _navTask = failed;
+        _invalidateYandexMapObjectsCache();
+      });
+      await _persistNavTask(failed);
+    } catch (e) {
+      if (!mounted) return;
+      final current = _navTask;
+      if (current == null) return;
+      final failed = current.copyWith(
+        phase: NavigationTaskPhase.error,
+        routerReady: false,
+        routes: const [],
+        errorMessage: 'Не удалось построить маршрут.',
+      );
+      setState(() {
+        _navTask = failed;
+        _invalidateYandexMapObjectsCache();
+      });
+      await _persistNavTask(failed);
+    }
+  }
+
+  Future<void> _selectNavRoute(int index) async {
+    final task = _navTask;
+    if (task == null || index < 0 || index >= task.routes.length) return;
+    final next = task.copyWith(
+      selectedRouteIndex: index,
+      points: [
+        for (final p in task.routes[index].geometry) (lat: p.lat, lon: p.lon),
+      ],
+    );
+    setState(() {
+      _navTask = next;
+      _navRouteConfirmed = false;
+      _invalidateYandexMapObjectsCache();
+    });
+    await _persistNavTask(next);
+  }
+
+  /// Первое нажатие — превью (панель остаётся), второе по тому же — подтверждение.
+  Future<void> _onNavRouteChipTap(int index) async {
+    final task = _navTask;
+    if (task == null || index < 0 || index >= task.routes.length) return;
+    final armedSame = _navRouteArmedIndex == index &&
+        task.selectedRouteIndex == index;
+    if (!armedSame) {
+      setState(() {
+        _navRouteArmedIndex = index;
+        _navRouteArmedAt = DateTime.now();
+        _navRouteConfirmed = false;
+        _navDialogExpanded = true;
+      });
+      await _selectNavRoute(index);
+      return;
+    }
+    setState(() {
+      _navRouteArmedIndex = null;
+      _navRouteArmedAt = null;
+    });
+    await _confirmNavRoute(index);
+  }
+
+  Future<void> _confirmNavRoute(int index) async {
+    final task = _navTask;
+    if (task == null || index < 0 || index >= task.routes.length) return;
+    if (task.selectedRouteIndex != index) {
+      await _selectNavRoute(index);
+    }
+    if (!mounted) return;
+    setState(() {
+      _navRouteConfirmed = true;
+      _navRouteArmedIndex = null;
+      _navRouteArmedAt = null;
+      _navCameraDetached = false;
+      _navDialogExpanded = true;
+      // Сразу включаем chase-cam до animate — иначе fit/idle срывает follow.
+      if (context.read<MapProviderSettings>().show3d) {
+        _follow3d = true;
+        _follow3dEpoch++;
+      }
+    });
+    final selected = _navTask?.selectedRoute;
+    if (selected != null) {
+      await _speakNav(
+        NavigationVoice.routeChosenSpeech(
+          carName: widget.car.nickname,
+          selected: selected,
+          destinationLabel: _navTask?.destinationLabel ?? _navTask?.title,
+        ),
+      );
+      final warn = _phoneTrackerDivergenceWarning();
+      if (warn != null && VehiclePositionSettings.instance.voiceOn) {
+        final meters = _phoneTrackerDivergenceMeters()?.round() ?? 0;
+        await _speakNav(
+          NavigationVoice.divergenceWarningSpeech(
+            carName: widget.car.nickname,
+            meters: meters,
+          ),
+        );
+      }
+    }
+    await _focusCameraOnNavGuidance(snapFollow: true);
+  }
+
+  double? _phoneTrackerDivergenceMeters() {
+    final phone = _positionChoice.phone ?? PhoneFixSource.instance.fix;
+    final tracker = _positionChoice.car ?? _trackerFix;
+    if (phone == null || tracker == null) return null;
+    if (phone.source != PositionSourceKind.phone) return null;
+    if (tracker.source != PositionSourceKind.tracker) return null;
+    return _haversineMeters(phone.lat, phone.lon, tracker.lat, tracker.lon);
+  }
+
+  String? _phoneTrackerDivergenceWarning() {
+    final d = _phoneTrackerDivergenceMeters();
+    if (d == null || d < 80) return null;
+    final m = d.round();
+    return 'Телефон и трекер расходятся ≈ $m м — веду по GPS телефона.';
+  }
+
+  static double _haversineMeters(
+    double aLat,
+    double aLon,
+    double bLat,
+    double bLon,
+  ) {
+    const r = 6371000.0;
+    final dLat = (bLat - aLat) * math.pi / 180.0;
+    final dLon = (bLon - aLon) * math.pi / 180.0;
+    final la1 = aLat * math.pi / 180.0;
+    final la2 = bLat * math.pi / 180.0;
+    final h = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(la1) * math.cos(la2) * math.sin(dLon / 2) * math.sin(dLon / 2);
+    return 2 * r * math.asin(math.sqrt(h));
+  }
+
+  /// Фокус на точке ведения (телефон) на всех картах; зум после жеста снова свободен.
+  Future<void> _focusCameraOnNavGuidance({bool snapFollow = false}) async {
+    final fix = _navGuidanceFix;
+    if (fix == null) return;
+    final settings = context.read<MapProviderSettings>();
+    if (settings.show3d) {
+      if (!mounted) return;
+      setState(() {
+        _follow3d = true;
+        if (snapFollow) _follow3dEpoch++;
+        _navCameraDetached = false;
+      });
+      _syncPhoneFixWant();
+      return;
+    }
+    final z = await _currentMapZoom();
+    await _moveCameraTo(
+      fix.lat,
+      fix.lon,
+      zoom: z ?? 16.5,
+      animate: true,
+    );
+    if (mounted) setState(() => _navCameraDetached = false);
+  }
+
+  void _showSavedPlaceNavSheet(SavedPlace place) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(SavedPlaceIcons.iconData(place.iconId)),
+              title: Text(_normalizePlaceName(place.name)),
+              subtitle: const Text('Сохранённое место'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.directions_car_outlined),
+              title: const Text('Построить маршрут'),
+              onTap: () {
+                Navigator.pop(ctx);
+                unawaited(
+                  _startBackendRouteTo(
+                    lat: place.latitude,
+                    lon: place.longitude,
+                    label: _normalizePlaceName(place.name),
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Редактировать'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _showEditPlaceDialog(place);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('Удалить'),
+              onTap: () {
+                Navigator.pop(ctx);
+                unawaited(_deletePlace(place));
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _closeNavigationTask() async {
+    _routingService?.cancelPending();
+    final prefs = await SharedPreferences.getInstance();
+    await NavigationTaskStore.clear(prefs);
+    if (!mounted) return;
+    RouteTrafficColors.resetProgress();
+    setState(() {
+      _navTask = null;
+      _navRouteConfirmed = false;
+      _navRouteArmedIndex = null;
+      _navRouteArmedAt = null;
+      _navCameraDetached = false;
+      _mapRouteSuggestions = const [];
+      _trafficOverlay = TrafficOverlayModel.empty;
+      _invalidateYandexMapObjectsCache();
+    });
+    _syncPhoneFixWant();
+  }
+
+  Future<void> _cyclePositionMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    await VehiclePositionSettings.instance.cycle(prefs);
+    if (mounted) setState(() {});
+    _syncPhoneFixWant();
+  }
+
+  /// Follow выбранного авто по трекеру/последней точке, не по телефону.
+  Future<void> _followSelectedCarIn3d() async {
+    final prefs = await SharedPreferences.getInstance();
+    await VehiclePositionSettings.instance.setMode(
+      prefs,
+      PositionMode.tracker,
+    );
+    final fresh = _trackerFromPrefs(prefs) ?? _savedMapCarFix(prefs);
+    if (!mounted) return;
+    setState(() {
+      _follow3dTarget = 'car';
+      if (fresh != null) _trackerFix = fresh;
+      if (_trackerFix != null) {
+        _carLocationPoint = latlng.LatLng(_trackerFix!.lat, _trackerFix!.lon);
+      }
+      _follow3d = true;
+      _follow3dEpoch++;
+      _navChromeReady = true;
+    });
+    _syncPhoneFixWant();
+    unawaited(
+      _tryShowCarLocationViaTelemetry(
+        moveCamera: false,
+        showSnackBarOnError: false,
+      ).then((ok) async {
+        // Пользователь уже ушёл на телефон — не перетягиваем камеру назад.
+        if (!mounted || !ok || _follow3dTarget != 'car') return;
+        final prefs2 = await SharedPreferences.getInstance();
+        var next = _trackerFromPrefs(prefs2) ?? _savedMapCarFix(prefs2);
+        final point = _carLocationPoint;
+        if (point != null) {
+          next = GeoFix(
+            lat: point.latitude,
+            lon: point.longitude,
+            at: DateTime.now().toUtc(),
+            source: PositionSourceKind.tracker,
+            courseDeg: next?.courseDeg,
+            speedMps: next?.speedMps,
+          );
+        }
+        if (!mounted || next == null || _follow3dTarget != 'car') return;
+        setState(() {
+          _trackerFix = next;
+          _carLocationPoint = latlng.LatLng(next!.lat, next.lon);
+          _follow3d = true;
+          _follow3dEpoch++;
+        });
+      }),
+    );
+  }
+
+  Future<void> _toggleNavigationVoice() async {
+    final prefs = await SharedPreferences.getInstance();
+    final next = !VehiclePositionSettings.instance.voiceOn;
+    await VehiclePositionSettings.instance.setVoice(prefs, next);
+  }
+
+  /// Пока карта не на экране, не держим отдельный GPS Яндекса.
+  Future<void> _releaseForegroundGps() async {
+    if (!_myLocationLayerVisible) return;
+    try {
+      await _yandexController?.toggleUserLayer(visible: false);
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _myLocationLayerVisible = false);
+  }
+
+  /// Идущая запись уже слушает GPS. Второй запрос не открываем.
+  latlng.LatLng? _tripFix() {
+    final p = PhoneRouteRecorder.instance.livePoint;
+    if (p == null) return null;
+    return latlng.LatLng(p.lat, p.lon);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _carLocationAutoRefreshTimer?.cancel();
+    _mapMileageCatchupTimer?.cancel();
+    _telemetryPanelRefreshTimer?.cancel();
+    _communityReloadDebounce?.cancel();
+    _sosPollTimer?.cancel();
+    _trackReplayTimer?.cancel();
+    _phoneRecordUiTimer?.cancel();
+    _saveMapStateDebounce?.cancel();
+    _navFixUiTimer?.cancel();
+    PhoneRouteRecorder.instance.removeListener(_onPhoneRouteRecorderUpdate);
+    PhoneFixSource.instance.removeListener(_onNavigationFix);
+    VehiclePositionSettings.instance.removeListener(_onNavigationFix);
+    PhoneFixSource.instance.setWanted(false);
+    SavedRouteMapPreview.instance.removeListener(_onSavedRouteMapPreviewUpdate);
+    NowPlayingMediaService.instance.removeListener(_onNowPlayingChanged);
+    unawaited(_navSpeech.dispose());
+    unawaited(NowPlayingMediaService.instance.stop());
+    _mapComposerController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _initNavSpeech() async {
+    try {
+      await _navSpeech.init(
+        onStart: () {},
+        onComplete: () {},
+        onCancel: () {},
+        onError: (_) {},
+      );
+      _navSpeechReady = true;
+    } catch (_) {
+      _navSpeechReady = false;
+    }
+  }
+
+  Future<void> _initNowPlaying() async {
+    final media = NowPlayingMediaService.instance;
+    media.addListener(_onNowPlayingChanged);
+    await media.start();
+    await _syncMediaPollInterval();
+    if (!mounted) return;
+    setState(() => _nowPlaying = media.snapshot);
+  }
+
+  Future<void> _syncMediaPollInterval() async {
+    final media = NowPlayingMediaService.instance;
+    if (!widget.active) {
+      await media.setPollIntervalMs(2000);
+      return;
+    }
+    // Видимый мини-плеер — 500 ms; иначе 1 s на активной карте.
+    final fast = _musicPlayerVisible && media.snapshot.showPlayer;
+    await media.setPollIntervalMs(fast ? 500 : 1000);
+  }
+
+  void _onNowPlayingChanged() {
+    if (!mounted) return;
+    final snap = NowPlayingMediaService.instance.snapshot;
+    if (!snap.showPlayer) {
+      _wasMusicShowingPlayer = false;
+      _musicAutoCollapsedNav = false;
+    }
+    final started = snap.showPlayer && !_wasMusicShowingPlayer;
+    if (snap.showPlayer) _wasMusicShowingPlayer = true;
+    setState(() {
+      _nowPlaying = snap;
+      // Не авто-открываем раздел: выбор источника — только по ноте / голосу.
+      if (started && _musicUiVisible && !_musicAutoCollapsedNav) {
+        _navDialogExpanded = false;
+        _musicAutoCollapsedNav = true;
+      }
+    });
+    unawaited(_syncMediaPollInterval());
+  }
+
+  Future<void> _submitMapComposer() async {
+    final raw = _mapComposerController.text.trim();
+    if (raw.isEmpty) return;
+    final action = VoiceActionRouter.resolve(raw);
+    if (action.kind != VoiceActionKind.none) {
+      _mapComposerController.clear();
+      await _handleVoiceAction(action);
+      return;
+    }
+    final lower = raw.toLowerCase();
+    if (_looksLikeEndRoute(lower)) {
+      _mapComposerController.clear();
+      await _closeNavigationTask();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Маршрут выключен')),
+        );
+      }
+      return;
+    }
+    final dest = _extractRouteDestination(raw);
+    _mapComposerController.clear();
+    await _handleMapRouteQuery(dest);
+  }
+
+  Future<void> _handleVoiceAction(VoiceAction action) async {
+    switch (action.kind) {
+      case VoiceActionKind.navigationCancel:
+        await _closeNavigationTask();
+        await _speakNav(
+          NavigationVoice.reply(
+            text: action.raw,
+            carName: widget.car.nickname,
+          ),
+        );
+        return;
+      case VoiceActionKind.navigationRemaining:
+        await _speakNav(
+          NavigationVoice.reply(
+            text: action.raw,
+            carName: widget.car.nickname,
+          ),
+        );
+        return;
+      case VoiceActionKind.navigationAlt:
+        final task = _navTask;
+        if (task != null && task.routes.length > 1) {
+          final next = (task.selectedRouteIndex + 1) % task.routes.length;
+          setState(() {
+            _navRouteArmedIndex = next;
+            _navRouteConfirmed = false;
+            _navDialogExpanded = true;
+          });
+          await _selectNavRoute(next);
+          await _speakNav(
+            '${widget.car.nickname}: смотрим вариант ${next + 1}. '
+            'Нажми ещё раз, если едем им.',
+          );
+        }
+        return;
+      case VoiceActionKind.navigationAsk:
+        await _handleMapRouteQuery(_extractRouteDestination(action.raw));
+        return;
+      case VoiceActionKind.musicPlay:
+      case VoiceActionKind.musicPause:
+      case VoiceActionKind.musicPlayPause:
+      case VoiceActionKind.musicNext:
+      case VoiceActionKind.musicPrevious:
+      case VoiceActionKind.musicLouder:
+      case VoiceActionKind.musicQuieter:
+      case VoiceActionKind.musicOpen:
+        await _handleMusicVoice(action.kind);
+        return;
+      case VoiceActionKind.none:
+        return;
+    }
+  }
+
+  Future<void> _handleMusicVoice(VoiceActionKind kind) async {
+    final media = NowPlayingMediaService.instance;
+    final access = await media.isNotificationAccessGranted();
+    if (!access) {
+      await _speakNav(
+        NavigationVoice.musicNeedAccessSpeech(widget.car.nickname),
+      );
+      setState(_showMusicUi);
+      return;
+    }
+    await media.refresh();
+    switch (kind) {
+      case VoiceActionKind.musicNext:
+        await media.skipNext();
+        await _speakNav('${widget.car.nickname}: включаю следующую.');
+        break;
+      case VoiceActionKind.musicPrevious:
+        await media.skipPrevious();
+        await _speakNav('${widget.car.nickname}: возвращаю предыдущую.');
+        break;
+      case VoiceActionKind.musicPause:
+        await media.pause();
+        await _speakNav('${widget.car.nickname}: пауза.');
+        break;
+      case VoiceActionKind.musicPlay:
+        await media.play();
+        await _speakNav('${widget.car.nickname}: продолжаю.');
+        break;
+      case VoiceActionKind.musicPlayPause:
+        await media.playPause();
+        break;
+      case VoiceActionKind.musicLouder:
+        await media.volumeUp();
+        break;
+      case VoiceActionKind.musicQuieter:
+        await media.volumeDown();
+        break;
+      case VoiceActionKind.musicOpen:
+        // Всегда sheet с 3 источниками — не замыкаемся на hasTrack.
+        await _openMusicPicker(speak: true);
+        break;
+      default:
+        break;
+    }
+    if (kind != VoiceActionKind.musicOpen) {
+      setState(() {
+        _nowPlaying = media.snapshot;
+        _showMusicUi();
+      });
+      unawaited(_syncMediaPollInterval());
+    }
+  }
+
+  Future<void> _onMusicFabTap() async {
+    // Нота: вкл — всегда выбор источника; выкл — пауза и скрыть UI.
+    final media = NowPlayingMediaService.instance;
+    if (_musicUiVisible) {
+      await media.refresh();
+      if (media.snapshot.playing || media.snapshot.hasTrack) {
+        await media.pause();
+      }
+      if (!mounted) return;
+      setState(() {
+        _nowPlaying = media.snapshot;
+        _hideMusicUi();
+      });
+      unawaited(_syncMediaPollInterval());
+      return;
+    }
+    await _openMusicPicker();
+  }
+
+  Future<void> _openMusicPicker({bool speak = false}) async {
+    final media = NowPlayingMediaService.instance;
+    final access = await media.isNotificationAccessGranted();
+    if (!access) {
+      if (speak) {
+        await _speakNav(
+          NavigationVoice.musicNeedAccessSpeech(widget.car.nickname),
+        );
+      }
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        builder: (ctx) {
+          final muted = HubTheme.mutedTextOf(ctx);
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Музыка на телефоне',
+                    style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'CarSoul ставится с APK, не из Play Store. Android из‑за этого '
+                    'блокирует доступ к уведомлениям («Ограниченный доступ»). '
+                    'Сами уведомления мы не читаем — только список играющих плееров.',
+                    style: Theme.of(ctx).textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Как включить на Xiaomi / HyperOS:',
+                    style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '1. Открой карточку CarSoul → ⋮ → «Разрешить ограниченный доступ».\n'
+                    '2. Вернись и открой доступ к уведомлениям → включи CarSoul.',
+                    style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(
+                          color: muted,
+                          height: 1.35,
+                        ),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      unawaited(media.openAppDetailsSettings());
+                    },
+                    child: const Text('1. Карточка приложения'),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      unawaited(media.openNotificationAccessSettings());
+                    },
+                    child: const Text('2. Доступ к уведомлениям'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+      return;
+    }
+    await media.refresh();
+    final sources = await media.curatedMusicSources();
+    if (!mounted) return;
+    final anyInstalled = sources.any((s) => s.installed);
+    if (!anyInstalled) {
+      if (speak) {
+        await _speakNav(NavigationVoice.musicNoAppsSpeech(widget.car.nickname));
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Музыкальные приложения на телефоне не найдены'),
+        ),
+      );
+      return;
+    }
+    if (speak) {
+      unawaited(
+        _speakNav('${widget.car.nickname}: выбери источник музыки.'),
+      );
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        final muted = HubTheme.mutedTextOf(ctx);
+        return SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                child: Text(
+                  'Что включить?',
+                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+              ),
+              for (final src in sources)
+                ListTile(
+                  enabled: src.installed && src.packageName.isNotEmpty,
+                  leading: Icon(
+                    src.id == 'yandex'
+                        ? Icons.music_note_rounded
+                        : src.id == 'vk'
+                            ? Icons.library_music_rounded
+                            : Icons.phone_android_rounded,
+                  ),
+                  title: Text(src.label),
+                  subtitle: Text(
+                    src.installed
+                        ? (src.subtitle ??
+                            (media.snapshot.packageName == src.packageName &&
+                                    media.snapshot.showPlayer
+                                ? 'Сейчас играет'
+                                : 'Установлено'))
+                        : 'Не установлено',
+                    style: TextStyle(color: muted),
+                  ),
+                  onTap: !src.installed || src.packageName.isEmpty
+                      ? null
+                      : () {
+                          Navigator.pop(ctx);
+                          unawaited(media.rememberPreferredSource(src.packageName));
+                          unawaited(media.launchApp(src.packageName));
+                          setState(() {
+                            _showMusicUi();
+                            _mapToolsExpanded = false;
+                          });
+                          unawaited(_syncMediaPollInterval());
+                        },
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  bool _looksLikeEndRoute(String lower) {
+    return lower.contains('выключи маршрут') ||
+        lower.contains('выключить маршрут') ||
+        lower.contains('отмени маршрут') ||
+        lower.contains('закончи маршрут') ||
+        lower.contains('стоп навигац') ||
+        lower == 'стоп' ||
+        lower == 'хватит';
+  }
+
+  String _extractRouteDestination(String raw) {
+    var t = raw.trim();
+    final patterns = <RegExp>[
+      RegExp(
+        r'^(построй|построить|проложи|проложить|сделай)\s+маршрут\s+(до|к|на)\s+',
+        caseSensitive: false,
+      ),
+      // «едем домой» / «поехали домой» — без отдельного «до ».
+      RegExp(
+        r'^(поехали|едем|веди|давай|погнали)\s+(домой|на\s+работу|до\s+мой|к\s+дому)\b',
+        caseSensitive: false,
+      ),
+      RegExp(r'^(поехали|едем|веди)\s+(до|к|на)\s+', caseSensitive: false),
+      RegExp(r'^(маршрут|навигация)\s+(до|к|на)\s+', caseSensitive: false),
+      RegExp(r'^(до|к)\s+', caseSensitive: false),
+    ];
+    // Специальный захват группы для «едем домой».
+    final homeLike = RegExp(
+      r'^(поехали|едем|веди|давай|погнали)\s+(домой|на\s+работу)\b',
+      caseSensitive: false,
+    ).firstMatch(t);
+    if (homeLike != null) {
+      return homeLike.group(2)!.trim();
+    }
+    for (final p in patterns) {
+      t = t.replaceFirst(p, '');
+    }
+    return t.trim().isEmpty ? raw.trim() : t.trim();
+  }
+
+  /// «Домой» / «на работу» → сохранённое место по иконке или имени, без геокодера.
+  SavedPlace? _savedPlaceForShortcut(String query) {
+    final ql = query.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    if (ql.isEmpty) return null;
+
+    final wantHome = ql == 'домой' ||
+        ql == 'дом' ||
+        ql == 'к дому' ||
+        ql == 'до мой' ||
+        ql.contains('домой');
+    final wantWork = ql == 'работа' ||
+        ql == 'на работу' ||
+        ql == 'работу' ||
+        ql.contains('работ');
+
+    if (wantHome) {
+      for (final p in _savedPlaces) {
+        if (p.iconId == SavedPlaceIcons.home) return p;
+      }
+      for (final p in _savedPlaces) {
+        final n = _normalizePlaceName(p.name).toLowerCase();
+        if (n == 'дом' || n == 'домой' || n.contains('дом')) return p;
+      }
+    }
+    if (wantWork) {
+      for (final p in _savedPlaces) {
+        if (p.iconId == SavedPlaceIcons.work) return p;
+      }
+      for (final p in _savedPlaces) {
+        final n = _normalizePlaceName(p.name).toLowerCase();
+        if (n.contains('работ')) return p;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _handleMapRouteQuery(String query) async {
+    final rawQ = query.trim();
+    if (rawQ.isEmpty) return;
+    final nearestIntent = BackendGeocodingService.looksLikeNearestIntent(rawQ);
+    final q = BackendGeocodingService.stripSearchQuery(rawQ);
+    if (q.isEmpty) return;
+
+    final shortcut = _savedPlaceForShortcut(q);
+    if (shortcut != null) {
+      setState(() {
+        _mapRouteSuggestions = const [];
+        _geocodeCandidates = const [];
+        _navDialogExpanded = true;
+      });
+      await _startBackendRouteTo(
+        lat: shortcut.latitude,
+        lon: shortcut.longitude,
+        label: _normalizePlaceName(shortcut.name),
+      );
+      return;
+    }
+
+    final matches = _savedPlaces.where((p) {
+      final name = _normalizePlaceName(p.name).toLowerCase();
+      final ql = q.toLowerCase();
+      return name == ql ||
+          name.contains(ql) ||
+          ql.contains(name) ||
+          (ql.contains('дом') && p.iconId == SavedPlaceIcons.home) ||
+          (ql.contains('работ') && p.iconId == SavedPlaceIcons.work);
+    }).toList();
+
+    if (matches.length == 1) {
+      setState(() {
+        _mapRouteSuggestions = const [];
+        _geocodeCandidates = const [];
+        _navDialogExpanded = true;
+      });
+      await _startBackendRouteTo(
+        lat: matches.first.latitude,
+        lon: matches.first.longitude,
+        label: _normalizePlaceName(matches.first.name),
+      );
+      return;
+    }
+    if (matches.length > 1) {
+      setState(() {
+        _mapRouteSuggestions =
+            matches.map((p) => _normalizePlaceName(p.name)).toList();
+        _geocodeCandidates = const [];
+        _navDialogExpanded = true;
+        _navTask ??= NavigationTask.waiting(q);
+      });
+      return;
+    }
+
+    // 2ГИС Geocoder через Backend (org/items + distance sort на сервере).
+    if (_geocodeBusy) return;
+    _geocodeBusy = true;
+    setState(() {
+      _navDialogExpanded = true;
+      _navTask = NavigationTask.waiting(q).copyWith(
+        phase: NavigationTaskPhase.building,
+        clearError: true,
+      );
+      _mapRouteSuggestions = const [];
+      _geocodeCandidates = const [];
+    });
+    try {
+      final origin = _resolveRouteOrigin();
+      final results = await _geocoding().search(
+        query: q,
+        location: origin,
+        limit: nearestIntent ? 7 : 5,
+      );
+      if (!mounted) return;
+      if (results.isEmpty) {
+        final msg = NavigationVoice.addressNotFound(
+          q,
+          carName: widget.car.nickname,
+        );
+        setState(() {
+          _navTask = NavigationTask.waiting(q).copyWith(
+            phase: NavigationTaskPhase.error,
+            errorMessage:
+                'Адрес «$q» не найден. Уточни запрос или долго нажми точку на карте.',
+          );
+          _mapRouteSuggestions = _savedPlaces
+              .take(6)
+              .map((p) => _normalizePlaceName(p.name))
+              .toList();
+        });
+        await _speakNav(msg);
+        return;
+      }
+      // «Ближайший» при нескольких кандидатах — всегда список с км, без auto HQ.
+      final autoPick = results.length == 1 && !nearestIntent;
+      if (autoPick) {
+        setState(() {
+          _geocodeCandidates = const [];
+          _mapRouteSuggestions = const [];
+        });
+        await _startBackendRouteTo(
+          lat: results.first.lat,
+          lon: results.first.lon,
+          label: results.first.label,
+        );
+        return;
+      }
+      // Один результат + nearestIntent → всё равно можно ехать сразу (уже nearest).
+      if (results.length == 1) {
+        setState(() {
+          _geocodeCandidates = const [];
+          _mapRouteSuggestions = const [];
+        });
+        await _startBackendRouteTo(
+          lat: results.first.lat,
+          lon: results.first.lon,
+          label: results.first.labelWithDistance,
+        );
+        return;
+      }
+      setState(() {
+        _geocodeCandidates = results;
+        _mapRouteSuggestions = [
+          for (final r in results) r.labelWithDistance,
+        ];
+        _navTask = NavigationTask.waiting(q).copyWith(
+          phase: NavigationTaskPhase.waiting,
+          clearError: true,
+        );
+      });
+      await _speakNav(
+        NavigationVoice.pickAddress(widget.car.nickname),
+      );
+    } on GeocodeException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _navTask = NavigationTask.waiting(q).copyWith(
+          phase: NavigationTaskPhase.error,
+          errorMessage: e.message,
+        );
+        _mapRouteSuggestions = _savedPlaces
+            .take(6)
+            .map((p) => _normalizePlaceName(p.name))
+            .toList();
+      });
+      await _speakNav(e.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _navTask = NavigationTask.waiting(q).copyWith(
+          phase: NavigationTaskPhase.error,
+          errorMessage:
+              'Не удалось найти адрес. Проверь связь или уточни запрос.',
+        );
+      });
+    } finally {
+      _geocodeBusy = false;
+    }
+  }
+
+  Future<void> _routeToSavedPlaceByName(String name) async {
+    for (final g in _geocodeCandidates) {
+      if (g.label == name || g.labelWithDistance == name) {
+        setState(() {
+          _mapRouteSuggestions = const [];
+          _geocodeCandidates = const [];
+        });
+        await _startBackendRouteTo(
+          lat: g.lat,
+          lon: g.lon,
+          label: g.label,
+        );
+        return;
+      }
+    }
+    SavedPlace? place;
+    for (final p in _savedPlaces) {
+      if (_normalizePlaceName(p.name) == name) {
+        place = p;
+        break;
+      }
+    }
+    if (place == null) return;
+    setState(() {
+      _mapRouteSuggestions = const [];
+      _geocodeCandidates = const [];
+    });
+    await _startBackendRouteTo(
+      lat: place.latitude,
+      lon: place.longitude,
+      label: name,
+    );
+  }
+
+  Future<void> _onMapComposerVoice() async {
+    if (_mapVoiceListening) {
+      await _mapSpeech.stop();
+      if (mounted) setState(() => _mapVoiceListening = false);
+      return;
+    }
+    final ok = await _mapSpeech.initialize(
+      onError: (_) {
+        if (mounted) setState(() => _mapVoiceListening = false);
+      },
+      onStatus: (s) {
+        if (s == 'notListening' || s == 'done') {
+          if (mounted) setState(() => _mapVoiceListening = false);
+        }
+      },
+    );
+    if (!ok) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Микрофон недоступен. Напиши текстом в строке внизу.'),
+        ),
+      );
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _mapVoiceListening = true);
+    await _mapSpeech.listen(
+      localeId: 'ru_RU',
+      listenFor: const Duration(seconds: 12),
+      pauseFor: const Duration(seconds: 3),
+      onResult: (r) {
+        final t = r.recognizedWords.trim();
+        if (t.isEmpty) return;
+        _mapComposerController.text = t;
+        if (r.finalResult) {
+          unawaited(_mapSpeech.stop());
+          if (mounted) setState(() => _mapVoiceListening = false);
+          unawaited(_submitMapComposer());
+        }
+      },
+    );
+  }
+
+  bool get _canReplayTrack => _trackData.length >= 2;
+
+  /// ×1 / ×2 / ×4 от длительности сегментов трека.
+  double get _trackReplayEffectiveRate =>
+      _trackReplaySpeedRates[_trackReplaySpeedStep.clamp(0, _trackReplaySpeedRates.length - 1)];
+
+  String get _trackReplaySpeedLabel {
+    final r = _trackReplayEffectiveRate.round();
+    return r <= 1 ? '×1' : '×$r';
+  }
+
+  void _stopTrackReplay({bool resetUi = true}) {
+    _trackReplayTimer?.cancel();
+    _trackReplayTimer = null;
+    _trackReplayLastTick = null;
+    _trackReplayLastCameraFollow = null;
+    _trackReplayScrubbing = false;
+    if (!resetUi) {
+      _trackReplayPlaying = false;
+      return;
+    }
+    _trackReplayActive = false;
+    _trackReplayPlaying = false;
+    _trackReplayPoint = null;
+    _trackReplaySeg = 0;
+    _trackReplaySegT = 0;
+    _trackReplayProgress = 0;
+  }
+
+  void _rebuildTrackReplayTimeline() {
+    if (_trackData.length < 2) {
+      _trackReplayCumMs = const [0];
+      return;
+    }
+    final cum = <double>[0];
+    var t = 0.0;
+    for (var i = 0; i < _trackData.length - 1; i++) {
+      t += _trackReplaySegmentDurationMs(_trackData[i], _trackData[i + 1]);
+      cum.add(t);
+    }
+    _trackReplayCumMs = cum;
+  }
+
+  String _formatTrackKmShort(double? km) {
+    if (km == null) return '—';
+    final df = DistanceFormat.of(context, listen: false);
+    final v = df.fromKm(km);
+    var s = v.toStringAsFixed(1);
+    if (s.length > 6) s = v.round().toString();
+    if (s.length > 6) s = s.substring(0, 6);
+    return s;
+  }
+
+  /// Длительность сегмента в «реальном» времени поездки (мс), с сжатием долгих стоянок.
+  double _trackReplaySegmentDurationMs(_TrackPointData a, _TrackPointData b) {
+    // Разрыв трека — мгновенный прыжок маркера, без «полёта» по карте.
+    if (b.breakBefore) return 1.0;
+    final ta = a.timestamp;
+    final tb = b.timestamp;
+    if (ta != null && tb != null) {
+      final raw = tb.difference(ta).inMilliseconds;
+      if (raw > 0) {
+        // Долгая стоянка/разрыв не тянем в реальном времени.
+        if (raw > 45000) return 2500.0;
+        if (raw > 15000) return 4000.0;
+        return raw.toDouble().clamp(40.0, 15000.0);
+      }
+    }
+    final distKm = _haversineKmLatLng(a.latLng, b.latLng);
+    final speedKmh = (a.speed ?? b.speed ?? 35.0).clamp(5.0, 160.0);
+    final hours = distKm / speedKmh;
+    return (hours * 3600.0 * 1000.0).clamp(40.0, 12000.0);
+  }
+
+  latlng.LatLng _trackReplayLerp(int seg, double t) {
+    final i = seg.clamp(0, _trackData.length - 2);
+    final a = _trackData[i];
+    final b = _trackData[i + 1];
+    if (b.breakBefore) return b.latLng;
+    final u = t.clamp(0.0, 1.0);
+    return latlng.LatLng(
+      a.latLng.latitude + (b.latLng.latitude - a.latLng.latitude) * u,
+      a.latLng.longitude + (b.latLng.longitude - a.latLng.longitude) * u,
+    );
+  }
+
+  void _syncTrackReplayProgressFromSeg() {
+    final cum = _trackReplayCumMs;
+    if (cum.length < 2) {
+      _trackReplayProgress = 0;
+      return;
+    }
+    final total = cum.last;
+    if (total <= 0) {
+      _trackReplayProgress = 0;
+      return;
+    }
+    final i = _trackReplaySeg.clamp(0, cum.length - 2);
+    final at = cum[i] + (cum[i + 1] - cum[i]) * _trackReplaySegT.clamp(0.0, 1.0);
+    _trackReplayProgress = (at / total).clamp(0.0, 1.0);
+  }
+
+  void _seekTrackReplayToProgress(double progress, {bool moveCamera = true}) {
+    if (!_canReplayTrack) return;
+    if (_trackReplayCumMs.length < 2) _rebuildTrackReplayTimeline();
+    final cum = _trackReplayCumMs;
+    final total = cum.last;
+    final p = progress.clamp(0.0, 1.0);
+    if (total <= 0) {
+      _trackReplaySeg = 0;
+      _trackReplaySegT = 0;
+      _trackReplayPoint = _trackData.first.latLng;
+      _trackReplayProgress = 0;
+      return;
+    }
+    final target = p * total;
+    var seg = 0;
+    for (var i = 0; i < cum.length - 1; i++) {
+      if (target <= cum[i + 1] || i == cum.length - 2) {
+        seg = i;
+        break;
+      }
+    }
+    final a = cum[seg];
+    final b = cum[seg + 1];
+    final span = (b - a).clamp(1.0, double.infinity);
+    _trackReplaySeg = seg;
+    _trackReplaySegT = ((target - a) / span).clamp(0.0, 1.0);
+    _trackReplayPoint = _trackReplayLerp(_trackReplaySeg, _trackReplaySegT);
+    _trackReplayProgress = p;
+    _trackReplayActive = true;
+    if (moveCamera && _trackReplayPoint != null) {
+      unawaited(
+        _moveCameraTo(
+          _trackReplayPoint!.latitude,
+          _trackReplayPoint!.longitude,
+          zoom: 15,
+        ),
+      );
+    }
+  }
+
+  Future<void> _toggleTrackReplay() async {
+    if (!_canReplayTrack) return;
+    if (_trackReplayPlaying) {
+      setState(() {
+        _trackReplayPlaying = false;
+        _trackReplayLastTick = null;
+      });
+      return;
+    }
+
+    final atEnd = _trackReplayProgress >= 0.999;
+    final resume =
+        _trackReplayActive && _trackReplayPoint != null && !atEnd;
+
+    if (resume) {
+      setState(() {
+        _trackReplayPlaying = true;
+        _trackReplayLastTick = DateTime.now();
+      });
+      _invalidateYandexMapObjectsCache();
+      _ensureTrackReplayTimer();
+      return;
+    }
+
+    // Новый старт или повтор с начала.
+    _rebuildTrackReplayTimeline();
+    setState(() {
+      _trackReplayActive = true;
+      _trackReplayPlaying = true;
+      _trackReplaySeg = 0;
+      _trackReplaySegT = 0;
+      _trackReplayProgress = 0;
+      _trackReplayPoint = _trackData.first.latLng;
+      _trackReplayLastTick = DateTime.now();
+      _trackReplayLastCameraFollow = null;
+    });
+    _invalidateYandexMapObjectsCache();
+
+    final focus = _trackData.first.latLng;
+    await _moveCameraTo(focus.latitude, focus.longitude, zoom: 15);
+    if (!mounted) return;
+    // Повторный кадр — MapKit иногда не рисует placemark на первом invalidate.
+    _invalidateYandexMapObjectsCache();
+    setState(() {
+      _trackReplayActive = true;
+      _trackReplayPoint = focus;
+    });
+    _ensureTrackReplayTimer();
+  }
+
+  void _ensureTrackReplayTimer() {
+    _trackReplayTimer?.cancel();
+    // ~10 FPS UI достаточно; 33 ms (30 FPS) грел весь MapScreen.
+    _trackReplayTimer = Timer.periodic(
+      const Duration(milliseconds: 100),
+      (_) => _onTrackReplayTick(),
+    );
+  }
+
+  void _onTrackReplayTick() {
+    if (!mounted || !_trackReplayActive || !_trackReplayPlaying) return;
+    if (_trackReplayScrubbing) return;
+    if (_trackData.length < 2) {
+      setState(_stopTrackReplay);
+      return;
+    }
+    if (_trackReplayCumMs.length < 2) _rebuildTrackReplayTimeline();
+
+    final now = DateTime.now();
+    final last = _trackReplayLastTick ?? now;
+    _trackReplayLastTick = now;
+    var remainMs =
+        now.difference(last).inMilliseconds.toDouble() * _trackReplayEffectiveRate;
+    if (remainMs <= 0) return;
+
+    while (remainMs > 0 && _trackReplaySeg < _trackData.length - 1) {
+      final a = _trackData[_trackReplaySeg];
+      final b = _trackData[_trackReplaySeg + 1];
+      final segMs = _trackReplaySegmentDurationMs(a, b);
+      final leftInSeg = (1.0 - _trackReplaySegT) * segMs;
+      if (remainMs >= leftInSeg) {
+        remainMs -= leftInSeg;
+        _trackReplaySeg++;
+        _trackReplaySegT = 0;
+        if (_trackReplaySeg >= _trackData.length - 1) {
+          setState(() {
+            _trackReplayPoint = _trackData.last.latLng;
+            _trackReplayProgress = 1;
+            _trackReplayPlaying = false;
+            _trackReplayActive = true;
+            _trackReplayLastTick = null;
+            _trackReplaySeg = _trackData.length - 2;
+            _trackReplaySegT = 1;
+          });
+          _invalidateYandexMapObjectsCache();
+          return;
+        }
+      } else {
+        _trackReplaySegT += remainMs / segMs;
+        remainMs = 0;
+      }
+    }
+
+    final point = _trackReplayLerp(_trackReplaySeg, _trackReplaySegT);
+    _syncTrackReplayProgressFromSeg();
+
+    setState(() {
+      _trackReplayPoint = point;
+    });
+    _invalidateYandexMapObjectsCache();
+
+    final lastCam = _trackReplayLastCameraFollow;
+    if (lastCam == null || now.difference(lastCam).inMilliseconds >= 900) {
+      _trackReplayLastCameraFollow = now;
+      unawaited(_followTrackReplayCamera(point));
+    }
+  }
+
+  Future<void> _followTrackReplayCamera(latlng.LatLng point) async {
+    if (!mounted || !_trackReplayActive) return;
+    final currentMapProvider = context.read<MapProviderSettings>().mapProvider;
+    if (currentMapProvider == AppConstants.mapProviderYandex) {
+      final c = _yandexController;
+      if (c == null) return;
+      try {
+        final cam = await c.getCameraPosition();
+        await c.moveCamera(
+          ym.CameraUpdate.newCameraPosition(
+            ym.CameraPosition(
+              target: ym.Point(
+                latitude: point.latitude,
+                longitude: point.longitude,
+              ),
+              zoom: cam.zoom,
+              azimuth: cam.azimuth,
+              tilt: cam.tilt,
+            ),
+          ),
+        );
+      } catch (_) {}
+      return;
+    }
+    if (!_flutterMapReady) return;
+    try {
+      final z = _mapController.camera.zoom;
+      _mapController.move(point, z);
+    } catch (_) {}
+  }
+
+  void _cycleTrackReplaySpeed() {
+    setState(() {
+      _trackReplaySpeedStep =
+          (_trackReplaySpeedStep + 1) % _trackReplaySpeedRates.length;
+    });
+  }
+
+  Widget _buildBottomTrackBar() {
+    final period = (_trackSummaryPeriodText ?? '').trim();
+    if (period.isEmpty) return const SizedBox.shrink();
+
+    final primary = Theme.of(context).colorScheme.primary;
+    final error = Theme.of(context).colorScheme.error;
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    final km = _formatTrackKmShort(_trackSummaryPathKm);
+    final unit = DistanceFormat.of(context).unit;
+    final canPlay = _canReplayTrack;
+    final canSaveRoute = _trackData.length >= 2;
+
+    return Material(
+      color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.96),
+      elevation: 6,
+      shadowColor: Colors.black.withValues(alpha: 0.22),
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 8, 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Строка 1: период | корзина
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    period,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.left,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.15,
+                      color: HubTheme.mutedTextOf(context),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Удалить трек',
+                  onPressed: _clearTrack,
+                  icon: Icon(Icons.delete_outline, size: 20, color: error),
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 32),
+                ),
+              ],
+            ),
+            if (canSaveRoute)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => unawaited(_sendLoadedTrackToRoutes()),
+                  icon: Icon(Icons.add_road_rounded, size: 18, color: primary),
+                  label: Text(
+                    'Создать маршрут по треку',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: primary,
+                    ),
+                  ),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.fromLTRB(0, 0, 8, 2),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ),
+            // Строка 2: км | play | подпись | ×1→×2→×4
+            Row(
+              children: [
+                Text(
+                  'По треку: $km $unit',
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: onSurface,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                if (canPlay) ...[
+                  IconButton(
+                    tooltip: _trackReplayPlaying ? 'Пауза' : 'Воспроизвести',
+                    onPressed: () => unawaited(_toggleTrackReplay()),
+                    icon: Icon(
+                      _trackReplayPlaying
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded,
+                      size: 26,
+                      color: primary,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                  ),
+                  Flexible(
+                    child: GestureDetector(
+                      onTap: () => unawaited(_toggleTrackReplay()),
+                      child: Text(
+                        _trackReplayPlaying
+                            ? 'Пауза'
+                            : (_trackReplayActive
+                                ? 'Продолжить'
+                                : 'Воспроизвести'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: primary,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (_trackReplayPlaying || _trackReplayActive) ...[
+                    IconButton(
+                      tooltip: 'Стоп',
+                      onPressed: () {
+                        setState(_stopTrackReplay);
+                        _invalidateYandexMapObjectsCache();
+                      },
+                      icon: Icon(Icons.stop_rounded, size: 22, color: onSurface.withValues(alpha: 0.75)),
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                    ),
+                  ],
+                  const SizedBox(width: 2),
+                  Material(
+                    color: _trackReplaySpeedStep > 0
+                        ? error.withValues(alpha: 0.14)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(8),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: canPlay ? _cycleTrackReplaySpeed : null,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        child: Text(
+                          _trackReplaySpeedLabel,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: _trackReplaySpeedStep > 0
+                                ? error
+                                : onSurface.withValues(alpha: 0.55),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            if (canPlay)
+              Padding(
+                padding: const EdgeInsets.only(top: 0),
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 3,
+                    thumbShape:
+                        const RoundSliderThumbShape(enabledThumbRadius: 7),
+                    overlayShape:
+                        const RoundSliderOverlayShape(overlayRadius: 14),
+                    activeTrackColor: primary,
+                    inactiveTrackColor: primary.withValues(alpha: 0.18),
+                    thumbColor: primary,
+                    overlayColor: primary.withValues(alpha: 0.12),
+                  ),
+                  child: SizedBox(
+                    height: 28,
+                    child: Slider(
+                      value: _trackReplayProgress.clamp(0.0, 1.0),
+                      onChangeStart: (_) {
+                        _trackReplayScrubbing = true;
+                      },
+                      onChanged: (v) {
+                        setState(() {
+                          _seekTrackReplayToProgress(v, moveCamera: false);
+                        });
+                        _invalidateYandexMapObjectsCache();
+                      },
+                      onChangeEnd: (v) {
+                        setState(() {
+                          _trackReplayScrubbing = false;
+                          _seekTrackReplayToProgress(v, moveCamera: true);
+                          _trackReplayLastTick = DateTime.now();
+                        });
+                        _invalidateYandexMapObjectsCache();
+                      },
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Поддержка виртуального одометра на экране карты (пока пользователь здесь).
+  Future<void> _runMapScreenMileageCatchup({bool force = false}) async {
+    if (!mounted || widget.car.id <= 0) return;
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    try {
+      await OdometerRefreshCoordinator.syncWithServerIfDue(
+        auth: auth,
+        carId: widget.car.id,
+        fallbackMileage: widget.car.currentMileage,
+        force: force,
+      );
+    } catch (_) {}
+  }
+
+  double _haversineKmLatLng(latlng.LatLng a, latlng.LatLng b) {
+    const r = 6371.0;
+    final lat1 = a.latitude * math.pi / 180.0;
+    final lat2 = b.latitude * math.pi / 180.0;
+    final dLat = (b.latitude - a.latitude) * math.pi / 180.0;
+    final dLon = (b.longitude - a.longitude) * math.pi / 180.0;
+    final h =
+        math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(lat1) *
+            math.cos(lat2) *
+            math.sin(dLon / 2) *
+            math.sin(dLon / 2);
+    return r * (2 * math.atan2(math.sqrt(h), math.sqrt(1 - h)));
+  }
+
+  /// Длина трека по точкам после санитизации (synthetic не дают лишних км —
+  /// между якорями считается один короткий сегмент-заполнитель).
+  double _trackPathLengthKmFromData(List<_TrackPointData> data) {
+    if (data.length < 2) return 0;
+    // Живые точки; разрывы (breakBefore) не склеиваем в «пробег».
+    var sum = 0.0;
+    _TrackPointData? prev;
+    for (final p in data) {
+      if (p.synthetic) continue;
+      if (prev == null) {
+        prev = p;
+        continue;
+      }
+      if (p.breakBefore) {
+        prev = p;
+        continue;
+      }
+      sum += GpsSegmentFilter.pathLengthKm([
+        GpsTrackPoint(
+          latitude: prev.latLng.latitude,
+          longitude: prev.latLng.longitude,
+          timestamp: prev.timestamp,
+        ),
+        GpsTrackPoint(
+          latitude: p.latLng.latitude,
+          longitude: p.latLng.longitude,
+          timestamp: p.timestamp,
+        ),
+      ]);
+      prev = p;
+    }
+    return sum;
+  }
+
+  String _formatTrackPeriodRange(DateTime fromUtc, DateTime toUtc) {
+    String fmt(DateTime x) {
+      final l = x.toLocal();
+      return '${l.day.toString().padLeft(2, '0')}.${l.month.toString().padLeft(2, '0')} '
+          '${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
+    }
+
+    final a = fromUtc.toLocal();
+    final b = toUtc.toLocal();
+    if (a.year == b.year && a.month == b.month && a.day == b.day) {
+      return '${fmt(a)} — ${b.hour.toString().padLeft(2, '0')}:${b.minute.toString().padLeft(2, '0')}';
+    }
+    return '${fmt(a)} — ${fmt(b)}';
+  }
+
+  /// Тайлы (tile layer) для выбранного провайдера.
+  /// Ожидается, что все провайдеры используют WebMercator (как и OSM).
+  Widget _buildTileLayer(String mapProvider) {
+    if (mapProvider == AppConstants.mapProviderTwoGis) {
+      return TileLayer(
+        urlTemplate:
+            'https://tile{s}.maps.2gis.com/v2/tiles/online_hd/{z}/{x}/{y}.png?key=${AppConstants.twoGisApiKey}',
+        subdomains: const ['0', '1', '2', '3', '4'],
+      );
+    }
+
+    if (mapProvider == AppConstants.mapProviderYandex) {
+      if (AppConstants.yandexTilesApiKey.isEmpty) {
+        // Без ключа Yandex тайлы не будут отдаваться. Фолбэчим на OSM.
+        return TileLayer(
+          urlTemplate: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+          subdomains: const ['a', 'b', 'c'],
+        );
+      }
+
+      return TileLayer(
+        urlTemplate:
+            'https://tiles.api-maps.yandex.ru/v1/tiles/?x={x}&y={y}&z={z}&lang=ru_RU&l=map&apikey=${AppConstants.yandexTilesApiKey}',
+      );
+    }
+
+    // По умолчанию: OSM
+    return TileLayer(
+      urlTemplate: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+      subdomains: const ['a', 'b', 'c'],
+    );
+  }
+
+  static bool _looksLikeImei(String raw) {
+    final s = raw.trim();
+    return RegExp(r'^\d{14,22}$').hasMatch(s);
+  }
+
+  /// Только наша телематика по IMEI: в Cargonomica не ходим (избегаем 404 «не найден»).
+  bool get _useInternalTelemetryOnly =>
+      widget.car.cargonomicaId == null && _looksLikeImei(widget.car.deviceId);
+
+  /// Координаты авто только с нашего сервера (telemetry).
+  Future<void> _showCarLocation({
+    bool zoomIn = true,
+    bool togglePicker = true,
+  }) async {
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    if (auth.isDemoAccount) {
+      final now = DateTime.now().toUtc();
+      await _applySyntheticDemoTrack(
+        rangeFrom: now.subtract(const Duration(hours: 2)),
+        rangeTo: now,
+      );
+      return;
+    }
+    if (auth.isFreeTier || !FeatureFlags.carHasTracker(widget.car)) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+            'Местоположение автомобиля доступно после подключения трекера. '
+            'Карта и телематика автомобиля откроются с трекером.',
+          ),
+          action: SnackBarAction(
+            label: 'Подробнее',
+            onPressed: () => TrackerBenefitsScreen.open(context),
+          ),
+          duration: const Duration(seconds: 6),
+        ),
+      );
+      return;
+    }
+    await _loadUserCarsForMap();
+    if (_userCars.length <= 1 || !togglePicker) {
+      final ok = await _tryShowCarLocationViaTelemetry(
+        moveCamera: true,
+        showSnackBarOnError: togglePicker,
+        zoomToCar: zoomIn,
+      );
+      if (!ok && mounted && togglePicker) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Пока нет точек телеметрии на сервере для этой машины'),
+            duration: Duration(seconds: 6),
+          ),
+        );
+      }
+      return;
+    }
+    setState(() {
+      _carsPickerExpanded = !_carsPickerExpanded;
+      if (_carsPickerExpanded) _listExpanded = false;
+    });
+    if (_carsPickerExpanded) {
+      unawaited(_hydrateCarTelemetrySignals());
+      unawaited(_refreshOverlayCarLocations());
+      unawaited(_tryShowCarLocationViaTelemetry(
+        moveCamera: zoomIn,
+        showSnackBarOnError: false,
+        zoomToCar: zoomIn,
+      ));
+    }
+  }
+
+  Future<void> _loadUserCarsForMap() async {
+    try {
+      final api = Provider.of<AuthProvider>(context, listen: false).apiService;
+      final raw = await api.getCars();
+      final cars = raw
+          .whereType<Map>()
+          .map((e) => Car.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+      if (!mounted) return;
+      setState(() {
+        _userCars = cars;
+        _overlayCarLabels
+          ..clear()
+          ..addEntries(
+            cars.map(
+              (c) => MapEntry(
+                c.id,
+                (c.nickname.trim().isNotEmpty
+                        ? c.nickname
+                        : (c.model.trim().isNotEmpty ? c.model : 'Авто ${c.id}'))
+                    .trim(),
+              ),
+            ),
+          );
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _refreshOverlayCarLocations() async {
+    final api = Provider.of<AuthProvider>(context, listen: false).apiService;
+    final ids = _overlayCarIds.where((id) => id != widget.car.id).toList();
+    for (final id in ids) {
+      try {
+        final data = await TelemetrySnapshotService.fetchLocation(
+          api: api,
+          carId: id,
+          ttl: const Duration(seconds: 18),
+        );
+        final lat = (data['latitude'] as num?)?.toDouble();
+        final lon = (data['longitude'] as num?)?.toDouble();
+        if (lat == null || lon == null) continue;
+        if (!mounted) return;
+        setState(() {
+          _overlayCarPoints[id] = latlng.LatLng(lat, lon);
+          _rememberPointTime(id, data['timestamp']);
+        });
+        if (!_mapkitOverlayCarIcons.containsKey(id)) {
+          unawaited(_ensureOverlayCarIcon(id));
+        }
+        _invalidateYandexMapObjectsCache();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _focusMapOnCarId(int carId, {bool zoomIn = true}) async {
+    _mapFocusCarId = carId;
+    if (carId == widget.car.id) {
+      await _tryShowCarLocationViaTelemetry(
+        moveCamera: true,
+        showSnackBarOnError: true,
+        zoomToCar: zoomIn,
+      );
+      return;
+    }
+    var point = _overlayCarPoints[carId];
+    if (point == null) {
+      await _refreshOverlayCarLocations();
+      point = _overlayCarPoints[carId];
+    }
+    if (point == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Нет координат для этой машины')),
+        );
+      }
+      return;
+    }
+    if (zoomIn) {
+      await _focusCameraOnCar(point.latitude, point.longitude);
+    } else {
+      await _moveCameraTo(point.latitude, point.longitude);
+    }
+  }
+
+  latlng.LatLng? _pointForCarId(int carId) {
+    if (carId == widget.car.id) return _carLocationPoint;
+    return _overlayCarPoints[carId];
+  }
+
+  /// Местоположение смартфона
+  void _showAddPlaceDialog({required double lat, required double lon}) {
+    String name = '';
+    String selectedIconId = SavedPlaceIcons.other;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('Новое место'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      autofocus: true,
+                      inputFormatters: [LengthLimitingTextInputFormatter(12)],
+                      decoration: const InputDecoration(
+                        labelText: 'Название',
+                        hintText: 'Дом, работа...',
+                      ),
+                      onChanged: (v) => name = v,
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Иконка',
+                      style: TextStyle(fontWeight: FontWeight.w500),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: SavedPlaceIcons.list.map<Widget>((e) {
+                        final id = e['id']!;
+                        final isSelected = selectedIconId == id;
+                        return ChoiceChip(
+                          label: Icon(SavedPlaceIcons.iconData(id), size: 22),
+                          selected: isSelected,
+                          onSelected: (_) =>
+                              setDialogState(() => selectedIconId = id),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Отмена'),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    final n = _normalizePlaceName(name);
+                    if (n.isEmpty) return;
+                    final place = SavedPlace(
+                      id: 'place_${DateTime.now().millisecondsSinceEpoch}',
+                      name: n,
+                      latitude: lat,
+                      longitude: lon,
+                      iconId: selectedIconId,
+                    );
+                    ym.BitmapDescriptor? yandexIcon;
+                    final addDpr = MediaQuery.devicePixelRatioOf(ctx);
+                    try {
+                      yandexIcon = await _savedPlaceSquareYandexIcon(
+                        place: place,
+                        pixelRatio: addDpr,
+                      );
+                    } catch (_) {}
+                    if (!mounted) return;
+                    setState(() {
+                      _savedPlaces = [..._savedPlaces, place];
+                      if (yandexIcon != null) {
+                        _mapkitIconCache[_savedPlaceYandexCacheKey(
+                              place.id,
+                              addDpr,
+                            )] =
+                            yandexIcon!;
+                      }
+                    });
+                    await _saveSavedPlaces();
+                    Navigator.of(ctx).pop();
+                    // Центрируем карту на новом объекте (раньше preserve возвращал старую камеру — казалось «уезжание вниз»).
+                    if (mounted) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (!mounted) return;
+                        unawaited(_moveCameraTo(lat, lon, zoom: 15));
+                      });
+                    }
+                  },
+                  child: const Text('Сохранить'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  /// Снимок телематики для панели карты и виджета (обновляется периодически, пока панель открыта).
+
+
+  /// Показать окно телематики по тапу на иконку авто
+
+
+
+  /// Безопасный разбор номера входа (JSON может отдать double).
+
+
+
+
+  DateTime? _parseTelemetryTimestampAsUtc(String raw) =>
+      TelemetryTimeUtils.parseUtc(raw);
+
+
+  /// Фолбэк, если `ignition` в ответе API пустой, а в `inputs` уже есть in0.. / mask (Galileosky).
+
+  /// Человекочитаемое значение датчика (в т.ч. маска DTM `pin` как число для зажигания).
+
+  /// Данные внутренней телематики (Galileosky/DTM) -> содержимое панели.
+
+  /// Данные Cargonomica -> содержимое панели (с датчиками/координатами).
+  List<Widget> _buildTelematicsPanelWidgets(Map<String, dynamic> data) {
+    final last =
+        (data['last_message'] ?? data['lastMessage'])
+            as Map<String, dynamic>? ??
+        {};
+    final dailyStats =
+        (data['daily_stats'] ?? data['dailyStats']) as Map<String, dynamic>? ??
+        {};
+    final coords =
+        (last['Coordinates'] ?? last['coordinates']) as Map<String, dynamic>? ??
+        {};
+    final sensors =
+        (data['sensors'] ?? data['Sensors']) as List<dynamic>? ?? const [];
+
+    final widgets = <Widget>[];
+    widgets.add(
+      const Text(
+        'Данные телематики',
+        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+      ),
+    );
+    widgets.add(const SizedBox(height: 6));
+    widgets.addAll(_buildSensorRows(last, coords));
+
+    if (sensors.isNotEmpty) {
+      widgets.add(const SizedBox(height: 8));
+      widgets.add(
+        const Text(
+          'Датчики',
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+      );
+      widgets.add(const SizedBox(height: 6));
+      widgets.addAll(_buildSensorsList(sensors));
+    }
+
+    if (dailyStats.isNotEmpty) {
+      widgets.add(const SizedBox(height: 8));
+      widgets.add(
+        const Text(
+          'Статистика за период',
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+      );
+      widgets.add(const SizedBox(height: 6));
+      widgets.addAll(_buildSensorRowsFromMap(dailyStats));
+    }
+
+    return widgets;
+  }
+
+  /// Окно телематики по данным нашей внутренней системы мониторинга (Galileosky/DTM).
+  /// Возвращает true, если есть что показать, и false, если данных нет.
+  bool _showInternalTelemetryBottomSheet(Map<String, dynamic> data) {
+    final timestamp = _telemetryTimestampToString(data['timestamp']);
+    final inputs = (data['inputs'] as Map?) != null
+        ? Map<String, dynamic>.from(data['inputs'] as Map)
+        : <String, dynamic>{};
+    final ignitionBool =
+        _telemetryIgnitionToBool(data['ignition']) ??
+        _telemetryIgnitionFromInputsMap(inputs);
+    final outputs = (data['outputs'] as Map?) != null
+        ? Map<String, dynamic>.from(data['outputs'] as Map)
+        : <String, dynamic>{};
+    final sensors = _parseTelemetrySensorConfigs(data['sensors']);
+
+    final rows = <Widget>[];
+
+    if (timestamp != null && timestamp.isNotEmpty) {
+      rows.add(_infoRow('Время', _formatTelemetryTimeToLocal(timestamp)));
+    }
+    if (ignitionBool != null) {
+      rows.add(_infoRow('Зажигание', ignitionBool ? 'Включено' : 'Выключено'));
+    }
+
+    if (sensors.isNotEmpty) {
+      rows.add(const SizedBox(height: 8));
+      rows.add(
+        const Text(
+          'Датчики',
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+      );
+    }
+    for (final sensor in sensors) {
+      final type = (sensor['sensor_type'] ?? sensor['type'] ?? '').toString();
+      final title = (sensor['title'] ?? '').toString();
+      final inputNum = _parseTelemetryInputNumber(sensor['input_number']);
+      final resolvedValue = sensor['value'];
+      final resolvedUnit = (sensor['unit'] ?? '').toString().trim();
+
+      if (resolvedValue != null) {
+        final label = title.isNotEmpty
+            ? title
+            : (inputNum != null
+                  ? 'IN$inputNum'
+                  : (type.isNotEmpty ? _formatKey(type) : 'Датчик'));
+        rows.add(
+          _infoRow(
+            label,
+            _sensorScalarDisplay(
+              type,
+              resolvedValue,
+              resolvedUnit,
+              title: title,
+            ),
+          ),
+        );
+        continue;
+      }
+
+      if (type.toLowerCase() == 'ignition') {
+        final label = title.isNotEmpty ? title : 'Зажигание';
+        final valueStr = ignitionBool == null
+            ? 'нет данных'
+            : (ignitionBool ? 'Включено' : 'Выключено');
+        rows.add(_infoRow(label, valueStr));
+      } else if (inputNum != null) {
+        final key = 'in$inputNum';
+        final rawVal = inputs[key];
+        final label = title.isNotEmpty ? title : 'IN$inputNum';
+        final valueStr = rawVal == null ? 'нет данных' : rawVal.toString();
+        rows.add(_infoRow(label, valueStr));
+      } else {
+        final label = title.isNotEmpty ? title : 'Датчик';
+        rows.add(
+          _infoRow(label, type.isNotEmpty ? 'тип: $type' : 'нет номера входа'),
+        );
+      }
+    }
+
+    final hasAnyInternalTelemetry =
+        (timestamp != null && timestamp.isNotEmpty) ||
+        ignitionBool != null ||
+        inputs.isNotEmpty ||
+        outputs.isNotEmpty ||
+        sensors.isNotEmpty;
+
+    // Если вообще нет данных внутренней телематики — даём шанс Cargonomica-fallback
+    if (!hasAnyInternalTelemetry) return false;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) {
+        return DraggableScrollableSheet(
+          initialChildSize: 0.3,
+          minChildSize: 0.2,
+          maxChildSize: 0.8,
+          expand: false,
+          builder: (context, scrollController) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: ListView(
+                controller: scrollController,
+                shrinkWrap: true,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.sensors_outlined, size: 22),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${widget.car.getDisplayName()} — датчики',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  ...rows,
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Трек',
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => _loadTrackForPeriod('1h'),
+                          child: const Text('За 1 час'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => _loadTrackForPeriod('24h'),
+                          child: const Text('За сутки'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => _loadTrackForPeriod('7d'),
+                          child: const Text('7 дней'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    return true;
+  }
+
+  /// Открыть внешний картографический сервис (Яндекс / Google) для точки
+  Future<void> _openExternalMap(double lat, double lon, String name) async {
+    final encodedName = Uri.encodeComponent(name);
+    final candidates = <Uri>[
+      // Яндекс.Карты (браузер)
+      Uri.parse('https://yandex.ru/maps/?ll=$lon,$lat&z=15&text=$encodedName'),
+      // Google Maps (браузер)
+      Uri.parse('https://www.google.com/maps/search/?api=1&query=$lat,$lon'),
+    ];
+    for (final uri in candidates) {
+      try {
+        final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+        if (ok) return;
+      } catch (_) {
+        // Пробуем следующий вариант
+      }
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Не удалось открыть внешние карты')),
+    );
+  }
+
+  void _showTelematicsBottomSheet(Map<String, dynamic> data) {
+    final last =
+        (data['last_message'] ?? data['lastMessage'])
+            as Map<String, dynamic>? ??
+        {};
+    final dailyStats =
+        (data['daily_stats'] ?? data['dailyStats']) as Map<String, dynamic>? ??
+        {};
+    final coords =
+        (last['Coordinates'] ?? last['coordinates']) as Map<String, dynamic>? ??
+        {};
+    final sensors =
+        (data['sensors'] ?? data['Sensors']) as List<dynamic>? ?? const [];
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) {
+        return DraggableScrollableSheet(
+          initialChildSize: 0.5,
+          minChildSize: 0.3,
+          maxChildSize: 0.9,
+          expand: false,
+          builder: (context, scrollController) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: ListView(
+                controller: scrollController,
+                shrinkWrap: true,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.directions_car, size: 22),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          widget.car.getDisplayName(),
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Данные телематики',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 6),
+                  ..._buildSensorRows(last, coords),
+                  if (sensors.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Датчики',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    ..._buildSensorsList(sensors),
+                  ],
+                  if (dailyStats.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Статистика за период',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    ..._buildSensorRowsFromMap(dailyStats),
+                  ],
+                  const SizedBox(height: 16),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Трек',
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => _loadTrackForPeriod('1h'),
+                          child: const Text('За 1 час'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => _loadTrackForPeriod('24h'),
+                          child: const Text('За сутки'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => _loadTrackForPeriod('7d'),
+                          child: const Text('7 дней'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  List<Widget> _buildSensorRows(
+    Map<String, dynamic> last,
+    Map<String, dynamic> coords,
+  ) {
+    final rows = <Widget>[];
+    final skipKeys = {'Coordinates', 'coordinates'};
+    for (final e in last.entries) {
+      if (skipKeys.contains(e.key)) continue;
+      final v = e.value;
+      if (v == null) continue;
+      final label = _formatKey(e.key);
+      final valueStr = v.toString();
+      if (label == 'Время') {
+        rows.add(_infoRow(label, _formatTelemetryTimeToLocal(valueStr)));
+      } else {
+        rows.add(_infoRow(label, valueStr));
+      }
+    }
+    if (coords.isNotEmpty) {
+      final lat = coords['Latitude'] ?? coords['latitude'];
+      final lon = coords['Longitude'] ?? coords['longitude'];
+      if (lat != null && lon != null) {
+        rows.add(
+          _infoRow('Координаты', '${lat.toString()}, ${lon.toString()}'),
+        );
+      }
+    }
+    return rows.isEmpty ? [const SizedBox.shrink()] : rows;
+  }
+
+  List<Widget> _buildSensorRowsFromMap(Map<String, dynamic> map) {
+    return map.entries
+        .where((e) => e.value != null)
+        .map((e) => _infoRow(_formatKey(e.key), e.value.toString()))
+        .toList();
+  }
+
+  /// Отображение списка датчиков, пришедших из Cargonomica.
+  /// Ожидается, что каждый элемент — это Map с полями вроде Title / Name и Value / LastValue / Unit.
+  List<Widget> _buildSensorsList(List<dynamic> sensors) {
+    final rows = <Widget>[];
+    for (final s in sensors) {
+      if (s is! Map) continue;
+      final map = Map<String, dynamic>.from(s as Map);
+      final name =
+          (map['Title'] ??
+                  map['Name'] ??
+                  map['SensorName'] ??
+                  map['title'] ??
+                  map['name'] ??
+                  'Датчик')
+              .toString();
+      final rawValue =
+          map['LastValue'] ??
+          map['Value'] ??
+          map['LastMeasurement'] ??
+          map['value'] ??
+          map['last_value'];
+      if (rawValue == null) continue;
+      final unit = (map['Unit'] ?? map['MeasureUnit'] ?? map['unit'] ?? '')
+          .toString();
+      final valueStr = unit.isNotEmpty
+          ? '$rawValue $unit'
+          : rawValue.toString();
+      rows.add(_infoRow(name, valueStr));
+    }
+    return rows.isEmpty ? [const SizedBox.shrink()] : rows;
+  }
+
+  String _formatKey(String key) {
+    final names = {
+      'Address': 'Адрес',
+      'address': 'Адрес',
+      'DateTime': 'Время',
+      'datetime': 'Время',
+      'Speed': 'Скорость',
+      'speed': 'Скорость',
+      'Mileage': 'Пробег',
+      'mileage': 'Пробег',
+      'Temperature': 'Температура',
+      'temperature': 'Температура',
+      'EngineTemp': 'Температура двигателя',
+      'engine_temp': 'Температура двигателя',
+      'Ignition': 'Зажигание',
+      'ignition': 'Зажигание',
+      'Voltage': 'Напряжение',
+      'voltage': 'Напряжение',
+      'latitude': 'Широта',
+      'longitude': 'Долгота',
+    };
+    return names[key] ?? key;
+  }
+
+  Widget _infoRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 110,
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+            ),
+          ),
+          Expanded(child: Text(value, style: const TextStyle(fontSize: 13))),
+        ],
+      ),
+    );
+  }
+
+  void _showEditPlaceDialog(SavedPlace place) {
+    String name = place.name;
+    String selectedIconId = place.iconId;
+    final nameController = TextEditingController(text: place.name);
+    showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('Редактировать место'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      autofocus: true,
+                      controller: nameController,
+                      inputFormatters: [LengthLimitingTextInputFormatter(12)],
+                      decoration: const InputDecoration(labelText: 'Название'),
+                      onChanged: (v) => name = v,
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Иконка',
+                      style: TextStyle(fontWeight: FontWeight.w500),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: SavedPlaceIcons.list.map<Widget>((e) {
+                        final id = e['id']!;
+                        final isSelected = selectedIconId == id;
+                        return ChoiceChip(
+                          label: Icon(SavedPlaceIcons.iconData(id), size: 22),
+                          selected: isSelected,
+                          onSelected: (_) =>
+                              setDialogState(() => selectedIconId = id),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Отмена'),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    final n = _normalizePlaceName(nameController.text);
+                    if (n.isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Введите название места')),
+                      );
+                      return;
+                    }
+                    final updated = SavedPlace(
+                      id: place.id,
+                      name: n,
+                      latitude: place.latitude,
+                      longitude: place.longitude,
+                      iconId: selectedIconId,
+                    );
+                    ym.BitmapDescriptor? yandexIcon;
+                    final editDpr = MediaQuery.devicePixelRatioOf(context);
+                    try {
+                      yandexIcon = await _savedPlaceSquareYandexIcon(
+                        place: updated,
+                        pixelRatio: editDpr,
+                      );
+                    } catch (_) {}
+                    if (!mounted) return;
+                    await _withPreservedYandexCamera(() {
+                      setState(() {
+                        _savedPlaces = _savedPlaces
+                            .map((p) => p.id == place.id ? updated : p)
+                            .toList();
+                        if (yandexIcon != null) {
+                          _mapkitIconCache[_savedPlaceYandexCacheKey(
+                                updated.id,
+                                editDpr,
+                              )] =
+                              yandexIcon!;
+                        }
+                      });
+                    });
+                    await _saveSavedPlaces();
+                    Navigator.of(ctx).pop();
+                  },
+                  child: const Text('Сохранить'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  /// Поиск ближайших объектов через Overpass API (OpenStreetMap): заправки, СТО, парковки.
+  /// Без API-ключа, бесплатно.
+  Future<void> _searchNearby(String query, String label) async {
+    if (_poiSearchLoading) return;
+    setState(() => _poiSearchLoading = true);
+    try {
+      // Стараемся искать именно рядом с пользователем; если не получилось — вокруг центра карты.
+      latlng.LatLng? center = _tripFix();
+      if (center == null) {
+        try {
+          final position = await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.medium,
+            ),
+          );
+          center = latlng.LatLng(position.latitude, position.longitude);
+        } catch (_) {
+          center = _lastMapCenter;
+        }
+      }
+      center ??= const latlng.LatLng(55.751244, 37.618423);
+
+      // Overpass QL: ищем узлы в радиусе 5 км
+      final lat = center.latitude;
+      final lon = center.longitude;
+      final radiusM = 5000;
+      String overpassFilter;
+      if (query.contains('заправ') || query.toLowerCase().contains('fuel')) {
+        overpassFilter = 'node["amenity"~"fuel"](around:$radiusM,$lat,$lon);';
+      } else if (query.contains('СТО') ||
+          query.contains('автосервис') ||
+          query.contains('сервис')) {
+        overpassFilter =
+            'node["shop"="car_repair"](around:$radiusM,$lat,$lon); node["amenity"="car_repair"](around:$radiusM,$lat,$lon);';
+      } else if (query.contains('парков')) {
+        overpassFilter =
+            'node["amenity"="parking"](around:$radiusM,$lat,$lon);';
+      } else {
+        overpassFilter = 'node["amenity"](around:$radiusM,$lat,$lon);';
+      }
+      final overpassQuery =
+          '[out:json][timeout:15];($overpassFilter);out center 25;';
+      // Несколько зеркал Overpass API на случай перегрузки одного из них
+      final hosts = ['overpass-api.de', 'overpass.kumi.systems'];
+      http.Response? r;
+      for (final host in hosts) {
+        try {
+          final uri = Uri.https(host, '/api/interpreter', {
+            'data': overpassQuery,
+          });
+          final resp = await http.get(uri);
+          if (resp.statusCode == 200) {
+            r = resp;
+            break;
+          }
+        } catch (_) {
+          // Переходим к следующему хосту
+        }
+      }
+      if (r == null || r.statusCode != 200) {
+        throw Exception(
+          'Сервисы поиска временно недоступны (${r?.statusCode ?? 0})',
+        );
+      }
+      final data = jsonDecode(r.body) as Map<String, dynamic>;
+      final elements = (data['elements'] as List?) ?? [];
+      if (!mounted) return;
+      final list = <_PoiResult>[];
+      for (final e in elements) {
+        if (e is! Map<String, dynamic>) continue;
+        final latVal = e['lat'];
+        final lonVal = e['lon'];
+        if (latVal == null || lonVal == null) continue;
+        final tags = e['tags'] as Map<String, dynamic>?;
+        final name = (tags?['name'] ?? tags?['brand'] ?? label).toString();
+        list.add(
+          _PoiResult(
+            point: latlng.LatLng(
+              (latVal as num).toDouble(),
+              (lonVal as num).toDouble(),
+            ),
+            name: name.isNotEmpty ? name : label,
+          ),
+        );
+      }
+      setState(() {
+        _poiResults = list;
+        _poiSearchLoading = false;
+      });
+      if (list.isEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Рядом не найдено: $label')));
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Найдено: ${list.length} $label')),
+        );
+        _fitCameraToPoiIfNeeded(list);
+        _showPoiList(label, list);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _poiSearchLoading = false;
+          _poiResults = [];
+        });
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Ошибка поиска: $e')));
+      }
+    }
+  }
+
+  /// Открыть внешнее навигационное приложение с готовым поисковым запросом
+  /// (например, «СТО рядом», «АЗС рядом»).
+  Future<void> _openExternalSearch(String query, String label) async {
+    final encoded = Uri.encodeComponent(query);
+
+    // Попробуем Яндекс.Карты (браузер/приложение), затем Google Maps.
+    final candidates = <Uri>[
+      Uri.parse('yandexnavi://search?text=$encoded'),
+      Uri.parse('yandexmaps://maps.yandex.ru/?text=$encoded'),
+      Uri.parse('https://yandex.ru/maps/?text=$encoded'),
+      Uri.parse('https://www.google.com/maps/search/?api=1&query=$encoded'),
+    ];
+
+    for (final uri in candidates) {
+      try {
+        final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+        if (ok) return;
+      } catch (_) {
+        // продолжаем к следующему варианту
+      }
+    }
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Не удалось открыть внешние карты для поиска «$label»'),
+      ),
+    );
+  }
+
+  void _showPoiList(String label, List<_PoiResult> list) {
+    if (list.isEmpty) return;
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$label рядом',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: list.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      final r = list[index];
+                      return ListTile(
+                        leading: const Icon(Icons.place_outlined),
+                        title: Text(r.name),
+                        onTap: () {
+                          Navigator.of(ctx).pop();
+                          _openExternalMap(
+                            r.point.latitude,
+                            r.point.longitude,
+                            r.name,
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _fitCameraToLatLngPoints(List<latlng.LatLng> points) async {
+    if (points.isEmpty) return;
+    if (points.length == 1) {
+      await _moveCameraTo(
+        points.first.latitude,
+        points.first.longitude,
+        zoom: 15,
+        animate: true,
+      );
+      return;
+    }
+    final bounds = LatLngBounds.fromPoints(points);
+    final latSpan = (bounds.north - bounds.south).abs();
+    final lonSpan = (bounds.east - bounds.west).abs();
+    if (latSpan < 0.00001 && lonSpan < 0.00001) {
+      await _moveCameraTo(
+        points.first.latitude,
+        points.first.longitude,
+        zoom: 16,
+        animate: true,
+      );
+      return;
+    }
+    final centerLat = (bounds.north + bounds.south) / 2;
+    final centerLon = (bounds.east + bounds.west) / 2;
+    final span = latSpan > lonSpan ? latSpan : lonSpan;
+    var zoom = 14.0;
+    if (span > 2) {
+      zoom = 7;
+    } else if (span > 0.5) {
+      zoom = 10;
+    } else if (span > 0.08) {
+      zoom = 12;
+    } else if (span > 0.02) {
+      zoom = 13;
+    }
+    final currentMapProvider = context.read<MapProviderSettings>().mapProvider;
+    if (currentMapProvider == AppConstants.mapProviderYandex) {
+      await _moveCameraTo(centerLat, centerLon, zoom: zoom, animate: true);
+      return;
+    }
+    _runWhenFlutterMapReady(() {
+      _mapController.fitCamera(
+        CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.all(32)),
+      );
+    });
+  }
+
+  Future<void> _fitCameraToPoiIfNeeded(List<_PoiResult> list) async {
+    if (list.isEmpty) return;
+    double minLat = list.first.point.latitude;
+    double maxLat = minLat;
+    double minLon = list.first.point.longitude;
+    double maxLon = minLon;
+    for (final r in list) {
+      if (r.point.latitude < minLat) minLat = r.point.latitude;
+      if (r.point.latitude > maxLat) maxLat = r.point.latitude;
+      if (r.point.longitude < minLon) minLon = r.point.longitude;
+      if (r.point.longitude > maxLon) maxLon = r.point.longitude;
+    }
+    final padding = 0.01;
+    _runWhenFlutterMapReady(() {
+      _mapController.fitCamera(
+        CameraFit.bounds(
+          bounds: LatLngBounds(
+            latlng.LatLng(minLat - padding, minLon - padding),
+            latlng.LatLng(maxLat + padding, maxLon + padding),
+          ),
+          padding: const EdgeInsets.all(24),
+        ),
+      );
+    });
+  }
+
+  Future<void> _deletePlace(SavedPlace place) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Удалить место?'),
+        content: Text('«${place.name}» будет удалено с карты.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      await _withPreservedYandexCamera(
+        () => setState(
+          () => _savedPlaces = _savedPlaces
+              .where((p) => p.id != place.id)
+              .toList(),
+        ),
+      );
+      await _saveSavedPlaces();
+    }
+  }
+
+  bool get _isYandexMapProvider =>
+      context.read<MapProviderSettings>().mapProvider ==
+      AppConstants.mapProviderYandex;
+
+  bool get _isMyLocationVisible =>
+      _isYandexMapProvider ? _myLocationLayerVisible : _myLocationPoint != null;
+
+  Future<bool> _ensureLocationPermission() async {
+    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    if (!serviceEnabled) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Включите геолокацию в настройках устройства'),
+          ),
+        );
+      }
+      return false;
+    }
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+    }
+    if (permission == LocationPermission.denied ||
+        permission == LocationPermission.deniedForever) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Доступ к геолокации запрещён')),
+        );
+      }
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _hideMyLocationOnYandex() async {
+    _myLocationRequestGen++;
+    try {
+      await _yandexController?.toggleUserLayer(visible: false);
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _myLocationLayerVisible = false;
+      _myLocationPoint = null;
+      _walkToCarPoints = const [];
+    });
+    _invalidateYandexMapObjectsCache();
+  }
+
+  Future<ym.UserLocationView> _onYandexUserLocationAdded(
+    ym.UserLocationView view,
+  ) async {
+    final icon = _mapkitMyLocationIcon;
+    if (icon == null) return view;
+    return view.copyWith(
+      pin: view.pin.copyWith(
+        opacity: 0,
+        icon: ym.PlacemarkIcon.single(
+          ym.PlacemarkIconStyle(
+            image: icon,
+            scale: _kYandexMeScale,
+            anchor: const Offset(0.5, 0),
+          ),
+        ),
+      ),
+      arrow: view.arrow.copyWith(opacity: 0, isVisible: false),
+      accuracyCircle: view.accuracyCircle.copyWith(
+        isVisible: false,
+        fillColor: const Color(0x00000000),
+        strokeColor: const Color(0x00000000),
+        strokeWidth: 0,
+      ),
+    );
+  }
+
+  Future<void> _showMyLocationOnYandex() async {
+    if (_myLocationBusy) return;
+    final requestGen = ++_myLocationRequestGen;
+    _myLocationBusy = true;
+    try {
+      if (!await _ensureLocationPermission()) return;
+      final trip = _tripFix();
+      if (trip != null) {
+        if (!mounted || requestGen != _myLocationRequestGen) return;
+        setState(() => _myLocationPoint = trip);
+        await _moveCameraTo(trip.latitude, trip.longitude, zoom: 15);
+        return;
+      }
+      final controller = _yandexController;
+      if (controller == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Подождите, карта ещё загружается')),
+          );
+        }
+        return;
+      }
+      if (_mapkitMyLocationIcon == null) {
+        await _prepareMapkitIcons();
+      }
+      await controller.toggleUserLayer(visible: true, autoZoomEnabled: false);
+      if (!mounted || requestGen != _myLocationRequestGen) {
+        await controller.toggleUserLayer(visible: false);
+        return;
+      }
+      ym.CameraPosition? userCam;
+      for (var attempt = 0; attempt < 6; attempt++) {
+        if (requestGen != _myLocationRequestGen) {
+          await controller.toggleUserLayer(visible: false);
+          return;
+        }
+        userCam = await controller.getUserCameraPosition();
+        if (userCam != null) break;
+        await Future<void>.delayed(Duration(milliseconds: 350 * (attempt + 1)));
+      }
+      if (requestGen != _myLocationRequestGen) {
+        await controller.toggleUserLayer(visible: false);
+        return;
+      }
+      if (userCam != null) {
+        await _moveCameraTo(
+          userCam.target.latitude,
+          userCam.target.longitude,
+          zoom: 15,
+        );
+      }
+      if (!mounted || requestGen != _myLocationRequestGen) {
+        await controller.toggleUserLayer(visible: false);
+        return;
+      }
+      setState(() {
+        _myLocationLayerVisible = true;
+        if (userCam != null) {
+          _myLocationPoint = latlng.LatLng(
+            userCam.target.latitude,
+            userCam.target.longitude,
+          );
+        }
+      });
+    } catch (_) {
+      await _yandexController?.toggleUserLayer(visible: false);
+      if (mounted && requestGen == _myLocationRequestGen) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Не удалось определить местоположение'),
+          ),
+        );
+      }
+    } finally {
+      _myLocationBusy = false;
+    }
+  }
+
+  Future<void> _hideMyLocationOnFlutterMap() async {
+    setState(() {
+      _myLocationPoint = null;
+      _walkToCarPoints = const [];
+    });
+    await _saveMapState();
+  }
+
+  Future<void> _showMyLocationOnFlutterMap() async {
+    if (_myLocationBusy) return;
+    final requestGen = ++_myLocationRequestGen;
+    _myLocationBusy = true;
+    try {
+      if (!await _ensureLocationPermission()) return;
+      final trip = _tripFix();
+      if (trip != null) {
+        if (!mounted || requestGen != _myLocationRequestGen) return;
+        setState(() => _myLocationPoint = trip);
+        await _saveMapState();
+        await _moveCameraTo(trip.latitude, trip.longitude);
+        return;
+      }
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.medium,
+        ),
+      );
+      if (!mounted || requestGen != _myLocationRequestGen) return;
+      setState(() {
+        _myLocationPoint =
+            latlng.LatLng(position.latitude, position.longitude);
+      });
+      await _saveMapState();
+      await _moveCameraTo(position.latitude, position.longitude);
+    } catch (_) {
+      if (mounted && requestGen == _myLocationRequestGen) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Не удалось определить местоположение'),
+          ),
+        );
+      }
+    } finally {
+      _myLocationBusy = false;
+    }
+  }
+
+  Future<void> _showMyLocation() async {
+    final show3d = context.read<MapProviderSettings>().show3d;
+    if (show3d) {
+      await _showMyLocationIn3d();
+      return;
+    }
+    if (_isYandexMapProvider) {
+      if (_myLocationLayerVisible) {
+        await _hideMyLocationOnYandex();
+      } else {
+        await _showMyLocationOnYandex();
+      }
+      return;
+    }
+    if (_myLocationPoint != null) {
+      await _hideMyLocationOnFlutterMap();
+      return;
+    }
+    await _showMyLocationOnFlutterMap();
+  }
+
+  /// В 3D кнопка «я» фокусирует камеру на телефоне и держит его,
+  /// пока пользователь сам не нажмёт «авто» / «К машине».
+  Future<void> _showMyLocationIn3d() async {
+    if (_myLocationBusy) return;
+    _myLocationBusy = true;
+    try {
+      if (!await _ensureLocationPermission()) return;
+      final prefs = await SharedPreferences.getInstance();
+      await VehiclePositionSettings.instance.setMode(
+        prefs,
+        PositionMode.phone,
+      );
+      GeoFix? seeded = PhoneFixSource.instance.fix;
+      if (seeded == null) {
+        try {
+          final trip = _tripFix();
+          if (trip != null) {
+            seeded = GeoFix(
+              lat: trip.latitude,
+              lon: trip.longitude,
+              at: DateTime.now().toUtc(),
+              source: PositionSourceKind.phone,
+            );
+          } else {
+            final pos = await Geolocator.getCurrentPosition(
+              locationSettings: const LocationSettings(
+                accuracy: LocationAccuracy.high,
+              ),
+            );
+            seeded = GeoFix(
+              lat: pos.latitude,
+              lon: pos.longitude,
+              at: pos.timestamp.toUtc(),
+              source: PositionSourceKind.phone,
+              accuracyM: pos.accuracy,
+              speedMps: pos.speed < 0 ? 0 : pos.speed,
+              courseDeg: pos.heading >= 0 ? pos.heading : null,
+            );
+          }
+        } catch (_) {}
+      }
+      if (seeded != null) {
+        PhoneFixSource.instance.seed(seeded);
+      }
+      if (!mounted) return;
+      setState(() {
+        _follow3dTarget = 'phone';
+        if (seeded != null) {
+          _myLocationPoint = latlng.LatLng(seeded!.lat, seeded.lon);
+        }
+        _follow3d = true;
+        _follow3dEpoch++;
+        _navChromeReady = true;
+      });
+      _syncPhoneFixWant();
+    } finally {
+      _myLocationBusy = false;
+    }
+  }
+
+  Future<void> _onMyLocationMarkerTap() async {
+    var me = _myLocationPoint ?? _tripFix();
+    if (me == null) {
+      try {
+        final pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.medium,
+          ),
+        );
+        me = latlng.LatLng(pos.latitude, pos.longitude);
+        if (mounted) setState(() => _myLocationPoint = me);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    if (me == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось определить ваши координаты')),
+      );
+      return;
+    }
+
+    final auth = context.read<AuthProvider>();
+    final name = (_userMapLabel.trim().isNotEmpty && _userMapLabel.trim() != 'Я')
+        ? _userMapLabel.trim()
+        : ((auth.userFullName ?? '').trim().isNotEmpty
+            ? auth.userFullName!.trim()
+            : 'Я');
+    final car = _carLocationPoint;
+    final distKm = car == null ? null : _haversineKmLatLng(me, car);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  name,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Координаты: ${me!.latitude.toStringAsFixed(6)}, '
+                  '${me.longitude.toStringAsFixed(6)}',
+                  style: TextStyle(color: HubTheme.mutedTextOf(context), fontSize: 13),
+                ),
+                if (distKm != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'До машины ≈ ${DistanceFormat.of(context).mileage(distKm, decimals: 2)}',
+                    style: TextStyle(color: HubTheme.mutedTextOf(context), fontSize: 13),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    await _pickWalkRouteDestination(from: me!);
+                  },
+                  icon: const Icon(Icons.directions_walk),
+                  label: const Text('Построить маршрут до машины'),
+                ),
+                if (_carLocationPoint == null && _overlayCarPoints.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      'Координаты автомобиля пока неизвестны',
+                      style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _pickWalkRouteDestination({required latlng.LatLng from}) async {
+    final options = <({int id, String label, latlng.LatLng point})>[];
+    if (_carLocationPoint != null) {
+      options.add((
+        id: widget.car.id,
+        label: widget.car.nickname.trim().isNotEmpty
+            ? widget.car.nickname
+            : 'Текущая',
+        point: _carLocationPoint!,
+      ));
+    }
+    for (final e in _overlayCarPoints.entries) {
+      if (e.key == widget.car.id) continue;
+      options.add((
+        id: e.key,
+        label: _overlayCarLabels[e.key] ?? 'Авто ${e.key}',
+        point: e.value,
+      ));
+    }
+    if (options.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Нет координат автомобиля')),
+        );
+      }
+      return;
+    }
+    if (options.length == 1) {
+      await _buildWalkRouteToCar(from: from, to: options.first.point);
+      return;
+    }
+    final chosen = await showModalBottomSheet<latlng.LatLng>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const ListTile(
+              title: Text(
+                'Маршрут до какой машины?',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+            for (final o in options)
+              ListTile(
+                leading: const Icon(Icons.directions_car_rounded),
+                title: Text(o.label),
+                onTap: () => Navigator.pop(ctx, o.point),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null) return;
+    await _buildWalkRouteToCar(from: from, to: chosen);
+  }
+
+  Future<void> _buildWalkRouteToCar({
+    required latlng.LatLng from,
+    latlng.LatLng? to,
+  }) async {
+    final car = to ?? _carLocationPoint;
+    if (car == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Нет координат автомобиля')),
+        );
+      }
+      return;
+    }
+    if (_walkToCarBusy) return;
+    _walkToCarBusy = true;
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Строю пешеходный маршрут…')),
+      );
+    }
+    try {
+      final trip = _tripFix();
+      var origin = trip ?? from;
+      if (trip == null) {
+        try {
+          final pos = await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.medium,
+            ),
+          );
+          origin = latlng.LatLng(pos.latitude, pos.longitude);
+        } catch (_) {}
+      }
+
+      final pts = await PedestrianRouteService.fetchOsrmFoot(
+        from: origin,
+        to: car,
+      );
+      if (!mounted) return;
+      if (pts != null && pts.length >= 2) {
+        setState(() {
+          _myLocationPoint = origin;
+          _walkToCarPoints = pts;
+        });
+        _invalidateYandexMapObjectsCache();
+        await _moveCameraTo(
+          (origin.latitude + car.latitude) / 2,
+          (origin.longitude + car.longitude) / 2,
+          zoom: 15,
+        );
+        return;
+      }
+
+      final opened = await PedestrianRouteService.openExternalWalking(
+        from: origin,
+        to: car,
+      );
+      if (!mounted) return;
+      if (!opened) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Не удалось построить маршрут. Откройте Яндекс Навигатор вручную.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      _walkToCarBusy = false;
+    }
+  }
+
+  /// Круглая кнопка как голосовой вызов: белый фон, тонкий красный контур.
+  Widget _mapControlCircleFab({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+    bool active = false,
+    bool locked = false,
+    Widget? child,
+  }) {
+    Widget fab = OutlineCircleButton(
+      size: _kMapControlFabSize,
+      active: active,
+      tooltip: locked ? 'Доступно с трекером' : tooltip,
+      onTap: locked ? () => FreeTierLock.showLockedHint(context) : onTap,
+      child: child ?? Icon(icon, color: HubTheme.primary, size: 24),
+    );
+    if (locked) {
+      fab = Opacity(opacity: FreeTierLock.lockedOpacity, child: fab);
+    }
+    return fab;
+  }
+
+  void _toggleMyObjectsPanel() {
+    setState(() {
+      _listExpanded = !_listExpanded;
+      if (_listExpanded) _carsPickerExpanded = false;
+    });
+  }
+
+  Widget _buildCarsPickerPanel() {
+    final cars = _userCars.isNotEmpty ? _userCars : [widget.car];
+    return Material(
+      elevation: 3,
+      shadowColor: Colors.black26,
+      color: Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 168),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 0, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Авто на карте',
+                      style: tabActionPanelTitleStyle(context).copyWith(fontSize: 14),
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 36, minHeight: 32),
+                    icon: const Icon(Icons.close, size: 20),
+                    onPressed: () => setState(() => _carsPickerExpanded = false),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                padding: const EdgeInsets.only(bottom: 4),
+                itemCount: cars.length,
+                itemBuilder: (context, index) {
+                  final car = cars[index];
+                  final selected = car.id == widget.car.id ||
+                      _overlayCarIds.contains(car.id);
+                  final name = (car.nickname.trim().isNotEmpty
+                          ? car.nickname
+                          : car.model)
+                      .trim();
+                  final online = _carTelemetryFresh(car.id);
+                  return InkWell(
+                    onTap: () => unawaited(_focusMapOnCarId(car.id)),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.sensors,
+                            size: 18,
+                            color: online ? Colors.green.shade600 : Colors.red.shade600,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              name,
+                              textAlign: TextAlign.right,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13,
+                                height: 1.15,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          SizedBox(
+                            width: 28,
+                            height: 28,
+                            child: Checkbox(
+                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              visualDensity: VisualDensity.compact,
+                              value: selected,
+                              onChanged: car.id == widget.car.id
+                                  ? null
+                                  : (v) {
+                                      setState(() {
+                                        if (v == true) {
+                                          _overlayCarIds.add(car.id);
+                                        } else {
+                                          _overlayCarIds.remove(car.id);
+                                          _overlayCarPoints.remove(car.id);
+                                          _mapkitOverlayCarIcons.remove(car.id);
+                                        }
+                                      });
+                                      _invalidateYandexMapObjectsCache();
+                                      if (v == true) {
+                                        unawaited(_ensureOverlayCarIcon(car.id));
+                                        unawaited(_refreshOverlayCarLocations());
+                                      }
+                                    },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Зелёный сигнал: точка трекера не старше [TelemetryLink.freshFor].
+  bool _carTelemetryFresh(int carId) {
+    return TelemetryLink.classify(
+          _carTelemetryAt[carId],
+          now: DateTime.now(),
+        ) ==
+        TelemetryLinkKind.fresh;
+  }
+
+  void _markCarTelemetry(int carId) {
+    _carTelemetryAt[carId] = DateTime.now();
+  }
+
+  void _rememberPointTime(int carId, dynamic raw) {
+    final at = TelemetryTimeUtils.parseUtc(raw);
+    if (at == null) return;
+    _carTelemetryAt[carId] = at;
+    unawaited(
+      SharedPreferences.getInstance().then(
+        (prefs) => prefs.setString(
+          'car_${carId}_last_telemetry_ts',
+          at.toUtc().toIso8601String(),
+        ),
+      ),
+    );
+  }
+
+  Widget _telemetryLinkChip() {
+    final at = _carTelemetryAt[widget.car.id];
+    final now = DateTime.now();
+    final kind = TelemetryLink.classify(at, now: now);
+    final label = TelemetryLink.mapLabel(kind: kind, pointAt: at, now: now);
+    final color = switch (kind) {
+      TelemetryLinkKind.fresh => const Color(0xFF2E7D32),
+      TelemetryLinkKind.quiet => const Color(0xFFE65100),
+      TelemetryLinkKind.unknown => const Color(0xFF616161),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withValues(alpha: 0.45)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _hydrateCarTelemetrySignals() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cars = _userCars.isNotEmpty ? _userCars : [widget.car];
+      var changed = false;
+      for (final car in cars) {
+        final raw = prefs.getString('car_${car.id}_last_telemetry_ts');
+        final ts = raw != null ? DateTime.tryParse(raw) : null;
+        if (ts == null) continue;
+        final prev = _carTelemetryAt[car.id];
+        if (prev == null || ts.isAfter(prev)) {
+          _carTelemetryAt[car.id] = ts;
+          changed = true;
+        }
+      }
+      if (changed && mounted) setState(() {});
+    } catch (_) {}
+  }
+
+  /// Ряд кнопок у края карты. Сверху вниз: 3D, авто, я, маршруты, трек, мои, общие, SOS.
+  Widget _buildMapControlFabRow({required bool edgeOnRight}) {
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    final mapSettings = context.watch<MapProviderSettings>();
+    final trackerLocked = auth.isFreeTier;
+    final myId = auth.userId;
+    final hasMySos = myId != null &&
+        _activeSosAlerts.any((a) => a.requesterUserId == myId && a.isActive);
+    final sosFab = _mapControlCircleFab(
+      icon: Icons.sos,
+      tooltip: hasMySos ? 'Ваш SOS активен' : 'SOS — запрос помощи',
+      onTap: () => unawaited(_onSosFabTap()),
+      active: hasMySos,
+      locked: trackerLocked,
+    );
+    final sharedFab = _mapControlCircleFab(
+      icon: Icons.groups_outlined,
+      tooltip: _communityLayerVisible
+          ? 'Скрыть общие объекты'
+          : 'Общие объекты',
+      onTap: () => unawaited(_toggleCommunityLayer()),
+      active: _communityLayerVisible,
+      locked: trackerLocked,
+    );
+    final myObjectsFab = _mapControlCircleFab(
+      icon: Icons.bookmark_border,
+      tooltip: _listExpanded ? 'Скрыть мои объекты' : 'Мои объекты',
+      onTap: _toggleMyObjectsPanel,
+      active: _listExpanded,
+      locked: trackerLocked,
+    );
+    final trackFab = _mapControlCircleFab(
+      icon: Icons.timeline_outlined,
+      tooltip: 'Построить трек',
+      onTap: () => unawaited(_openTrackBuildPanelFromFab()),
+      active: _telemetryPanelVisible,
+      locked: trackerLocked,
+    );
+    final routesFab = _mapControlCircleFab(
+      icon: Icons.signpost_outlined,
+      tooltip: 'Маршруты',
+      onTap: () => unawaited(_openRoutesMenu()),
+      locked: false,
+    );
+    final show3d = mapSettings.show3d;
+    final phoneFocus = show3d && _follow3dTarget == 'phone';
+    final meFab = _mapControlCircleFab(
+      icon: Icons.person_pin_circle_outlined,
+      tooltip: show3d
+          ? 'Моё местоположение'
+          : (_isMyLocationVisible
+              ? 'Скрыть моё местоположение'
+              : 'Моё местоположение'),
+      onTap: () => unawaited(_showMyLocation()),
+      active: show3d ? phoneFocus : _isMyLocationVisible,
+      locked: false,
+    );
+    final carFab = _mapControlCircleFab(
+      icon: Icons.directions_car_outlined,
+      tooltip: 'Авто на карте',
+      onTap: _showCarLocation,
+      active: _carsPickerExpanded,
+      locked: trackerLocked,
+    );
+    final view3dFab = _mapControlCircleFab(
+      icon: Icons.threed_rotation,
+      tooltip: mapSettings.show3d ? 'Обычная карта' : '3D-вид',
+      active: mapSettings.show3d,
+      locked: false,
+      onTap: () {
+        final next = !mapSettings.show3d;
+        mapSettings.setShow3d(next);
+        if (next) setState(() => _follow3d = true);
+        _syncPhoneFixWant();
+      },
+      child: Text(
+        '3D',
+        style: TextStyle(
+          color: HubTheme.primary,
+          fontWeight: FontWeight.w800,
+          fontSize: 15,
+        ),
+      ),
+    );
+
+    final musicFab = _mapControlCircleFab(
+      icon: Icons.music_note_rounded,
+      tooltip: _musicUiVisible ? 'Скрыть и остановить' : 'Плеер',
+      onTap: () => unawaited(_onMusicFabTap()),
+      active: _musicUiVisible,
+      locked: false,
+    );
+
+    // «К машине» — в правом нижнем углу панели маршрута; в колонке FABs не дублируем.
+    final verticalFabs = [
+      view3dFab,
+      carFab,
+      meFab,
+      musicFab,
+      routesFab,
+      trackFab,
+      myObjectsFab,
+      sharedFab,
+      sosFab,
+    ];
+    const gap = SizedBox(height: 6);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxH = constraints.maxHeight.isFinite
+            ? constraints.maxHeight
+            : MediaQuery.sizeOf(context).height * 0.55;
+        return FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: edgeOnRight ? Alignment.bottomRight : Alignment.bottomLeft,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxH),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: edgeOnRight
+                  ? CrossAxisAlignment.end
+                  : CrossAxisAlignment.start,
+              children: [
+                for (var i = 0; i < verticalFabs.length; i++) ...[
+                  if (i > 0) gap,
+                  verticalFabs[i],
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  static const int _kMapFabCount = 9;
+  static const double _kMapFabGap = 6;
+
+  Future<void> _maybeOfferMusicAfterRoute() async {
+    final now = DateTime.now();
+    final last = _lastMusicOfferAt;
+    if (last != null && now.difference(last) < const Duration(minutes: 8)) {
+      return;
+    }
+    await NowPlayingMediaService.instance.refresh();
+    final snap = NowPlayingMediaService.instance.snapshot;
+    if (snap.playing || snap.hasTrack) return;
+    _lastMusicOfferAt = now;
+    await _speakNav(NavigationVoice.musicOfferSpeech(widget.car.nickname));
+  }
+
+  int get _mapFabCountVisible => _kMapFabCount;
+
+  double get _mapFabColumnHeight {
+    final n = _mapFabCountVisible;
+    return _kMapControlFabSize * n + _kMapFabGap * (n - 1);
+  }
+
+  /// Базовый зазор над краем; к нему всегда добавляется viewPadding.bottom
+  /// (кнопки Android / жест-бар), иначе FABs уезжают под системную навигацию.
+  static const double _kMapFabBottomInset = 16;
+  static const double _kMapPlacesPanelGap = 10;
+
+  double _mapFabBottom(BuildContext context) =>
+      _kMapFabBottomInset + MediaQuery.viewPaddingOf(context).bottom;
+
+  Widget _buildMapPlacesPanelOverlay({
+    required bool fabOnRight,
+    required double maxWidth,
+    required double maxHeight,
+  }) {
+    final panelWidth = maxWidth; // как список «Авто на карте»: full width − insets
+    return Align(
+      alignment: fabOnRight ? Alignment.bottomRight : Alignment.bottomLeft,
+      child: SizedBox(
+        width: panelWidth,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: SingleChildScrollView(
+            child: _buildMapPlacesListPanel(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final mapSettings = context.watch<MapProviderSettings>();
+        if (!FeatureFlags.showIncompleteFeatures(context) &&
+            mapSettings.mapProvider != AppConstants.mapProviderYandex) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            mapSettings.setMapProvider(AppConstants.mapProviderYandex);
+          });
+        }
+        final currentMapProvider = mapSettings.mapProvider;
+        final fabOnRight = mapSettings.mapCarMeFabOnRight;
+        final auth = context.watch<AuthProvider>();
+        final freeMapLocked = auth.isFreeTier;
+        final fabBottom = _mapFabBottom(context);
+        // Тонкий композер как на главной (~56 с системным inset уже в fabBottom).
+        const composerReserve = 56.0;
+        final mapFabReserve = fabBottom +
+            composerReserve +
+            (_mapToolsExpanded ? _mapFabColumnHeight + _kMapPlacesPanelGap : 8);
+        final hideMapFabs = _telemetryPanelVisible ||
+            _listExpanded ||
+            _carsPickerExpanded ||
+            !_mapToolsExpanded;
+        final overlayPanelBottom = (_listExpanded || _carsPickerExpanded)
+            ? fabBottom + composerReserve + _kMapPlacesPanelGap
+            : mapFabReserve;
+        final hasTrackBar =
+            _trackSummaryPeriodText != null &&
+            _trackSummaryPeriodText!.trim().isNotEmpty;
+        final topChrome = MediaQuery.paddingOf(context).top + 72;
+        final placesPanelMaxHeight = (constraints.maxHeight -
+                topChrome -
+                overlayPanelBottom -
+                (hasTrackBar && !_listExpanded && !_carsPickerExpanded
+                    ? 108.0
+                    : 0))
+            .clamp(160.0, 420.0);
+        final telemetryPanelMaxHeight =
+            (constraints.maxHeight - topChrome - 24).clamp(280.0, 520.0);
+        final carOffset = currentMapProvider == AppConstants.mapProviderYandex
+            ? null
+            : (_carLocationPoint != null
+                  ? _latLngToScreenOffset(_carLocationPoint!)
+                  : null);
+
+        const defaultPanelTop = 96.0;
+        const yandexTelemetryPanelTop = defaultPanelTop;
+
+        // Та же ширина, что у панели «Авто на карте»: экран − 32.
+        final panelWidth = (constraints.maxWidth - 32).clamp(280.0, constraints.maxWidth);
+        final maxLeft = constraints.maxWidth - panelWidth - 16.0;
+        final panelLeft = carOffset != null
+            ? (carOffset.dx - panelWidth / 2).clamp(
+                16.0,
+                maxLeft > 16.0 ? maxLeft : 16.0,
+              )
+            : 16.0;
+
+        final maxPanelTop = constraints.maxHeight - 560.0;
+        final panelTop = carOffset != null
+            ? (carOffset.dy - 300).clamp(
+                defaultPanelTop,
+                maxPanelTop > defaultPanelTop ? maxPanelTop : defaultPanelTop,
+              )
+            : defaultPanelTop;
+
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: mapSettings.show3d
+                  ? CarsoulLibreMap(
+                      key: ValueKey('libre3d_${widget.car.id}'),
+                      choice: _positionChoiceFor3d,
+                      follow: _follow3d && _navChromeReady,
+                      followEpoch: _follow3dEpoch,
+                      tracks: _tracksFor3d(),
+                      chaseRoute: _chaseRouteFor3d(),
+                      onLongPressAt: (lat, lon) => _onMapLongPressAt(lat, lon),
+                      onUserMoved: () {
+                        if (_follow3d || !_navCameraDetached) {
+                          setState(() {
+                            _follow3d = false;
+                            if (_navRouteActive) _navCameraDetached = true;
+                          });
+                        }
+                      },
+                      onLeave: () => mapSettings.setShow3d(false),
+                    )
+                  : currentMapProvider == AppConstants.mapProviderYandex
+                  ? ym.YandexMap(
+                      key: ValueKey(
+                        'yandex_map_${widget.car.id}_'
+                        'i${(_mapkitIconsReady && _mapkitCarIcon != null) ? 1 : 0}',
+                      ),
+                      // PlatformView иначе отдаёт pan родителю — зум есть, сдвиг нет.
+                      gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+                        Factory<OneSequenceGestureRecognizer>(
+                          () => EagerGestureRecognizer(),
+                        ),
+                      },
+                      scrollGesturesEnabled: true,
+                      zoomGesturesEnabled: true,
+                      rotateGesturesEnabled: true,
+                      tiltGesturesEnabled: true,
+                      onMapCreated: (c) async {
+                        _flutterMapReady = false;
+                        _yandexController = c;
+                        await _applyYandexCameraFromState();
+                      },
+                      onUserLocationAdded: _onYandexUserLocationAdded,
+                      onMapLongTap: (ym.Point point) {
+                        _onMapLongPressAt(
+                          point.latitude,
+                          point.longitude,
+                        );
+                      },
+                      onCameraPositionChanged:
+                          (
+                            ym.CameraPosition position,
+                            ym.CameraUpdateReason reason,
+                            bool finished,
+                          ) {
+                            if (!finished) return;
+                            _lastMapCenter = latlng.LatLng(
+                              position.target.latitude,
+                              position.target.longitude,
+                            );
+                            if (reason == ym.CameraUpdateReason.gestures &&
+                                _navRouteActive &&
+                                !_navCameraDetached) {
+                              setState(() => _navCameraDetached = true);
+                            }
+                            _scheduleSaveMapState();
+                          },
+                      mapObjects: _yandexMapObjectsForWidget(),
+                    )
+                  : FlutterMap(
+                      mapController: _mapController,
+                      options: MapOptions(
+                        initialCenter: latlng.LatLng(
+                          _kMapDefaultLat,
+                          _kMapDefaultLon,
+                        ),
+                        initialZoom: _kMapDefaultZoom,
+                        interactionOptions: const InteractionOptions(
+                          flags: InteractiveFlag.all,
+                        ),
+                        onMapReady: () {
+                          _flutterMapReady = true;
+                        },
+                        onLongPress: (tapPos, point) => _onMapLongPressAt(
+                          point.latitude,
+                          point.longitude,
+                        ),
+                        onPositionChanged: (position, hasGesture) {
+                          _lastMapCenter = position.center;
+                          if (hasGesture &&
+                              _navRouteActive &&
+                              !_navCameraDetached) {
+                            setState(() => _navCameraDetached = true);
+                          }
+                          // Только после жеста — debounce, не на каждый кадр pan.
+                          if (hasGesture) _scheduleSaveMapState();
+                        },
+                      ),
+                      children: [
+                        _buildTileLayer(currentMapProvider),
+                        // Линия трека, если есть данные (цвет по скорости)
+                        PolylineLayer(
+                          polylines: [
+                            ..._buildSpeedColoredTrackPolylines(),
+                            if (_walkToCarPoints.length >= 2)
+                              Polyline(
+                                points: _walkToCarPoints,
+                                color: const Color(0xFF1565C0),
+                                strokeWidth: 4,
+                                pattern: StrokePattern.dashed(
+                                  segments: const [14.0, 10.0],
+                                ),
+                              ),
+                            if (_phoneRecordMapPoints().length >= 2)
+                              Polyline(
+                                points: _phoneRecordMapPoints(),
+                                color: _kPhoneRecordTrackColor,
+                                strokeWidth: 5,
+                              ),
+                            if (_savedRoutePreviewMapPoints().length >= 2)
+                              Polyline(
+                                points: _savedRoutePreviewMapPoints(),
+                                color: _kSavedRoutePreviewColor,
+                                strokeWidth: 5,
+                              ),
+                            ..._backendNavFlutterPolylines(),
+                          ],
+                        ),
+                        MarkerLayer(
+                          markers: _buildFlutterMapMarkers(constraints.maxWidth),
+                        ),
+                      ],
+                    ),
+            ),
+
+            // Имя автомобиля сверху
+            Positioned(
+              top: 16,
+              left: 16,
+              right: 16,
+              child: Center(
+                child: GestureDetector(
+                  onTap: () {
+                    if (_carLocationPoint != null) {
+                      _onCarMarkerTap(point: _carLocationPoint!);
+                    }
+                  },
+                  child: Text(
+                    widget.car.nickname,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            if (!context.read<AuthProvider>().isFreeTier)
+              Positioned(
+                top: 46,
+                left: 24,
+                right: 24,
+                child: Center(child: _telemetryLinkChip()),
+              ),
+
+            // Только музыка (без маршрута) — тот же слой, что панель навигации.
+            if (_navTask == null &&
+                _mapRouteSuggestions.isEmpty &&
+                _musicPlayerVisible &&
+                !_telemetryPanelVisible)
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: fabBottom + composerReserve + 8,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 280),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  child: _mapToolsExpanded
+                      ? const SizedBox.shrink(key: ValueKey('music_only_hidden'))
+                      : Material(
+                          key: const ValueKey('music_only_visible'),
+                          color: HubTheme.panelOf(context),
+                          borderRadius: HubTheme.panelRadius,
+                          elevation: 0,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: HubTheme.panelOf(context),
+                              borderRadius: HubTheme.panelRadius,
+                              boxShadow: HubTheme.softShadowOf(context),
+                            ),
+                            padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
+                            child: MapMusicMiniPlayer(
+                              snapshot: _nowPlaying,
+                              onPlayPause: () => unawaited(
+                                NowPlayingMediaService.instance.playPause(),
+                              ),
+                              onNext: () => unawaited(
+                                NowPlayingMediaService.instance.skipNext(),
+                              ),
+                              onPrev: () => unawaited(
+                                NowPlayingMediaService.instance
+                                    .skipPrevious(),
+                              ),
+                            ),
+                          ),
+                        ),
+                ),
+              ),
+
+            // Панель маршрута = ширина композера; скрывается, когда открыт «+».
+            if ((_navTask != null || _mapRouteSuggestions.isNotEmpty) &&
+                !_telemetryPanelVisible)
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: fabBottom + composerReserve + 8,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 280),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, anim) {
+                    return FadeTransition(
+                      opacity: anim,
+                      child: SizeTransition(
+                        sizeFactor: anim,
+                        axisAlignment: 1,
+                        child: child,
+                      ),
+                    );
+                  },
+                  child: _mapToolsExpanded
+                      ? const SizedBox.shrink(key: ValueKey('nav_hidden'))
+                      : ConstrainedBox(
+                          key: const ValueKey('nav_visible'),
+                          constraints: BoxConstraints(
+                            maxHeight: (constraints.maxHeight * 0.34)
+                                .clamp(120.0, 280.0),
+                          ),
+                          child: SingleChildScrollView(
+                            child: MapNavDialog(
+                              task: _navTask ??
+                                  NavigationTask.waiting('Навигация'),
+                              carName: widget.car.nickname,
+                              carId: widget.car.id,
+                              expanded: _navDialogExpanded,
+                              routeConfirmed: _navRouteConfirmed,
+                              armedRouteIndex: _navRouteArmedIndex,
+                              divergenceWarning:
+                                  _phoneTrackerDivergenceWarning(),
+                              music: _musicPlayerVisible ? _nowPlaying : null,
+                              onMusicPlayPause: () => unawaited(
+                                NowPlayingMediaService.instance.playPause(),
+                              ),
+                              onMusicNext: () => unawaited(
+                                NowPlayingMediaService.instance.skipNext(),
+                              ),
+                              onMusicPrev: () => unawaited(
+                                NowPlayingMediaService.instance.skipPrevious(),
+                              ),
+                              onToggleExpanded: () => setState(() {
+                                _navDialogExpanded = !_navDialogExpanded;
+                                // Ручное раскрытие — больше не сворачиваем тиками музыки.
+                                if (_navDialogExpanded) {
+                                  _musicAutoCollapsedNav = true;
+                                }
+                              }),
+                              onEndRoute: () =>
+                                  unawaited(_closeNavigationTask()),
+                              onSelectRoute: (i) =>
+                                  unawaited(_onNavRouteChipTap(i)),
+                              suggestions: _mapRouteSuggestions,
+                              onPickSuggestion: (name) =>
+                                  unawaited(_routeToSavedPlaceByName(name)),
+                            ),
+                          ),
+                        ),
+                ),
+              ),
+
+            Positioned(
+              // Ниже шапки; справа — чтобы не наезжать на компас 3D (top-left).
+              top: MediaQuery.paddingOf(context).top +
+                  (_telemetryPanelVisible ? 22 : 56),
+              right: 12,
+              child: MapWeatherChip(carId: widget.car.id),
+            ),
+
+            if (_phoneRouteRecordingActive)
+              Positioned(
+                top: MediaQuery.paddingOf(context).top +
+                    (SavedRouteMapPreview.instance.active ? 118 : 78),
+                left: 12,
+                right: 12,
+                child: Center(child: _buildPhoneRouteRecordingBanner()),
+              ),
+
+            if (SavedRouteMapPreview.instance.active)
+              Positioned(
+                top: MediaQuery.paddingOf(context).top + 78,
+                left: 12,
+                right: 12,
+                child: Center(
+                  child: Material(
+                    elevation: 4,
+                    borderRadius: BorderRadius.circular(20),
+                    color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.96),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.signpost_outlined,
+                            size: 18,
+                            color: _kSavedRoutePreviewColor,
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              SavedRouteMapPreview.instance.title ?? 'Маршрут',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 32,
+                              minHeight: 32,
+                            ),
+                            tooltip: 'Скрыть маршрут',
+                            onPressed: () => SavedRouteMapPreview.instance.clear(),
+                            icon: const Icon(Icons.close, size: 18),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+            // Панель телематики + трек/период.
+            // Для MapKit нет screen-offset от LatLng, поэтому в Yandex-режиме фиксируем панель сверху.
+            if (_telemetryPanelVisible)
+              Positioned(
+                top: currentMapProvider == AppConstants.mapProviderYandex
+                    ? yandexTelemetryPanelTop
+                    : panelTop,
+                left: currentMapProvider == AppConstants.mapProviderYandex
+                    ? 16
+                    : panelLeft,
+                width: panelWidth,
+                child: Material(
+                  elevation: 10,
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.surface.withOpacity(0.95),
+                  borderRadius: BorderRadius.circular(16),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: telemetryPanelMaxHeight),
+                    child: SingleChildScrollView(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.sensors_outlined, size: 20),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _telemetryPanelTitle ?? 'Телематика',
+                                    style: const TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  onPressed: _closeTelemetryPanel,
+                                  icon: const Icon(Icons.close),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            ..._telemetryPanelBodyWidgets,
+                            const SizedBox(height: 12),
+                            _buildTrackControlsPanel(),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+            if (_communityLayerVisible)
+              Positioned(
+                left: 0,
+                top: 120,
+                bottom: (hasTrackBar ? 96.0 : 56.0) +
+                    MediaQuery.viewPaddingOf(context).bottom,
+                child: _buildCommunityCategoryFilterRail(),
+              ),
+
+            // Панель «Мои объекты» — отдельный слой над кнопками, с ограничением по экрану.
+            if (_listExpanded && !_telemetryPanelVisible)
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: overlayPanelBottom,
+                child: _buildMapPlacesPanelOverlay(
+                  fabOnRight: fabOnRight,
+                  maxWidth: constraints.maxWidth - 32,
+                  maxHeight: placesPanelMaxHeight,
+                ),
+              ),
+
+            if (_carsPickerExpanded && !_telemetryPanelVisible)
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: overlayPanelBottom,
+                child: _buildCarsPickerPanel(),
+              ),
+
+            // Компактная панель трека — над круглыми кнопками (удобно большим пальцем).
+            if (hasTrackBar &&
+                !_telemetryPanelVisible &&
+                !_listExpanded)
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: fabBottom + _mapFabColumnHeight + 10,
+                child: _buildBottomTrackBar(),
+              ),
+
+            // Инструменты карты — только у края (не на всю ширину: иначе pan 2D мёртв).
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 320),
+              curve: Curves.easeOutCubic,
+              bottom: hideMapFabs
+                  ? -( _mapFabColumnHeight + 80)
+                  : fabBottom + composerReserve + 4,
+              right: fabOnRight ? 12 : null,
+              left: fabOnRight ? null : 12,
+              child: IgnorePointer(
+                ignoring: hideMapFabs,
+                child: AnimatedSlide(
+                  duration: const Duration(milliseconds: 320),
+                  curve: Curves.easeOutCubic,
+                  offset: hideMapFabs ? const Offset(0, 0.35) : Offset.zero,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 220),
+                    opacity: hideMapFabs ? 0.0 : 1.0,
+                    child: _buildMapControlFabRow(edgeOnRight: fabOnRight),
+                  ),
+                ),
+              ),
+            ),
+
+            // Строка ввода как на главной.
+            if (!_telemetryPanelVisible)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: MapComposerBar(
+                  controller: _mapComposerController,
+                  toolsExpanded: _mapToolsExpanded,
+                  voiceActive: _mapVoiceListening,
+                  carName: widget.car.nickname,
+                  showFocusCar: _shouldShowReturnToCarFab(
+                    mapSettings.show3d,
+                  ),
+                  onFocusCar: () => unawaited(
+                    _navRouteActive
+                        ? _focusCameraOnNavGuidance(snapFollow: true)
+                        : _followSelectedCarIn3d(),
+                  ),
+                  onToggleTools: () => setState(() {
+                    _mapToolsExpanded = !_mapToolsExpanded;
+                    if (_mapToolsExpanded) {
+                      _listExpanded = false;
+                      _carsPickerExpanded = false;
+                    }
+                  }),
+                  onSubmit: () => unawaited(_submitMapComposer()),
+                  onVoice: () => unawaited(_onMapComposerVoice()),
+                ),
+              ),
+
+            if (freeMapLocked)
+              Positioned.fill(
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: AbsorbPointer(
+                        child: ColoredBox(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .surface
+                              .withOpacity(0.52),
+                        ),
+                      ),
+                    ),
+                    Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 28),
+                        child: Material(
+                          elevation: 6,
+                          borderRadius: BorderRadius.circular(16),
+                          color: Theme.of(context).colorScheme.surface,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.sensors_outlined,
+                                  size: 40,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                                const SizedBox(height: 10),
+                                Text(
+                                  'Карта доступна с трекером',
+                                  textAlign: TextAlign.center,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium
+                                      ?.copyWith(fontWeight: FontWeight.w700),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Ниже — демо-трек и машина для примера. '
+                                  'Реальное местоположение и маршруты строятся по GPS-телематике.',
+                                  textAlign: TextAlign.center,
+                                  style: Theme.of(context).textTheme.bodyMedium,
+                                ),
+                                TextButton(
+                                  onPressed: () =>
+                                      TrackerBenefitsScreen.open(context),
+                                  child: const Text('Подробнее о трекере'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _loadTrackForPeriod(String period) async {
+    if (!mounted) return;
+    if (_trackReplayActive) {
+      setState(_stopTrackReplay);
+      _invalidateYandexMapObjectsCache();
+    }
+
+    final api = Provider.of<AuthProvider>(context, listen: false).apiService;
+    if (api.token == 'demo_token' || api.token == 'test2_token') {
+      if (api.token == 'demo_token') {
+        final now = DateTime.now().toUtc();
+        final from = switch (period) {
+          '1h' => now.subtract(const Duration(hours: 1)),
+          '24h' => now.subtract(const Duration(hours: 24)),
+          '7d' => now.subtract(const Duration(days: 7)),
+          _ => now.subtract(const Duration(hours: 1)),
+        };
+        if (mounted) {
+          setState(() {
+            _manualTrackFromUtc = from;
+            _manualTrackToUtc = now;
+          });
+        }
+        await _applySyntheticDemoTrack(
+          rangeFrom: from,
+          rangeTo: now,
+        );
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Трек доступен только при подключении к серверу'),
+        ),
+      );
+      return;
+    }
+
+    // Определяем период: всегда от «сейчас» назад.
+    final rangeTo = DateTime.now().toUtc();
+    final rangeFrom = switch (period) {
+      '1h' => rangeTo.subtract(const Duration(hours: 1)),
+      '24h' => rangeTo.subtract(const Duration(hours: 24)),
+      '7d' => rangeTo.subtract(const Duration(days: 7)),
+      _ => rangeTo.subtract(const Duration(hours: 1)),
+    };
+
+    if (mounted) {
+      setState(() {
+        _manualTrackFromUtc = rangeFrom;
+        _manualTrackToUtc = rangeTo;
+      });
+    }
+
+    // Окна запросов: неделя = 7 суток. Больше не нужно — бэкенд сам
+    // сэмплирует, а лишний recursive fetch раньше раздувал трек до OOM.
+    final maxPages = switch (period) {
+      '1h' => 2,
+      '24h' => 4,
+      '7d' => 7,
+      _ => 4,
+    };
+    final maxTotal = switch (period) {
+      '1h' => 3000,
+      '24h' => 3500,
+      '7d' => TelemetryTrackLoader.maxTotalPoints,
+      _ => 3500,
+    };
+
+    try {
+      final items = await TelemetryTrackLoader.fetchPoints(
+        api: api,
+        carId: widget.car.id,
+        fromUtc: rangeFrom,
+        toUtc: rangeTo,
+        pageLimit: 2500,
+        maxPages: maxPages,
+        maxTotal: maxTotal,
+      );
+      final trackData = _trackDataFromRawItems(
+        items,
+        rangeFrom: rangeFrom,
+        rangeTo: rangeTo,
+      );
+      await _appendTrackFromCurrentLocation(
+        trackData,
+        fallbackTime: rangeTo,
+      );
+
+      if (!mounted) return;
+
+      if (kDebugMode) {
+        debugPrint(
+          'track loaded: carId=${widget.car.id} period=$period rawItems=${items.length} withLatLon=${trackData.length}',
+        );
+      }
+
+      if (trackData.isEmpty) {
+        setState(() {
+          _trackPoints = [];
+          _trackData = [];
+          _telemetryPanelVisible = false;
+          _trackSummaryPeriodText = null;
+          _trackSummaryPathKm = null;
+        });
+        unawaited(_prepareMapkitIcons());
+        final noPackets = items.isEmpty;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              noPackets
+                  ? 'За выбранный период нет точек телеметрии для этого авто. '
+                      'Проверьте в админке: трекер привязан к этой машине (car_id) и прибор шлёт данные на сервер.'
+                  : 'Пришло ${items.length} записей, но без координат (latitude/longitude пустые). '
+                      'В конфигураторе Galileosky включите тег координат в пакет на сервер.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      final normalized = await _normalizeTrackData(trackData);
+      if (normalized.length <= 1) {
+        final target = normalized.isNotEmpty
+            ? normalized.first
+            : trackData.first;
+        setState(() {
+          _telemetryPanelVisible = false;
+          _trackData = normalized;
+          _trackPoints = [target.latLng];
+          _trackSummaryPeriodText = _formatTrackPeriodRange(rangeFrom, rangeTo);
+          _trackSummaryPathKm = 0;
+        });
+        unawaited(_prepareMapkitIcons());
+        await _moveCameraTo(
+          target.latLng.latitude,
+          target.latLng.longitude,
+          zoom: 15,
+        );
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              items.isEmpty
+                  ? 'За выбранный период новых точек не было — показана текущая позиция машины.'
+                  : 'За период только одна точка с координатами — линию трека не построить. '
+                      'Попробуйте «7 дней» или ослабьте GNSS-фильтр на трекере, чтобы чаще уходили новые координаты.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      final pathKm = _trackPathLengthKmFromData(normalized);
+      setState(() {
+        _telemetryPanelVisible = false;
+        _trackData = normalized;
+        _trackPoints = normalized.map((e) => e.latLng).toList();
+        _trackSummaryPeriodText = _formatTrackPeriodRange(rangeFrom, rangeTo);
+        _trackSummaryPathKm = pathKm;
+      });
+      _rebuildTrackReplayTimeline();
+      unawaited(_prepareMapkitIcons());
+
+      final bounds = LatLngBounds.fromPoints(_trackPoints);
+      final latSpan = (bounds.north - bounds.south).abs();
+      final lonSpan = (bounds.east - bounds.west).abs();
+      if (latSpan < 0.00001 && lonSpan < 0.00001) {
+        await _moveCameraTo(
+          _trackPoints.first.latitude,
+          _trackPoints.first.longitude,
+          zoom: 16,
+        );
+      } else {
+        _runWhenFlutterMapReady(() {
+          _mapController.fitCamera(
+            CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.all(32)),
+          );
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      if (_isAuthExpiredError(e)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Сессия истекла. Пожалуйста, войдите заново.'),
+          ),
+        );
+        return;
+      }
+      if (kDebugMode) {
+        debugPrint(
+          'loadTrack error: carId=${widget.car.id} period=$period e=$e',
+        );
+      }
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Ошибка загрузки трека (carId=${widget.car.id}): $msg'),
+        ),
+      );
+    }
+  }
+
+  void _clearTrack() {
+    setState(() {
+      _stopTrackReplay();
+      _trackPoints = [];
+      _trackData = [];
+      _trackSummaryPeriodText = null;
+      _trackSummaryPathKm = null;
+    });
+    unawaited(_prepareMapkitIcons());
+  }
+
+  String _formatUtcForUi(DateTime utc) {
+    final local = utc.toLocal();
+    final dd = local.day.toString().padLeft(2, '0');
+    final mm = local.month.toString().padLeft(2, '0');
+    final hh = local.hour.toString().padLeft(2, '0');
+    final min = local.minute.toString().padLeft(2, '0');
+    return '$dd.$mm ${hh}:$min';
+  }
+
+  /// Демо-трек «Ласточки» вокруг центра Москвы (без сервера).
+  Future<void> _applySyntheticDemoTrack({
+    required DateTime rangeFrom,
+    required DateTime rangeTo,
+  }) async {
+    const baseLat = 55.7558;
+    const baseLon = 37.6173;
+    final span = rangeTo.difference(rangeFrom);
+    final pointsN = span.inHours <= 2
+        ? 40
+        : (span.inHours <= 30 ? 120 : 280);
+    final trackData = <_TrackPointData>[];
+    for (var i = 0; i < pointsN; i++) {
+      final t = i / (pointsN - 1).clamp(1, pointsN);
+      final ang = t * math.pi * 2 * (span.inDays >= 2 ? 3.2 : 1.2);
+      final radius = 0.012 + 0.006 * math.sin(t * math.pi * 4);
+      final lat = baseLat + math.sin(ang) * radius;
+      final lon = baseLon + math.cos(ang) * radius * 1.6;
+      final ts = rangeFrom.add(
+        Duration(
+          milliseconds: (span.inMilliseconds * t).round(),
+        ),
+      );
+      final speed = 15 + 35 * (0.5 + 0.5 * math.sin(ang * 2));
+      trackData.add(
+        _TrackPointData(
+          latLng: latlng.LatLng(lat, lon),
+          speed: speed,
+          course: (ang * 180 / math.pi) % 360,
+          mileage: widget.car.currentMileage - ((1 - t) * 180).round(),
+          ignition: true,
+          altitude: 145,
+          timestamp: ts,
+        ),
+      );
+    }
+    if (!mounted) return;
+    final pathKm = _trackPathLengthKmFromData(trackData);
+    setState(() {
+      _stopTrackReplay();
+      _telemetryPanelVisible = false;
+      _trackData = trackData;
+      _trackPoints = trackData.map((e) => e.latLng).toList();
+      _trackSummaryPeriodText = _formatTrackPeriodRange(rangeFrom, rangeTo);
+      _trackSummaryPathKm = pathKm;
+      _carLocationPoint = trackData.last.latLng;
+      _markCarTelemetry(widget.car.id);
+    });
+    _invalidateYandexMapObjectsCache();
+    _rebuildTrackReplayTimeline();
+    unawaited(_prepareMapkitIcons());
+    final bounds = LatLngBounds.fromPoints(_trackPoints);
+    final latSpan = (bounds.north - bounds.south).abs();
+    final lonSpan = (bounds.east - bounds.west).abs();
+    if (latSpan < 0.00001 && lonSpan < 0.00001) {
+      await _moveCameraTo(
+        _trackPoints.first.latitude,
+        _trackPoints.first.longitude,
+        zoom: 16,
+      );
+    } else if (context.read<MapProviderSettings>().mapProvider ==
+        AppConstants.mapProviderYandex) {
+      final mid = _trackPoints[_trackPoints.length ~/ 2];
+      await _moveCameraTo(mid.latitude, mid.longitude, zoom: 12);
+    } else {
+      _runWhenFlutterMapReady(() {
+        _mapController.fitCamera(
+          CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.all(32)),
+        );
+      });
+    }
+  }
+
+  bool _isAuthExpiredError(Object e) {
+    final msg = e.toString().toLowerCase();
+    return msg.contains('401') ||
+        (msg.contains('token') &&
+            (msg.contains('expired') || msg.contains('invalid'))) ||
+        msg.contains('could not validate credentials') ||
+        msg.contains('not authenticated') ||
+        (msg.contains('токен') && msg.contains('истек')) ||
+        (msg.contains('сесс') && msg.contains('истек'));
+  }
+
+  bool _isValidTrackCoord(double lat, double lon) {
+    return GpsSegmentFilter.isTrustworthyCoord(lat, lon);
+  }
+
+  List<_TrackPointData> _trackDataFromRawItems(
+    List<Map<String, dynamic>> items, {
+    required DateTime rangeFrom,
+    required DateTime rangeTo,
+  }) {
+    final trackData = <_TrackPointData>[];
+    double? lastLat;
+    double? lastLon;
+    for (final raw in items) {
+      final m = Map<String, dynamic>.from(raw);
+      var coords = TelemetryCoordsUtils.parseLatLon(m);
+      var lat = coords.lat;
+      var lon = coords.lon;
+      if (lat == null || lon == null) {
+        if (lastLat != null && lastLon != null) {
+          lat = lastLat;
+          lon = lastLon;
+        } else {
+          continue;
+        }
+      } else if (!_isValidTrackCoord(lat, lon)) {
+        continue;
+      } else {
+        lastLat = lat;
+        lastLon = lon;
+      }
+
+      final speedRaw = m['speed'];
+      final speed = speedRaw is num ? speedRaw.toDouble() : null;
+
+      final courseRaw = m['course'];
+      final course = courseRaw is num ? courseRaw.toDouble() : null;
+
+      final mileageRaw = m['mileage'];
+      final mileage = mileageRaw is num ? mileageRaw.round() : null;
+
+      final ignitionRaw = m['ignition'];
+      bool? ignition;
+      if (ignitionRaw is bool) {
+        ignition = ignitionRaw;
+      } else if (ignitionRaw is num) {
+        ignition = ignitionRaw != 0;
+      }
+
+      final altitudeRaw = m['altitude'];
+      final altitude = altitudeRaw is num ? altitudeRaw.toDouble() : null;
+
+      DateTime? timestamp;
+      final tsRaw = m['timestamp'];
+      if (tsRaw is String) {
+        timestamp = _parseTelemetryTimestampAsUtc(tsRaw);
+      }
+      if (timestamp != null &&
+          (timestamp.isBefore(rangeFrom) || timestamp.isAfter(rangeTo))) {
+        continue;
+      }
+
+      trackData.add(
+        _TrackPointData(
+          latLng: latlng.LatLng(lat, lon),
+          speed: speed,
+          course: course,
+          mileage: mileage,
+          ignition: ignition,
+          altitude: altitude,
+          timestamp: timestamp,
+        ),
+      );
+    }
+    return trackData;
+  }
+
+  Future<void> _appendTrackFromCurrentLocation(
+    List<_TrackPointData> trackData, {
+    required DateTime fallbackTime,
+  }) async {
+    DateTime? lastTs;
+    for (final p in trackData) {
+      final t = p.timestamp;
+      if (t == null) continue;
+      if (lastTs == null || t.isAfter(lastTs)) lastTs = t;
+    }
+    // Свежий хвост уже есть — ничего не дописываем.
+    if (trackData.isNotEmpty &&
+        lastTs != null &&
+        fallbackTime.difference(lastTs) <= const Duration(hours: 2)) {
+      return;
+    }
+    // Машина дни/недели без пакетов: не клеим текущую точку к старому треку —
+    // иначе роутер «дорисует» фантастическую поездку до сервиса.
+    if (lastTs != null &&
+        fallbackTime.difference(lastTs) > const Duration(hours: 6)) {
+      return;
+    }
+    // lastTs == null или хвост слегка устарел (2–6 ч) — можно дописать позицию.
+    try {
+      final api = Provider.of<AuthProvider>(context, listen: false).apiService;
+      final loc = await TelemetrySnapshotService.fetchLocation(
+        api: api,
+        carId: widget.car.id,
+        force: true,
+      );
+      final coords = TelemetryCoordsUtils.parseLatLon(
+        Map<String, dynamic>.from(loc),
+      );
+      final lat = coords.lat;
+      final lon = coords.lon;
+      if (lat == null || lon == null || !_isValidTrackCoord(lat, lon)) return;
+      if (trackData.isNotEmpty) {
+        final last = trackData.last.latLng;
+        if ((last.latitude - lat).abs() < 1e-5 &&
+            (last.longitude - lon).abs() < 1e-5) {
+          return;
+        }
+      }
+      trackData.add(
+        _TrackPointData(
+          latLng: latlng.LatLng(lat, lon),
+          speed: (loc['speed'] as num?)?.toDouble(),
+          course: (loc['course'] as num?)?.toDouble(),
+          mileage: (loc['mileage'] as num?)?.round(),
+          timestamp: fallbackTime,
+        ),
+      );
+    } catch (_) {}
+  }
+
+  List<latlng.LatLng> _normalizeTrackPoints(List<latlng.LatLng> source) {
+    if (source.isEmpty) return const [];
+    final out = <latlng.LatLng>[];
+    double? prevLat;
+    double? prevLon;
+    for (final p in source) {
+      if (!_isValidTrackCoord(p.latitude, p.longitude)) continue;
+      if (prevLat != null &&
+          prevLon != null &&
+          (p.latitude - prevLat).abs() < 1e-9 &&
+          (p.longitude - prevLon).abs() < 1e-9) {
+        continue;
+      }
+      out.add(p);
+      prevLat = p.latitude;
+      prevLon = p.longitude;
+    }
+    return out;
+  }
+
+  Future<List<_TrackPointData>> _normalizeTrackData(
+    List<_TrackPointData> source,
+  ) async {
+    if (source.isEmpty) return const [];
+
+    // Сначала базовая чистка координат / дублей.
+    final basic = <_TrackPointData>[];
+    double? prevLat;
+    double? prevLon;
+    for (final p in source) {
+      final lat = p.latLng.latitude;
+      final lon = p.latLng.longitude;
+      if (!_isValidTrackCoord(lat, lon)) continue;
+      if (prevLat != null &&
+          prevLon != null &&
+          (lat - prevLat).abs() < 1e-9 &&
+          (lon - prevLon).abs() < 1e-9) {
+        continue;
+      }
+      basic.add(p);
+      prevLat = lat;
+      prevLon = lon;
+    }
+    if (basic.isEmpty) return const [];
+
+    // Удаляем прострелы; крупные разрывы достраиваем по дорогам (Yandex Driving).
+    // Перед sanitize жёстко режем объём — иначе неделя плотного DTM вешает UI.
+    final gpsPts = GpsSegmentFilter.downsampleForDisplay([
+      for (final p in basic)
+        GpsTrackPoint(
+          latitude: p.latLng.latitude,
+          longitude: p.latLng.longitude,
+          timestamp: p.timestamp,
+        ),
+    ]);
+    var sanitized = GpsSegmentFilter.sanitizeTrackForDisplay(gpsPts);
+    if (sanitized.isEmpty) return basic;
+    // Роутер только для коротких outage; длинные паузы он же пометит breakBefore.
+    if (sanitized.any((p) => p.needsRoadFill || p.breakBefore)) {
+      sanitized = await TrackRoadFillService.fillGapsAlongRoads(sanitized);
+    }
+
+    // Скорость/курс берём с ближайшей реальной точки по времени/индексу.
+    final out = <_TrackPointData>[];
+    var realIdx = 0;
+    for (final s in sanitized) {
+      while (realIdx + 1 < basic.length) {
+        final cur = basic[realIdx];
+        final next = basic[realIdx + 1];
+        final dCur = (cur.latLng.latitude - s.latitude).abs() +
+            (cur.latLng.longitude - s.longitude).abs();
+        final dNext = (next.latLng.latitude - s.latitude).abs() +
+            (next.latLng.longitude - s.longitude).abs();
+        if (dNext < dCur) {
+          realIdx++;
+        } else {
+          break;
+        }
+      }
+      final anchor = basic[realIdx.clamp(0, basic.length - 1)];
+      out.add(
+        _TrackPointData(
+          latLng: latlng.LatLng(s.latitude, s.longitude),
+          // Synthetic (дорога/линия) — серый, без ложной «скорости 100+».
+          speed: s.synthetic ? null : anchor.speed,
+          timestamp: s.timestamp ?? anchor.timestamp,
+          course: s.synthetic ? null : anchor.course,
+          mileage: s.synthetic ? null : anchor.mileage,
+          ignition: s.synthetic ? null : anchor.ignition,
+          altitude: s.synthetic ? null : anchor.altitude,
+          synthetic: s.synthetic,
+          breakBefore: s.breakBefore,
+        ),
+      );
+    }
+    return out;
+  }
+
+  static const double _kSpeedSlowKmh = 60.0;
+  static const double _kSpeedOverspeedDefaultKmh = 110.0;
+
+  Color _trackSegmentColor(double? speedKmh) {
+    if (_isGrayTrackSpeed(speedKmh)) {
+      return const Color(0xFF78909C); // серый для неизвестной скорости / synthetic
+    }
+    if (speedKmh! <= _kSpeedSlowKmh) {
+      return const Color(0xFF1E88E5); // синий
+    }
+    if (speedKmh <= _kSpeedOverspeedDefaultKmh) {
+      return const Color(0xFF43A047); // зелёный
+    }
+    return const Color(0xFFD32F2F); // красный
+  }
+
+  /// Серые участки (synthetic / нет скорости / DTM-мусор): полупрозрачный пунктир.
+  static bool _isGrayTrackSpeed(double? speedKmh) {
+    if (speedKmh == null || speedKmh.isNaN) return true;
+    // DTM: потолок 250 в приёмнике при мусорном байте — не красим как «превышение»
+    return speedKmh >= 248 && speedKmh <= 252;
+  }
+
+  static const Color _kGrayTrackColor = Color(0x9978909C); // ~40% прозрачности
+  static final StrokePattern _kGrayTrackPattern = StrokePattern.dashed(
+    segments: const [10.0, 8.0],
+  );
+
+  bool _isTrackAbsenceBetween(_TrackPointData a, _TrackPointData b) {
+    int? gapSec;
+    final ta = a.timestamp;
+    final tb = b.timestamp;
+    if (ta != null && tb != null) {
+      gapSec = tb.difference(ta).inSeconds.abs();
+    }
+    final lat1 = a.latLng.latitude * math.pi / 180.0;
+    final lat2 = b.latLng.latitude * math.pi / 180.0;
+    final dLat = (b.latLng.latitude - a.latLng.latitude) * math.pi / 180.0;
+    final dLon = (b.latLng.longitude - a.latLng.longitude) * math.pi / 180.0;
+    final h = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(lat1) *
+            math.cos(lat2) *
+            math.sin(dLon / 2) *
+            math.sin(dLon / 2);
+    final gapKm = 6371.0 * (2 * math.atan2(math.sqrt(h), math.sqrt(1 - h)));
+    return GpsSegmentFilter.isAbsenceGap(
+      distanceKm: gapKm,
+      dtSeconds: gapSec,
+    );
+  }
+
+  List<Polyline> _backendNavFlutterPolylines() {
+    final task = _navTask;
+    if (task == null ||
+        task.phase != NavigationTaskPhase.ready ||
+        task.routes.isEmpty) {
+      return const [];
+    }
+    final out = <Polyline>[];
+    for (var i = 0; i < task.routes.length; i++) {
+      if (i == task.selectedRouteIndex) continue;
+      final geom = task.routes[i].geometry;
+      if (geom.length < 2) continue;
+      out.add(
+        Polyline(
+          points: [for (final p in geom) latlng.LatLng(p.lat, p.lon)],
+          color: _kNavRouteAltColor.withValues(alpha: 0.85),
+          strokeWidth: _kNavRouteAltWidth,
+        ),
+      );
+    }
+    final selected = task.selectedRoute;
+    if (selected != null && selected.geometry.length >= 2) {
+      final fix = _navGuidanceFix;
+      final segments = RouteTrafficColors.coloredSegments(
+        selected,
+        trimLat: fix?.lat,
+        trimLon: fix?.lon,
+        softBlends: true,
+        smoothIterations: 1,
+        blendSteps: 12,
+      );
+      final casingPts = <latlng.LatLng>[];
+      for (final seg in segments) {
+        for (final p in seg.points) {
+          final pt = latlng.LatLng(p.lat, p.lon);
+          if (casingPts.isEmpty ||
+              (casingPts.last.latitude - pt.latitude).abs() > 1e-9 ||
+              (casingPts.last.longitude - pt.longitude).abs() > 1e-9) {
+            casingPts.add(pt);
+          }
+        }
+      }
+      if (casingPts.length >= 2) {
+        out.add(
+          Polyline(
+            points: casingPts,
+            color: RouteTrafficColors.casing,
+            strokeWidth: _kNavRouteSelectedWidth + _kNavRouteCasingExtra,
+          ),
+        );
+      }
+      for (final seg in segments) {
+        if (seg.points.length < 2) continue;
+        out.add(
+          Polyline(
+            points: [
+              for (final p in seg.points) latlng.LatLng(p.lat, p.lon),
+            ],
+            color: seg.color,
+            strokeWidth: _kNavRouteSelectedWidth,
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  List<Polyline> _buildSpeedColoredTrackPolylines() {
+    if (_phoneRouteRecordingActive || _trackData.length < 2) return const [];
+    final out = <Polyline>[];
+
+    void flush(List<latlng.LatLng> pts, Color color, {required bool dashed}) {
+      if (pts.length < 2) return;
+      out.add(
+        Polyline(
+          points: List<latlng.LatLng>.from(pts),
+          color: dashed ? _kGrayTrackColor : color,
+          strokeWidth: 4,
+          pattern: dashed ? _kGrayTrackPattern : const StrokePattern.solid(),
+        ),
+      );
+    }
+
+    var segSpeed = _trackData.first.speed;
+    var segDashed = _isGrayTrackSpeed(segSpeed);
+    var segColor = _trackSegmentColor(segSpeed);
+    var segPoints = <latlng.LatLng>[_trackData.first.latLng];
+
+    for (var i = 1; i < _trackData.length; i++) {
+      final p = _trackData[i];
+      final prev = _trackData[i - 1];
+      // Долгое отсутствие телеметрии — не соединяем хордой/маршрутом.
+      if (p.breakBefore || _isTrackAbsenceBetween(prev, p)) {
+        flush(segPoints, segColor, dashed: segDashed);
+        segSpeed = p.speed;
+        segDashed = _isGrayTrackSpeed(segSpeed);
+        segColor = _trackSegmentColor(segSpeed);
+        segPoints = [p.latLng];
+        continue;
+      }
+      final dashed = _isGrayTrackSpeed(p.speed);
+      final c = _trackSegmentColor(p.speed);
+      if (dashed == segDashed && c == segColor) {
+        segPoints.add(p.latLng);
+      } else {
+        flush(segPoints, segColor, dashed: segDashed);
+        // Пересечение границы цветов: добавляем предыдущую точку.
+        segPoints = [_trackData[i - 1].latLng, p.latLng];
+        segColor = c;
+        segDashed = dashed;
+      }
+    }
+
+    flush(segPoints, segColor, dashed: segDashed);
+    return out;
+  }
+
+  List<_TrackPointData> _sampleTrackPointsForTapMarkers(
+    List<_TrackPointData> all,
+  ) {
+    final real = all.where((p) => !p.synthetic).toList();
+    if (real.isEmpty) return const [];
+    const maxMarkers = 22; // чтобы не перегружать дизайн
+    if (real.length <= maxMarkers) return List<_TrackPointData>.from(real);
+    final step = (real.length / maxMarkers).ceil().clamp(2, 2000);
+    final out = <_TrackPointData>[];
+    for (var i = 0; i < real.length; i += step) {
+      out.add(real[i]);
+    }
+    if (out.isNotEmpty && out.last != real.last) {
+      out.add(real.last);
+    }
+    return out;
+  }
+
+  List<Marker> _buildFlutterMapMarkers(double maxWidth) {
+    final layout = BoxConstraints(maxWidth: maxWidth);
+    final markers = <Marker>[];
+
+    final replay = _trackReplayActive ? _trackReplayPoint : null;
+    final car = replay ?? _carLocationPoint;
+    if (car != null) {
+      markers.add(
+        Marker(
+          key: ValueKey('car_location_${widget.car.id}'),
+          point: car,
+          alignment: Alignment.topCenter,
+          width: 180,
+          height: 72,
+          child: GestureDetector(
+            onTap: () {
+              if (replay != null) return;
+              _onCarMarkerTap(point: car, carId: widget.car.id);
+            },
+            child: _buildFlutterMapCarMarkerChild(layout),
+          ),
+        ),
+      );
+    }
+
+    if (replay == null) {
+      for (final entry in _overlayCarPoints.entries) {
+        if (entry.key == widget.car.id) continue;
+        if (!_overlayCarIds.contains(entry.key)) continue;
+        final label = _overlayCarLabels[entry.key] ?? 'Авто';
+        markers.add(
+          Marker(
+            key: ValueKey('car_location_overlay_${entry.key}'),
+            point: entry.value,
+            alignment: Alignment.topCenter,
+            width: 180,
+            height: 72,
+            child: GestureDetector(
+              onTap: () => _onCarMarkerTap(point: entry.value, carId: entry.key),
+              child: _buildOverlayFlutterMapCarMarker(entry.key, label),
+            ),
+          ),
+        );
+      }
+    }
+
+    final me = _myLocationPoint;
+    if (me != null) {
+      markers.add(
+        Marker(
+          key: const ValueKey('my_location'),
+          point: me,
+          alignment: Alignment.topCenter,
+          width: 180,
+          height: 72,
+          child: GestureDetector(
+            onTap: () => unawaited(_onMyLocationMarkerTap()),
+            child: _buildFlutterMapMyLocationMarkerChild(layout),
+          ),
+        ),
+      );
+    }
+
+    final parkCase = _parkCase;
+    if (parkCase != null) {
+      markers.add(
+        Marker(
+          key: const ValueKey('park_case'),
+          point: latlng.LatLng(parkCase.lat, parkCase.lon),
+          width: 44,
+          height: 44,
+          child: GestureDetector(
+            onTap: () => unawaited(_onParkCaseTap()),
+            child: Container(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: const Color(0xFF1565C0),
+                border: Border.all(color: Colors.white, width: 2),
+              ),
+              child: const Icon(Icons.flag, color: Colors.white, size: 20),
+            ),
+          ),
+        ),
+      );
+    }
+
+    markers.addAll(_buildCommunityFlutterMarkers());
+    markers.addAll(_buildSosFlutterMarkers());
+    final navTask = _navTask;
+    if (navTask != null && navTask.hasDestination) {
+      markers.add(
+        Marker(
+          key: const ValueKey('nav_destination'),
+          point: latlng.LatLng(
+            navTask.destinationLat!,
+            navTask.destinationLon!,
+          ),
+          width: 40,
+          height: 40,
+          child: const Icon(
+            Icons.flag,
+            color: _kNavDestinationColor,
+            size: 32,
+          ),
+        ),
+      );
+    }
+
+    for (final p in _savedPlaces) {
+      markers.add(
+        Marker(
+          key: ValueKey('place_${p.id}'),
+          point: latlng.LatLng(p.latitude, p.longitude),
+          width: _kSavedPlaceMarkerExtent,
+          height: _kSavedPlaceMarkerExtent,
+          child: GestureDetector(
+            onTap: () => _showSavedPlaceNavSheet(p),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: _kMapCarCircleRadius,
+                  height: _kMapCarCircleRadius,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white,
+                    border: Border.all(
+                      color: _colorForPlace(p.iconId).withValues(alpha: 0.7),
+                      width: 1.1,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.18),
+                        blurRadius: 3,
+                        offset: const Offset(0, 1),
+                      ),
+                    ],
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    _emojiForPlace(p.iconId),
+                    style: const TextStyle(fontSize: 14),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: _colorForPlace(p.iconId).withValues(alpha: 0.55),
+                    ),
+                  ),
+                  child: Text(
+                    _normalizePlaceName(p.name),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 10,
+                      height: 1.05,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    for (final e in _poiResults.asMap().entries) {
+      final r = e.value;
+      markers.add(
+        Marker(
+          key: ValueKey(
+            'poi_${e.key}_${r.point.latitude}_${r.point.longitude}',
+          ),
+          point: r.point,
+          width: 40,
+          height: 40,
+          child: GestureDetector(
+            onTap: () => _openExternalMap(
+              r.point.latitude,
+              r.point.longitude,
+              r.name,
+            ),
+            child: const Icon(Icons.place, color: Colors.green, size: 30),
+          ),
+        ),
+      );
+    }
+    markers.addAll(_buildTrackTapMarkers());
+    return markers;
+  }
+
+  List<Marker> _buildTrackTapMarkers() {
+    if (_trackData.length < 2) return const [];
+    final sampled = _sampleTrackPointsForTapMarkers(_trackData);
+    return sampled.asMap().entries.map((e) {
+      final idx = e.key;
+      final p = e.value;
+      final borderColor = _trackSegmentColor(p.speed);
+      return Marker(
+        key: ValueKey('trk_${p.latLng.latitude}_${p.latLng.longitude}_$idx'),
+        point: p.latLng,
+        width: _kMapTrackMarkerExtent,
+        height: _kMapTrackMarkerExtent,
+        alignment: Alignment.center,
+        child: GestureDetector(
+          onTap: () => _showTrackPointDetails(p),
+          child: Container(
+            width: _kMapTrackInnerExtent,
+            height: _kMapTrackInnerExtent,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white.withOpacity(0.95),
+              border: Border.all(
+                color: borderColor,
+                width: _kMapTrackBorderWidth,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.18),
+                  blurRadius: 2,
+                  offset: const Offset(0, 1),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }).toList();
+  }
+
+  void _showTrackPointDetails(_TrackPointData p) {
+    final ts = p.timestamp;
+    final timeStr = ts != null
+        ? _formatTelemetryTimeToLocal(ts.toUtc().toIso8601String())
+        : '—';
+    final speedStr = p.speed != null
+        ? '${p.speed!.toStringAsFixed(1)} км/ч'
+        : '—';
+    final courseStr = p.course != null
+        ? '${p.course!.toStringAsFixed(0)}°'
+        : '—';
+    final mileageStr = p.mileage != null ? '${p.mileage} км' : '—';
+
+    var ign = p.ignition;
+    if (ign == null && p.speed != null && p.speed! > 1.5) {
+      ign = true;
+    }
+    final ignStr = ign == null
+        ? 'нет данных'
+        : (ign ? 'Включено' : 'Выключено');
+
+    final altitudeStr = p.altitude != null
+        ? '${p.altitude!.toStringAsFixed(0)} м'
+        : '—';
+
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 6, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Точка трека',
+                style: Theme.of(
+                  ctx,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 10),
+              _infoRow('Время', timeStr),
+              _infoRow('Скорость', speedStr),
+              _infoRow('Курс', courseStr),
+              _infoRow('Пробег', mileageStr),
+              _infoRow('Зажигание', ignStr),
+              _infoRow('Высота', altitudeStr),
+              _infoRow(
+                'Координаты',
+                '${p.latLng.latitude.toStringAsFixed(6)}, ${p.latLng.longitude.toStringAsFixed(6)}',
+              ),
+              const SizedBox(height: 4),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickManualTrackFrom() async {
+    final initialLocal = _manualTrackFromUtc.toLocal();
+    final date = await showAppDatePicker(
+      context: context,
+      firstDate: DateTime.now().subtract(const Duration(days: 90)),
+      lastDate: DateTime.now().add(const Duration(days: 1)),
+      initialDate: DateTime(
+        initialLocal.year,
+        initialLocal.month,
+        initialLocal.day,
+      ),
+    );
+    if (date == null) return;
+
+    final time = await showAppTimePicker(
+      context: context,
+      initialTime: TimeOfDay(
+        hour: initialLocal.hour,
+        minute: initialLocal.minute,
+      ),
+    );
+    if (time == null) return;
+
+    final pickedLocal = DateTime(
+      date.year,
+      date.month,
+      date.day,
+      time.hour,
+      time.minute,
+    );
+    final pickedUtc = pickedLocal.toUtc();
+
+    setState(() {
+      _manualTrackFromUtc = pickedUtc;
+      if (_manualTrackFromUtc.isAfter(_manualTrackToUtc)) {
+        _manualTrackToUtc = _manualTrackFromUtc;
+      }
+    });
+  }
+
+  Future<void> _pickManualTrackTo() async {
+    final initialLocal = _manualTrackToUtc.toLocal();
+    final date = await showAppDatePicker(
+      context: context,
+      firstDate: DateTime.now().subtract(const Duration(days: 90)),
+      lastDate: DateTime.now().add(const Duration(days: 1)),
+      initialDate: DateTime(
+        initialLocal.year,
+        initialLocal.month,
+        initialLocal.day,
+      ),
+    );
+    if (date == null) return;
+
+    final time = await showAppTimePicker(
+      context: context,
+      initialTime: TimeOfDay(
+        hour: initialLocal.hour,
+        minute: initialLocal.minute,
+      ),
+    );
+    if (time == null) return;
+
+    final pickedLocal = DateTime(
+      date.year,
+      date.month,
+      date.day,
+      time.hour,
+      time.minute,
+    );
+    final pickedUtc = pickedLocal.toUtc();
+
+    setState(() {
+      _manualTrackToUtc = pickedUtc;
+      if (_manualTrackFromUtc.isAfter(_manualTrackToUtc)) {
+        _manualTrackFromUtc = _manualTrackToUtc;
+      }
+    });
+  }
+
+  Future<void> _loadTrackForRange({
+    required DateTime fromUtc,
+    required DateTime toUtc,
+  }) async {
+    if (!mounted) return;
+    if (_trackReplayActive) {
+      setState(_stopTrackReplay);
+      _invalidateYandexMapObjectsCache();
+    }
+    var from = fromUtc;
+    var to = toUtc;
+    if (from.isAfter(to)) {
+      final tmp = from;
+      from = to;
+      to = tmp;
+    }
+
+    final api = Provider.of<AuthProvider>(context, listen: false).apiService;
+    if (api.token == 'demo_token') {
+      await _applySyntheticDemoTrack(rangeFrom: from, rangeTo: to);
+      return;
+    }
+    if (api.token == 'test2_token') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Трек доступен только при подключении к серверу'),
+        ),
+      );
+      return;
+    }
+
+    try {
+      final items = await TelemetryTrackLoader.fetchPoints(
+        api: api,
+        carId: widget.car.id,
+        fromUtc: from,
+        toUtc: to,
+        pageLimit: 2500,
+        maxPages: 80,
+      );
+      final trackData = _trackDataFromRawItems(
+        items,
+        rangeFrom: from,
+        rangeTo: to,
+      );
+      await _appendTrackFromCurrentLocation(
+        trackData,
+        fallbackTime: to,
+      );
+
+      if (!mounted) return;
+
+      if (trackData.isEmpty) {
+        setState(() {
+          _trackPoints = [];
+          _trackData = [];
+          _telemetryPanelVisible = false;
+          _trackSummaryPeriodText = null;
+          _trackSummaryPathKm = null;
+        });
+        unawaited(_prepareMapkitIcons());
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              items.isEmpty
+                  ? 'За выбранный диапазон нет точек телеметрии'
+                  : 'В выбранном диапазоне пришли записи без координат',
+            ),
+          ),
+        );
+        return;
+      }
+
+      final normalized = await _normalizeTrackData(trackData);
+      if (normalized.length <= 1) {
+        final target = normalized.isNotEmpty
+            ? normalized.first
+            : trackData.first;
+        setState(() {
+          _telemetryPanelVisible = false;
+          _trackData = normalized;
+          _trackPoints = [target.latLng];
+          _trackSummaryPeriodText = _formatTrackPeriodRange(from, to);
+          _trackSummaryPathKm = 0;
+        });
+        unawaited(_prepareMapkitIcons());
+        await _moveCameraTo(
+          target.latLng.latitude,
+          target.latLng.longitude,
+          zoom: 15,
+        );
+        return;
+      }
+
+      final pathKmRange = _trackPathLengthKmFromData(normalized);
+      setState(() {
+        _telemetryPanelVisible = false;
+        _trackData = normalized;
+        _trackPoints = normalized.map((e) => e.latLng).toList();
+        _trackSummaryPeriodText = _formatTrackPeriodRange(from, to);
+        _trackSummaryPathKm = pathKmRange;
+      });
+      _rebuildTrackReplayTimeline();
+      unawaited(_prepareMapkitIcons());
+      final bounds = LatLngBounds.fromPoints(_trackPoints);
+      final latSpan = (bounds.north - bounds.south).abs();
+      final lonSpan = (bounds.east - bounds.west).abs();
+      if (latSpan < 0.00001 && lonSpan < 0.00001) {
+        await _moveCameraTo(
+          _trackPoints.first.latitude,
+          _trackPoints.first.longitude,
+          zoom: 16,
+        );
+      } else {
+        _runWhenFlutterMapReady(() {
+          _mapController.fitCamera(
+            CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.all(32)),
+          );
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      if (_isAuthExpiredError(e)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Сессия истекла. Пожалуйста, войдите заново.'),
+          ),
+        );
+        return;
+      }
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Ошибка загрузки трека: $msg')));
+    }
+  }
+
+  Widget _buildTrackControlsPanel() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            'Трек',
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.bold,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  textStyle: const TextStyle(fontSize: 11),
+                ),
+                onPressed: () => _loadTrackForPeriod('1h'),
+                child: const Text('1 ч'),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  textStyle: const TextStyle(fontSize: 11),
+                ),
+                onPressed: () => _loadTrackForPeriod('24h'),
+                child: const Text('сутки'),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  textStyle: const TextStyle(fontSize: 11),
+                ),
+                onPressed: () => _loadTrackForPeriod('7d'),
+                child: const Text('7 дн'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            'Выбор вручную (UTC)',
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  textStyle: const TextStyle(fontSize: 11),
+                ),
+                onPressed: _pickManualTrackFrom,
+                child: Text(
+                  'От: ${_formatUtcForUi(_manualTrackFromUtc)}',
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  textStyle: const TextStyle(fontSize: 11),
+                ),
+                onPressed: _pickManualTrackTo,
+                child: Text(
+                  'До: ${_formatUtcForUi(_manualTrackToUtc)}',
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        FilledButton(
+          onPressed: () => _loadTrackForRange(
+            fromUtc: _manualTrackFromUtc,
+            toUtc: _manualTrackToUtc,
+          ),
+          child: const Text('Построить трек'),
+        ),
+      ],
+    );
+  }
+
+  /// Заглушка для веб-версии (Chrome)
+  Widget _buildPlaceholderBody(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: const [
+          Icon(Icons.map_outlined, size: 64, color: Colors.grey),
+          SizedBox(height: 16),
+          Text(
+            'Яндекс.Карты доступны\nна Android и iOS',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 18, color: Colors.grey),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMapPlacesListPanel() {
+    return MapPlacesActionsPanel(
+      savedPlaces: _savedPlaces,
+      formatPlaceName: _normalizePlaceName,
+      onClose: () => setState(() => _listExpanded = false),
+      onAddPlace: () {
+        final center = _lastMapCenter ?? _carLocationPoint;
+        if (center != null) {
+          _showAddPlaceDialog(lat: center.latitude, lon: center.longitude);
+        } else {
+          _showAddPlaceDialog(lat: _kMapDefaultLat, lon: _kMapDefaultLon);
+        }
+      },
+      onPlaceTap: (p) => _showSavedPlaceNavSheet(p),
+      onEditPlace: _showEditPlaceDialog,
+      onDeletePlace: (p) => unawaited(_deletePlace(p)),
+      onRouteToPlace: (p) => unawaited(
+        _startBackendRouteTo(
+          lat: p.latitude,
+          lon: p.longitude,
+          label: _normalizePlaceName(p.name),
+        ),
+      ),
+      onFuel: () => _openExternalSearch('АЗС рядом', 'заправки'),
+      onSto: () => _openExternalSearch('СТО рядом', 'СТО'),
+      onParking: () => _openExternalSearch('парковка рядом', 'парковки'),
+    );
+  }
+}
