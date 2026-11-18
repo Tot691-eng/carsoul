@@ -3131,6 +3131,19 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _refreshNavRemainingStats();
     _navEtaUiBucket = ((_navRemainingEtaS ?? 0) / 15).floor();
     _navDistUiBucket = ((_navRemainingDistanceM ?? 0) / 50).floor();
+    // 2D Yandex: обновление mapObjects часто сдвигает камеру — при ручном pan
+    // сохраняем позицию (иначе карта «липнет» к маршруту/маркеру).
+    final settings = context.read<MapProviderSettings>();
+    final preserveYandex = !settings.show3d &&
+        settings.mapProvider == AppConstants.mapProviderYandex &&
+        (_mapCameraDetached || _navCameraDetached);
+    if (preserveYandex) {
+      unawaited(_withPreservedYandexCamera(() {
+        if (!mounted) return;
+        setState(() => _invalidateYandexMapObjectsCache());
+      }));
+      return;
+    }
     setState(() {
       _invalidateYandexMapObjectsCache();
     });
