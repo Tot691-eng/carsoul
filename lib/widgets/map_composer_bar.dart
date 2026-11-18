@@ -18,6 +18,7 @@ class MapComposerBar extends StatefulWidget {
     this.voiceActive = false,
     this.showFocusCar = false,
     this.onFocusCar,
+    this.onFocusChanged,
   });
 
   final TextEditingController controller;
@@ -31,6 +32,9 @@ class MapComposerBar extends StatefulWidget {
   /// «К машине» — рядом с «+», только когда камера ушла с ведения.
   final bool showFocusCar;
   final VoidCallback? onFocusCar;
+
+  /// Фокус строки поиска — для панели «Последние места».
+  final ValueChanged<bool>? onFocusChanged;
 
   @override
   State<MapComposerBar> createState() => _MapComposerBarState();
@@ -172,32 +176,37 @@ class _MapComposerBarState extends State<MapComposerBar> {
               children: [
                 if (!buttonsOnRight) ...sideButtons,
                 Expanded(
-                  child: TextField(
-                    controller: widget.controller,
-                    minLines: 1,
-                    maxLines: 4,
-                    textInputAction: TextInputAction.send,
-                    onSubmitted: (_) => widget.onSubmit(),
-                    decoration: InputDecoration(
-                      hintText: hint,
-                      hintStyle: TextStyle(
-                        color: HubTheme.secondaryText.withValues(alpha: 0.55),
-                        fontWeight: FontWeight.w400,
-                        fontSize: 15,
-                      ),
-                      filled: false,
-                      border: noBorder,
-                      enabledBorder: noBorder,
-                      focusedBorder: noBorder,
-                      disabledBorder: noBorder,
-                      errorBorder: noBorder,
-                      focusedErrorBorder: noBorder,
-                      isDense: true,
-                      contentPadding: EdgeInsets.fromLTRB(
-                        buttonsOnRight ? 16 : 8,
-                        5,
-                        buttonsOnRight ? 8 : 16,
-                        5,
+                  child: Focus(
+                    onFocusChange: (focused) =>
+                        widget.onFocusChanged?.call(focused),
+                    child: TextField(
+                      controller: widget.controller,
+                      minLines: 1,
+                      maxLines: 4,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => widget.onSubmit(),
+                      decoration: InputDecoration(
+                        hintText: hint,
+                        hintStyle: TextStyle(
+                          color:
+                              HubTheme.secondaryText.withValues(alpha: 0.55),
+                          fontWeight: FontWeight.w400,
+                          fontSize: 15,
+                        ),
+                        filled: false,
+                        border: noBorder,
+                        enabledBorder: noBorder,
+                        focusedBorder: noBorder,
+                        disabledBorder: noBorder,
+                        errorBorder: noBorder,
+                        focusedErrorBorder: noBorder,
+                        isDense: true,
+                        contentPadding: EdgeInsets.fromLTRB(
+                          buttonsOnRight ? 16 : 8,
+                          5,
+                          buttonsOnRight ? 8 : 16,
+                          5,
+                        ),
                       ),
                     ),
                   ),

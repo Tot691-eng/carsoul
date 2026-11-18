@@ -22,6 +22,7 @@ import '../navigation/carsoul_libre_map.dart';
 import '../navigation/drive_camera.dart';
 import '../navigation/map_camera_bridge.dart';
 import '../navigation/map_nav_dialog.dart';
+import '../navigation/destination_history_store.dart';
 import '../navigation/navigation_motion.dart';
 import '../navigation/navigation_progress.dart';
 import '../navigation/navigation_task.dart';
@@ -356,10 +357,19 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   double _navChromeMeasuredH = 0;
   static const double _kOrbAbovePanelGap = 10.0;
   bool _navDialogExpanded = true;
-  /// Маршрут подтверждён двойным тапом — альты скрыты, едем.
+  /// Маршрут подтверждён двойным тапом — навигация активна (альты НЕ стираем).
   bool _navRouteConfirmed = false;
   int? _navRouteArmedIndex;
   DateTime? _navRouteArmedAt;
+  /// Авто-перестроение при устойчивом off-route.
+  DateTime? _offRouteSince;
+  DateTime? _lastAutoRerouteAt;
+  bool _autoRerouteBusy = false;
+  static const Duration _kOffRouteHold = Duration(seconds: 5);
+  static const Duration _kRerouteCooldown = Duration(seconds: 25);
+  /// История пунктов назначения над композером.
+  bool _composerFocused = false;
+  List<DestinationHistoryEntry> _destinationHistory = const [];
   /// 2D/навигация: пользователь увёл карту пальцем — не форсируем recenter.
   bool _navCameraDetached = false;
   /// 2D вне маршрута: ручной pan — не возвращаем камеру телеметрией/follow.
@@ -824,6 +834,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     VehiclePositionSettings.instance.addListener(_onNavigationFix);
     _navMotion.addListener(_onNavMotionTick);
     unawaited(_loadNavigationChrome());
+    unawaited(_loadDestinationHistory());
     unawaited(_initNavSpeech());
     unawaited(_initNowPlaying());
     SavedRouteMapPreview.instance.addListener(_onSavedRouteMapPreviewUpdate);
@@ -2133,10 +2144,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
 
     // Альты после выбранного — не встают в цепочку gradientLength.
+    // Тап по линии переключает активный маршрут (список альтов сохраняется).
     for (var i = 0; i < task.routes.length; i++) {
       if (i == task.selectedRouteIndex) continue;
       final geom = task.routes[i].geometry;
       if (geom.length < 2) continue;
+      final altIndex = i;
       objects.add(
         ym.PolylineMapObject(
           mapId: ym.MapObjectId('nav_route_alt_$i'),
@@ -2150,6 +2163,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           strokeColor: _kNavRouteAltColor.withValues(alpha: 0.85),
           zIndex: 35,
           turnRadius: 0,
+          consumeTapEvents: true,
+          onTap: (_, __) => unawaited(_onAltRoutePolylineTap(altIndex)),
         ),
       );
     }
@@ -3271,6 +3286,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   void _onNavMotionTick() {
     if (!mounted || !_navRouteActive) return;
+    _maybeAutoReroute();
     _refreshNavRemainingStats();
     final cell = _navMotion.trimCell;
     final cellChanged = cell != _lastNavMotionTrimCell;
@@ -3522,6 +3538,261 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Устойчивый off-route → новый запрос до того же назначения без сброса сессии.
+  void _maybeAutoReroute() {
+    if (!_navRouteConfirmed || _autoRerouteBusy) {
+      if (!_navMotion.offRoute) _offRouteSince = null;
+      return;
+    }
+    if (!_navMotion.offRoute) {
+      _offRouteSince = null;
+      return;
+    }
+    if (_navMotion.gpsStale) return;
+    final phone = PhoneFixSource.instance.fix;
+    final acc = phone?.accuracyM;
+    if (acc != null && acc > 45) return;
+    final now = DateTime.now();
+    _offRouteSince ??= now;
+    if (now.difference(_offRouteSince!) < _kOffRouteHold) return;
+    final last = _lastAutoRerouteAt;
+    if (last != null && now.difference(last) < _kRerouteCooldown) return;
+    unawaited(_autoRerouteFromOffRoute());
+  }
+
+  Future<void> _autoRerouteFromOffRoute() async {
+    if (_autoRerouteBusy || !_navRouteConfirmed) return;
+    final task = _navTask;
+    if (task == null || !task.hasDestination) return;
+    _autoRerouteBusy = true;
+    _lastAutoRerouteAt = DateTime.now();
+    try {
+      await _speakNav(
+        '${widget.car.nickname}: выехали с маршрута, перестраиваю путь.',
+      );
+      await _ensurePhoneOriginForRouting();
+      final origin = _resolveRouteOrigin();
+      if (origin == null) {
+        await _speakNav(
+          '${widget.car.nickname}: нет GPS — оставляю прежний маршрут.',
+        );
+        return;
+      }
+      final response = await _routing().fetchRoute(
+        origin: origin,
+        destination: RouteLatLon(
+          lat: task.destinationLat!,
+          lon: task.destinationLon!,
+        ),
+        alternatives: true,
+      );
+      if (!mounted) return;
+      final current = _navTask;
+      if (current == null ||
+          current.destinationLat != task.destinationLat ||
+          current.destinationLon != task.destinationLon) {
+        return;
+      }
+      if (response.routes.isEmpty) {
+        await _speakNav(
+          '${widget.car.nickname}: сервер не вернул маршрут — едем по прежнему.',
+        );
+        return;
+      }
+      final ready = current.copyWith(
+        phase: NavigationTaskPhase.ready,
+        routerReady: true,
+        clearError: true,
+        originLat: origin.lat,
+        originLon: origin.lon,
+        routes: response.routes,
+        selectedRouteIndex: 0,
+        points: [
+          for (final p in response.routes.first.geometry)
+            (lat: p.lat, lon: p.lon),
+        ],
+      );
+      setState(() {
+        _navTask = ready;
+        _navRouteConfirmed = true;
+        _navRouteArmedIndex = null;
+        _navRouteArmedAt = null;
+        _offRouteSince = null;
+        _navDialogExpanded = true;
+        _invalidateYandexMapObjectsCache();
+      });
+      RouteTrafficColors.resetProgress();
+      _syncNavMotionFromTask();
+      await _persistNavTask(ready);
+      final selected = ready.selectedRoute;
+      if (selected != null) {
+        await _speakNav(
+          NavigationVoice.routeBuiltSpeech(
+            carName: widget.car.nickname,
+            selected: selected,
+            alternatives: ready.routes,
+            destinationLabel: ready.destinationLabel ?? ready.title,
+          ),
+        );
+      }
+    } on RoutingException catch (e) {
+      if (e.code == 'CANCELLED') return;
+      await _speakNav(
+        '${widget.car.nickname}: не удалось перестроить — едем по прежнему маршруту.',
+      );
+    } catch (_) {
+      await _speakNav(
+        '${widget.car.nickname}: не удалось перестроить — едем по прежнему маршруту.',
+      );
+    } finally {
+      _autoRerouteBusy = false;
+    }
+  }
+
+  Future<void> _onAltRoutePolylineTap(int index) async {
+    final task = _navTask;
+    if (task == null || index < 0 || index >= task.routes.length) return;
+    if (index == task.selectedRouteIndex) {
+      if (!_navDialogExpanded) setState(() => _navDialogExpanded = true);
+      return;
+    }
+    setState(() {
+      _navDialogExpanded = true;
+      _navRouteArmedIndex = null;
+      _navRouteArmedAt = null;
+    });
+    if (_navRouteConfirmed) {
+      await _selectNavRoute(index, keepConfirmed: true);
+      await _speakNav(
+        '${widget.car.nickname}: переключаюсь на '
+        '${index == 0 ? 'основной' : 'альтернативный'} маршрут.',
+      );
+    } else {
+      await _onNavRouteChipTap(index);
+    }
+  }
+
+  /// Ближайшая альтернатива к точке касания (FlutterMap / fallback).
+  int? _nearestAltRouteIndex(double lat, double lon, {double maxMeters = 90}) {
+    final task = _navTask;
+    if (task == null || task.routes.length < 2) return null;
+    var bestI = -1;
+    var bestD = maxMeters;
+    for (var i = 0; i < task.routes.length; i++) {
+      if (i == task.selectedRouteIndex) continue;
+      final d = _minDistanceToGeometryM(lat, lon, task.routes[i].geometry);
+      if (d < bestD) {
+        bestD = d;
+        bestI = i;
+      }
+    }
+    return bestI >= 0 ? bestI : null;
+  }
+
+  static double _minDistanceToGeometryM(
+    double lat,
+    double lon,
+    List<RouteLatLon> geom,
+  ) {
+    if (geom.isEmpty) return double.infinity;
+    if (geom.length == 1) {
+      return _haversineMeters(lat, lon, geom.first.lat, geom.first.lon);
+    }
+    var minD = double.infinity;
+    for (var i = 0; i < geom.length - 1; i++) {
+      final a = geom[i];
+      final b = geom[i + 1];
+      final d = _distancePointToSegmentM(
+        lat,
+        lon,
+        a.lat,
+        a.lon,
+        b.lat,
+        b.lon,
+      );
+      if (d < minD) minD = d;
+    }
+    return minD;
+  }
+
+  static double _distancePointToSegmentM(
+    double pLat,
+    double pLon,
+    double aLat,
+    double aLon,
+    double bLat,
+    double bLon,
+  ) {
+    // Локальная аппроксимация в метрах около сегмента.
+    final midLat = (aLat + bLat) / 2.0;
+    final mPerDegLat = 111320.0;
+    final mPerDegLon = 111320.0 * math.cos(midLat * math.pi / 180.0);
+    final ax = (aLon - pLon) * mPerDegLon;
+    final ay = (aLat - pLat) * mPerDegLat;
+    final bx = (bLon - pLon) * mPerDegLon;
+    final by = (bLat - pLat) * mPerDegLat;
+    final abx = bx - ax;
+    final aby = by - ay;
+    final apx = -ax;
+    final apy = -ay;
+    final ab2 = abx * abx + aby * aby;
+    if (ab2 < 1e-6) {
+      return math.sqrt(ax * ax + ay * ay);
+    }
+    var t = (apx * abx + apy * aby) / ab2;
+    t = t.clamp(0.0, 1.0);
+    final cx = ax + abx * t;
+    final cy = ay + aby * t;
+    return math.sqrt(cx * cx + cy * cy);
+  }
+
+  Future<void> _loadDestinationHistory() async {
+    if (!mounted) return;
+    final email =
+        Provider.of<AuthProvider>(context, listen: false).email ?? '';
+    final prefs = await SharedPreferences.getInstance();
+    final list = await DestinationHistoryStore.load(
+      prefs: prefs,
+      userEmail: email,
+    );
+    if (!mounted) return;
+    setState(() => _destinationHistory = list);
+  }
+
+  Future<void> _rememberDestinationFromTask(NavigationTask task) async {
+    if (!task.hasDestination || !mounted) return;
+    final email =
+        Provider.of<AuthProvider>(context, listen: false).email ?? '';
+    final prefs = await SharedPreferences.getInstance();
+    final label = (task.destinationLabel ?? task.title).trim();
+    await DestinationHistoryStore.remember(
+      prefs: prefs,
+      userEmail: email,
+      label: label.isEmpty ? 'Место' : label,
+      lat: task.destinationLat!,
+      lon: task.destinationLon!,
+    );
+    await _loadDestinationHistory();
+  }
+
+  Future<void> _clearDestinationHistory() async {
+    if (!mounted) return;
+    final email =
+        Provider.of<AuthProvider>(context, listen: false).email ?? '';
+    final prefs = await SharedPreferences.getInstance();
+    await DestinationHistoryStore.clear(prefs: prefs, userEmail: email);
+    if (!mounted) return;
+    setState(() => _destinationHistory = const []);
+  }
+
+  Future<void> _routeToHistoryEntry(DestinationHistoryEntry e) async {
+    setState(() {
+      _composerFocused = false;
+      FocusScope.of(context).unfocus();
+    });
+    await _startBackendRouteTo(lat: e.lat, lon: e.lon, label: e.label);
+  }
+
   Future<void> _runBackendRouting(NavigationTask base) async {
     await _ensurePhoneOriginForRouting();
     final origin = _resolveRouteOrigin();
@@ -3639,7 +3910,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _selectNavRoute(int index) async {
+  Future<void> _selectNavRoute(
+    int index, {
+    bool keepConfirmed = false,
+  }) async {
     final task = _navTask;
     if (task == null || index < 0 || index >= task.routes.length) return;
     final next = task.copyWith(
@@ -3650,7 +3924,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     );
     setState(() {
       _navTask = next;
-      _navRouteConfirmed = false;
+      if (!keepConfirmed) _navRouteConfirmed = false;
       _invalidateYandexMapObjectsCache();
     });
     RouteTrafficColors.resetProgress();
@@ -3658,10 +3932,32 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     await _persistNavTask(next);
   }
 
-  /// Первое нажатие — превью (панель остаётся), второе по тому же — подтверждение.
+  /// Первое нажатие — превью; второе — подтверждение.
+  /// Если уже едем (`_navRouteConfirmed`) — одно нажатие переключает маршрут,
+  /// список альтернатив в задаче не очищается.
   Future<void> _onNavRouteChipTap(int index) async {
     final task = _navTask;
     if (task == null || index < 0 || index >= task.routes.length) return;
+    if (_navRouteConfirmed) {
+      if (task.selectedRouteIndex == index) {
+        setState(() => _navDialogExpanded = true);
+        return;
+      }
+      setState(() {
+        _navRouteArmedIndex = null;
+        _navRouteArmedAt = null;
+        _navDialogExpanded = true;
+      });
+      await _selectNavRoute(index, keepConfirmed: true);
+      final selected = _navTask?.selectedRoute;
+      if (selected != null) {
+        await _speakNav(
+          '${widget.car.nickname}: переключаюсь на '
+          '${index == 0 ? 'основной' : 'альтернативный'} маршрут.',
+        );
+      }
+      return;
+    }
     final armedSame = _navRouteArmedIndex == index &&
         task.selectedRouteIndex == index;
     if (!armedSame) {
@@ -3700,6 +3996,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         _follow3dEpoch++;
       }
     });
+    final confirmed = _navTask;
+    if (confirmed != null) {
+      unawaited(_rememberDestinationFromTask(confirmed));
+    }
     final selected = _navTask?.selectedRoute;
     if (selected != null) {
       await _speakNav(
@@ -7663,6 +7963,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                         await _applyYandexCameraFromState();
                       },
                       onUserLocationAdded: _onYandexUserLocationAdded,
+                      onMapTap: (ym.Point point) {
+                        final i = _nearestAltRouteIndex(
+                          point.latitude,
+                          point.longitude,
+                        );
+                        if (i != null) {
+                          unawaited(_onAltRoutePolylineTap(i));
+                        }
+                      },
                       onMapLongTap: (ym.Point point) {
                         _onMapLongPressAt(
                           point.latitude,
@@ -7700,6 +8009,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                         ),
                         onMapReady: () {
                           _flutterMapReady = true;
+                        },
+                        onTap: (tapPos, point) {
+                          final i = _nearestAltRouteIndex(
+                            point.latitude,
+                            point.longitude,
+                          );
+                          if (i != null) {
+                            unawaited(_onAltRoutePolylineTap(i));
+                          }
                         },
                         onLongPress: (tapPos, point) => _onMapLongPressAt(
                           point.latitude,
@@ -8215,34 +8533,123 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 ),
               ),
 
-            // Строка ввода как на главной.
+            // Строка ввода как на главной + история последних мест.
             if (!_telemetryPanelVisible)
               Positioned(
                 left: 0,
                 right: 0,
                 bottom: 0,
-                child: MapComposerBar(
-                  controller: _mapComposerController,
-                  toolsExpanded: _mapToolsExpanded,
-                  voiceActive: _mapVoiceListening,
-                  carName: widget.car.nickname,
-                  showFocusCar: _shouldShowReturnToCarFab(
-                    mapSettings.show3d,
-                  ),
-                  onFocusCar: () => unawaited(
-                    _navRouteActive
-                        ? _focusCameraOnNavGuidance(snapFollow: true)
-                        : _followSelectedCarIn3d(),
-                  ),
-                  onToggleTools: () => setState(() {
-                    _mapToolsExpanded = !_mapToolsExpanded;
-                    if (_mapToolsExpanded) {
-                      _listExpanded = false;
-                      _carsPickerExpanded = false;
-                    }
-                  }),
-                  onSubmit: () => unawaited(_submitMapComposer()),
-                  onVoice: () => unawaited(_onMapComposerVoice()),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_composerFocused &&
+                        _destinationHistory.isNotEmpty &&
+                        !_mapToolsExpanded)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                        child: Material(
+                          color: HubTheme.panelOf(context),
+                          borderRadius: BorderRadius.circular(16),
+                          elevation: 0,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: HubTheme.panelOf(context),
+                              borderRadius: BorderRadius.circular(16),
+                              boxShadow: HubTheme.softShadowOf(context),
+                            ),
+                            padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        'Последние места',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 13,
+                                          color: HubTheme.textOf(context),
+                                        ),
+                                      ),
+                                    ),
+                                    TextButton(
+                                      onPressed: () =>
+                                          unawaited(_clearDestinationHistory()),
+                                      style: TextButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                        ),
+                                        foregroundColor:
+                                            HubTheme.mutedTextOf(context),
+                                      ),
+                                      child: const Text(
+                                        'Очистить',
+                                        style: TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                for (final e in _destinationHistory.take(8))
+                                  ListTile(
+                                    dense: true,
+                                    visualDensity: VisualDensity.compact,
+                                    contentPadding: EdgeInsets.zero,
+                                    leading: Icon(
+                                      Icons.history_rounded,
+                                      size: 20,
+                                      color: HubTheme.primary,
+                                    ),
+                                    title: Text(
+                                      e.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                        color: HubTheme.textOf(context),
+                                      ),
+                                    ),
+                                    onTap: () =>
+                                        unawaited(_routeToHistoryEntry(e)),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    MapComposerBar(
+                      controller: _mapComposerController,
+                      toolsExpanded: _mapToolsExpanded,
+                      voiceActive: _mapVoiceListening,
+                      carName: widget.car.nickname,
+                      showFocusCar: _shouldShowReturnToCarFab(
+                        mapSettings.show3d,
+                      ),
+                      onFocusCar: () => unawaited(
+                        _navRouteActive
+                            ? _focusCameraOnNavGuidance(snapFollow: true)
+                            : _followSelectedCarIn3d(),
+                      ),
+                      onFocusChanged: (focused) {
+                        setState(() => _composerFocused = focused);
+                        if (focused) unawaited(_loadDestinationHistory());
+                      },
+                      onToggleTools: () => setState(() {
+                        _mapToolsExpanded = !_mapToolsExpanded;
+                        if (_mapToolsExpanded) {
+                          _listExpanded = false;
+                          _carsPickerExpanded = false;
+                        }
+                      }),
+                      onSubmit: () => unawaited(_submitMapComposer()),
+                      onVoice: () => unawaited(_onMapComposerVoice()),
+                    ),
+                  ],
                 ),
               ),
 

@@ -49,7 +49,7 @@ class MapNavDialog extends StatelessWidget {
   final List<String> suggestions;
   final ValueChanged<String>? onPickSuggestion;
 
-  /// Маршрут подтверждён двойным тапом — альты скрыты.
+  /// Маршрут подтверждён — навигация активна; альты остаются в списке.
   final bool routeConfirmed;
 
   /// Индекс чипа, по которому ждём второе нажатие.
@@ -225,8 +225,10 @@ class MapNavDialog extends StatelessWidget {
           duration: const Duration(milliseconds: 280),
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
-          child: (!routeConfirmed && task.routes.isNotEmpty)
-              ? Column(
+          // Альтернативы остаются после подтверждения: confirmed ≠ «стереть варианты».
+          child: task.routes.isEmpty
+              ? const SizedBox.shrink()
+              : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const SizedBox(height: 10),
@@ -236,9 +238,9 @@ class MapNavDialog extends StatelessWidget {
                       children: [
                         if (task.routes.length == 1)
                           _HubRouteChip(
-                            label: 'Поехали',
+                            label: routeConfirmed ? 'Маршрут' : 'Поехали',
                             selected: true,
-                            armed: armedRouteIndex == 0,
+                            armed: !routeConfirmed && armedRouteIndex == 0,
                             onTap: onSelectRoute == null
                                 ? null
                                 : () => onSelectRoute!(0),
@@ -248,14 +250,15 @@ class MapNavDialog extends StatelessWidget {
                             _HubRouteChip(
                               label: i == 0 ? 'Основной' : 'Альт. $i',
                               selected: i == task.selectedRouteIndex,
-                              armed: armedRouteIndex == i,
+                              armed: !routeConfirmed &&
+                                  armedRouteIndex == i,
                               onTap: onSelectRoute == null
                                   ? null
                                   : () => onSelectRoute!(i),
                             ),
                       ],
                     ),
-                    if (armedRouteIndex != null) ...[
+                    if (!routeConfirmed && armedRouteIndex != null) ...[
                       const SizedBox(height: 6),
                       Text(
                         'Нажми ещё раз, чтобы поехать этим путём.',
@@ -265,9 +268,18 @@ class MapNavDialog extends StatelessWidget {
                         ),
                       ),
                     ],
+                    if (routeConfirmed && task.routes.length > 1) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Можно переключить маршрут чипом или нажатием на линию на карте.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: HubTheme.mutedTextOf(context),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
                   ],
-                )
-              : const SizedBox.shrink(),
+                ),
         ),
       ] else ...[
         const SizedBox(height: 4),
