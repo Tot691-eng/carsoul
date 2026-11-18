@@ -49,13 +49,12 @@ Map<String, Object> _prefsWithSpendAndIce() {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('compactLine empty allow never mentions spend or service', () async {
+  test('compactLine default allow is empty (no spend/service)', () async {
     SharedPreferences.setMockInitialValues(_prefsWithSpendAndIce());
     final prefs = await SharedPreferences.getInstance();
     final line = await CarLivingContextService.compactLine(
       car: _car(),
       prefs: prefs,
-      allow: const {},
     );
     expect(line, isNull);
   });

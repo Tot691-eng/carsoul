@@ -125,10 +125,8 @@ class CarLivingContextService {
   static Future<String?> compactLine({
     required Car car,
     required SharedPreferences prefs,
-    Set<LivingContextHint> allow = const {
-      LivingContextHint.serviceKm,
-      LivingContextHint.spend7d,
-    },
+    /// Opt-in only: empty default so weather/alerts never inherit spend/ТО.
+    Set<LivingContextHint> allow = const {},
   }) async {
     if (allow.isEmpty) return null;
     final c = await buildLivingContext(car: car, prefs: prefs);
