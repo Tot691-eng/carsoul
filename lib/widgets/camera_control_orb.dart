@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../ui/hub_theme.dart';
 
-/// Интерактивный шарик управления bearing/pitch. Только внутри меню «+».
+/// Интерактивный шарик управления bearing/pitch. На карте (3D), не в меню «+».
 class CameraControlOrb extends StatefulWidget {
   const CameraControlOrb({
     super.key,

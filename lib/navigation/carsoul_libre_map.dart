@@ -850,9 +850,9 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
             tilt: DriveCamera.tiltDeg,
           ),
           compassEnabled: true,
-          // Слева: справа чип погоды перекрывал компас.
+          // Ниже шапки (имя/телеметрия), иначе нативный компас уезжает под оверлеи.
           compassViewPosition: ml.CompassViewPosition.topLeft,
-          compassViewMargins: const math.Point(12, 12),
+          compassViewMargins: const math.Point(14, 108),
           logoViewMargins: const math.Point(8, 36),
           attributionButtonPosition: ml.AttributionButtonPosition.bottomLeft,
           attributionButtonMargins: const math.Point(8, 8),

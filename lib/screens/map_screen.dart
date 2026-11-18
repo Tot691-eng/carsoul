@@ -6974,16 +6974,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       locked: false,
     );
 
-    final orb = CameraControlOrb(
-      bearingDeg: _manualCameraPose
-          ? _manualBearingDeg
-          : (_cameraBridge.currentBearing?.call() ?? 0),
-      tiltDeg: _manualCameraPose
-          ? _manualTiltDeg
-          : (_cameraBridge.currentTilt?.call() ?? DriveCamera.tiltDeg),
-      onNudge: (dx, dy) => unawaited(_nudgeCameraFromOrb(dx, dy)),
-      onReset: () => unawaited(_resetCameraPose()),
-    );
     final resetCamFab = _mapControlCircleFab(
       icon: Icons.center_focus_strong_outlined,
       tooltip: 'Сброс камеры / следование',
@@ -6991,11 +6981,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       locked: false,
     );
 
-    // «К машине» — в правом нижнем углу панели маршрута; в колонке FABs не дублируем.
-    // Orb — только здесь (меню «+»), не на чистой карте.
+    // Меню «+»: только инструменты. Orb/zoom — отдельный слой на карте.
     final verticalFabs = <Widget>[
-      orb,
-      const SizedBox(height: 4),
       resetCamFab,
       view3dFab,
       carFab,
@@ -7058,10 +7045,66 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   double get _mapFabColumnHeight {
     final n = _mapFabCountVisible;
-    // + orb (~72) + reset FAB уже в счёте; orb выше круга.
-    return _kMapControlFabSize * n +
-        _kMapFabGap * (n - 1) +
-        28;
+    return _kMapControlFabSize * n + _kMapFabGap * (n - 1);
+  }
+
+  /// Оценка высоты панели маршрута — чтобы zoom/orb сидели над ней.
+  double _navInfoPanelHeight(double maxHeight) {
+    if (_navTask == null && _mapRouteSuggestions.isEmpty) return 0;
+    if (_mapToolsExpanded || _telemetryPanelVisible) return 0;
+    if (_navDialogExpanded) {
+      return (maxHeight * 0.34).clamp(120.0, 280.0);
+    }
+    return 92.0;
+  }
+
+  Widget _buildThumbCameraControls({
+    required bool edgeOnRight,
+    required bool show3d,
+    required bool visible,
+  }) {
+    final orb = CameraControlOrb(
+      bearingDeg: _manualCameraPose
+          ? _manualBearingDeg
+          : (_cameraBridge.currentBearing?.call() ?? 0),
+      tiltDeg: _manualCameraPose
+          ? _manualTiltDeg
+          : (_cameraBridge.currentTilt?.call() ?? DriveCamera.tiltDeg),
+      onNudge: (dx, dy) => unawaited(_nudgeCameraFromOrb(dx, dy)),
+      onReset: () => unawaited(_resetCameraPose()),
+    );
+    return IgnorePointer(
+      ignoring: !visible,
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        opacity: visible ? 1 : 0,
+        child: AnimatedSlide(
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+          offset: visible
+              ? Offset.zero
+              : Offset(edgeOnRight ? 0.35 : -0.35, 0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: edgeOnRight
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            children: [
+              MapZoomControls(
+                visible: true,
+                onZoomIn: () => unawaited(_zoomMapBy(1)),
+                onZoomOut: () => unawaited(_zoomMapBy(-1)),
+              ),
+              if (show3d) ...[
+                const SizedBox(height: 10),
+                orb,
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   /// Базовый зазор над краем; к нему всегда добавляется viewPadding.bottom
@@ -7297,38 +7340,39 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                     ),
             ),
 
-            // Имя автомобиля сверху
-            Positioned(
-              top: 16,
-              left: 16,
-              right: 16,
-              child: Center(
-                child: GestureDetector(
-                  onTap: () {
-                    if (_carLocationPoint != null) {
-                      _onCarMarkerTap(point: _carLocationPoint!);
-                    }
-                  },
-                  child: Text(
-                    widget.car.nickname,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: Theme.of(context).colorScheme.primary,
+            // Имя / телеметрия — скрываем при открытом «+» (остаётся строка ввода).
+            if (!_mapToolsExpanded) ...[
+              Positioned(
+                top: 16,
+                left: 16,
+                right: 16,
+                child: Center(
+                  child: GestureDetector(
+                    onTap: () {
+                      if (_carLocationPoint != null) {
+                        _onCarMarkerTap(point: _carLocationPoint!);
+                      }
+                    },
+                    child: Text(
+                      widget.car.nickname,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-
-            if (!context.read<AuthProvider>().isFreeTier)
-              Positioned(
-                top: 46,
-                left: 24,
-                right: 24,
-                child: Center(child: _telemetryLinkChip()),
-              ),
+              if (!context.read<AuthProvider>().isFreeTier)
+                Positioned(
+                  top: 46,
+                  left: 24,
+                  right: 24,
+                  child: Center(child: _telemetryLinkChip()),
+                ),
+            ],
 
             // Только музыка (без маршрута) — тот же слой, что панель навигации.
             if (_navTask == null &&
@@ -7447,13 +7491,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 ),
               ),
 
-            Positioned(
-              // Ниже шапки; справа — чтобы не наезжать на компас 3D (top-left).
-              top: MediaQuery.paddingOf(context).top +
-                  (_telemetryPanelVisible ? 22 : 56),
-              right: 12,
-              child: MapWeatherChip(carId: widget.car.id),
-            ),
+            if (!_mapToolsExpanded)
+              Positioned(
+                // Ниже шапки; справа — компас 3D слева внизу от шапки.
+                top: MediaQuery.paddingOf(context).top +
+                    (_telemetryPanelVisible ? 22 : 56),
+                right: 12,
+                child: MapWeatherChip(carId: widget.car.id),
+              ),
 
             if (_phoneRouteRecordingActive)
               Positioned(
@@ -7603,31 +7648,38 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             // Компактная панель трека — над круглыми кнопками (удобно большим пальцем).
             if (hasTrackBar &&
                 !_telemetryPanelVisible &&
-                !_listExpanded)
+                !_listExpanded &&
+                !_mapToolsExpanded)
               Positioned(
                 left: 12,
                 right: 12,
-                bottom: fabBottom + _mapFabColumnHeight + 10,
+                bottom: fabBottom +
+                    composerReserve +
+                    _navInfoReserveHeight(constraints.maxHeight) +
+                    10,
                 child: _buildBottomTrackBar(),
               ),
 
-            // Zoom «+»/«−» сверху — видны только когда меню «+» закрыто.
+            // Zoom под большим пальцем; на 3D — шарик камеры под ним.
+            // На маршруте оба стоят над окном информации. При «+» скрываются.
             Positioned(
-              top: MediaQuery.paddingOf(context).top + 10,
               right: fabOnRight ? 12 : null,
               left: fabOnRight ? null : 12,
-              child: MapZoomControls(
+              bottom: fabBottom +
+                  composerReserve +
+                  _navInfoReserveHeight(constraints.maxHeight) +
+                  10,
+              child: _buildThumbCameraControls(
+                edgeOnRight: fabOnRight,
+                show3d: mapSettings.show3d,
                 visible: !_mapToolsExpanded &&
                     !_telemetryPanelVisible &&
                     !_listExpanded &&
                     !_carsPickerExpanded,
-                onZoomIn: () => unawaited(_zoomMapBy(1)),
-                onZoomOut: () => unawaited(_zoomMapBy(-1)),
               ),
             ),
 
-            // Инструменты карты — только у края (не на всю ширину: иначе pan 2D мёртв).
-            // Внутри: Camera Control Orb + FABs. Zoom сверху при этом скрыт.
+            // Инструменты меню «+» у края. Orb/zoom здесь не живут.
             AnimatedPositioned(
               duration: const Duration(milliseconds: 320),
               curve: Curves.easeOutCubic,
