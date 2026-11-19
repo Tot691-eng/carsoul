@@ -355,6 +355,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   final MapCameraBridge _cameraBridge = MapCameraBridge();
   /// Измеренная высота панели маршрута (для постоянного зазора до orb/zoom).
   double _navChromeMeasuredH = 0;
+  /// Высота панели проигрывателя трека — zoom/orb поднимаются над ней.
+  double _trackBarMeasuredH = 0;
   static const double _kOrbAbovePanelGap = 10.0;
   bool _navDialogExpanded = true;
   /// Маршрут подтверждён двойным тапом — навигация активна (альты НЕ стираем).
@@ -7733,6 +7735,22 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     setState(() => _navChromeMeasuredH = h);
   }
 
+  void _reportTrackBarHeight(Size size) {
+    final h = size.height;
+    if (!mounted || (h - _trackBarMeasuredH).abs() <= 1.5) return;
+    setState(() => _trackBarMeasuredH = h);
+  }
+
+  /// Зазор под zoom/orb, когда открыта панель трека (не для самой панели).
+  double _trackBarReserveForControls() {
+    if (_telemetryPanelVisible || _listExpanded || _mapToolsExpanded) return 0;
+    final text = (_trackSummaryPeriodText ?? '').trim();
+    if (text.isEmpty) return 0;
+    // Fallback до первого measure: период + «создать маршрут» + play + слайдер.
+    final h = _trackBarMeasuredH > 0 ? _trackBarMeasuredH : 148.0;
+    return h + _kOrbAbovePanelGap;
+  }
+
   /// Высота панели над композером + фиксированный зазор до orb/zoom.
   /// Зазор от верхнего края панели до шара одинаков при свёрнутой и раскрытой панели.
   double _navInfoReserveHeight(double maxHeight) {
@@ -8488,17 +8506,22 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                     composerReserve +
                     _navInfoReserveHeight(constraints.maxHeight) +
                     10,
-                child: _buildBottomTrackBar(),
+                child: _NavChromeSizeProbe(
+                  onSize: _reportTrackBarHeight,
+                  child: _buildBottomTrackBar(),
+                ),
               ),
 
             // Zoom под большим пальцем; на 3D — шарик камеры под ним.
-            // На маршруте оба стоят над окном информации. При «+» скрываются.
+            // На маршруте оба стоят над окном информации; над панелью трека — тоже.
+            // При «+» скрываются.
             Positioned(
               right: fabOnRight ? 12 : null,
               left: fabOnRight ? null : 12,
               bottom: fabBottom +
                   composerReserve +
                   _navInfoReserveHeight(constraints.maxHeight) +
+                  _trackBarReserveForControls() +
                   10,
               child: _buildThumbCameraControls(
                 edgeOnRight: fabOnRight,
@@ -8967,6 +8990,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _trackData = [];
       _trackSummaryPeriodText = null;
       _trackSummaryPathKm = null;
+      _trackBarMeasuredH = 0;
     });
     unawaited(_prepareMapkitIcons());
   }
