@@ -133,6 +133,11 @@ class ChatMessageRouter {
       }
     }
 
+    // Музыка до openScreen/AI — иначе «включи музыку» уходит в LLM («сейчас включу»).
+    if (VoiceActionRouter.resolve(text).isMusic) {
+      return ChatMessageRoute.musicControl;
+    }
+
     final openCmd = CarsoulCommandRegistry.matchOpenOrAction(text);
     if (openCmd != null) {
       return ChatMessageRoute.openScreen;
@@ -158,10 +163,6 @@ class ChatMessageRouter {
 
     if (NavigationVoice.looksLikeRouteRequest(text)) {
       return ChatMessageRoute.navigationAsk;
-    }
-
-    if (VoiceActionRouter.resolve(text).isMusic) {
-      return ChatMessageRoute.musicControl;
     }
 
     if (CarTravelIdeasService.looksLikeTravelRequest(text) ||

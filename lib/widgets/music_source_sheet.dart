@@ -17,6 +17,7 @@ Future<bool> showMusicSourceSheet(
   if (!access) {
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       showDragHandle: true,
       isScrollControlled: true,
       builder: (ctx) {
@@ -89,6 +90,8 @@ Future<bool> showMusicSourceSheet(
   var launched = false;
   await showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
     showDragHandle: true,
     builder: (ctx) {
       final muted = HubTheme.mutedTextOf(ctx);

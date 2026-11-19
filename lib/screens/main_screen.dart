@@ -8527,6 +8527,7 @@ class _MainScreenState extends State<MainScreen>
 
   Future<void> _openHubMusicPicker() async {
     if (!mounted) return;
+    // Не звать _speakResponse здесь: он сразу возобновляет микрофон хаба.
     final ok = await showMusicSourceSheet(
       context,
       speakHint: '${_car.getDisplayName()}: что включить?',
@@ -8547,12 +8548,13 @@ class _MainScreenState extends State<MainScreen>
     await media.refresh();
     switch (action.kind) {
       case VoiceActionKind.musicOpen:
+        // Как на карте: всегда sheet источников, не прячемся за hasTrack.
+        await _openHubMusicPicker();
+        return true;
       case VoiceActionKind.musicPlay:
         final snap = media.snapshot;
         if (snap.playing || snap.hasTrack) {
-          if (action.kind == VoiceActionKind.musicPlay && !snap.playing) {
-            await media.play();
-          }
+          if (!snap.playing) await media.play();
           MusicPlayerUi.instance.open();
           return true;
         }

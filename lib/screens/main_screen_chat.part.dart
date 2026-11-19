@@ -1524,14 +1524,19 @@ extension _MainScreenChatHandlers on _MainScreenState {
         MusicPlayerUi.instance.open();
         return '$name: сделала потише.';
       case VoiceActionKind.musicOpen:
+        // Как на карте: всегда sheet источников.
+        if (!mounted) return '$name: выбери источник музыки.';
+        final openedOpen = await showMusicSourceSheet(
+          context,
+          speakHint: '$name: что включить?',
+        );
+        if (openedOpen) {
+          return '$name: открываю музыку.';
+        }
+        return '$name: выбери источник в меню или скажи ещё раз.';
       case VoiceActionKind.musicPlayPause:
         final snap = media.snapshot;
         if (snap.playing || snap.hasTrack) {
-          // «Включи музыку» при уже идущем треке — показать плеер, не глухой launchApp.
-          if (action.kind == VoiceActionKind.musicOpen && snap.playing) {
-            MusicPlayerUi.instance.open();
-            return NavigationVoice.musicAlreadySpeech(name);
-          }
           await media.playPause();
           MusicPlayerUi.instance.open();
           return NavigationVoice.musicAlreadySpeech(name);
