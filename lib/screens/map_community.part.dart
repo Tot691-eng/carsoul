@@ -506,6 +506,47 @@ extension _MapScreenCommunity on _MapScreenState {
   }
 
   void _onMapLongPressAt(double lat, double lon) {
+    // Уже выбрано «откуда» — следующее долгое нажатие задаёт «куда».
+    final pendingFrom = _routeFromPending;
+    if (pendingFrom != null) {
+      showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        builder: (ctx) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.flag_outlined),
+                title: const Text('Сюда — конец маршрута'),
+                subtitle: const Text('От выбранной точки на карте'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  unawaited(
+                    _startBackendRouteTo(
+                      lat: lat,
+                      lon: lon,
+                      label: 'Точка на карте',
+                      originOverride: pendingFrom,
+                    ),
+                  );
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.close_rounded),
+                title: const Text('Отменить «маршрут отсюда»'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _cancelRouteFromPending();
+                },
+              ),
+            ],
+          ),
+        ),
+      );
+      return;
+    }
+
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -514,9 +555,9 @@ extension _MapScreenCommunity on _MapScreenState {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              leading: const Icon(Icons.directions_car_outlined),
-              title: const Text('Построить маршрут сюда'),
-              subtitle: const Text('Через сервер CarSoul'),
+              leading: const Icon(Icons.flag_outlined),
+              title: const Text('Маршрут до'),
+              subtitle: const Text('От телефона к этой точке'),
               onTap: () {
                 Navigator.pop(ctx);
                 unawaited(
@@ -529,8 +570,17 @@ extension _MapScreenCommunity on _MapScreenState {
               },
             ),
             ListTile(
+              leading: const Icon(Icons.trip_origin_rounded),
+              title: const Text('Построить маршрут отсюда'),
+              subtitle: const Text('Потом укажите куда — карта или строка поиска'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _beginRouteFromHere(lat, lon);
+              },
+            ),
+            ListTile(
               leading: const Icon(Icons.bookmark_add_outlined),
-              title: const Text('Моё место'),
+              title: const Text('Личная точка'),
               subtitle: const Text('Только для вас'),
               onTap: () {
                 Navigator.pop(ctx);
@@ -540,7 +590,7 @@ extension _MapScreenCommunity on _MapScreenState {
             if (_communityLayerVisible)
               ListTile(
                 leading: const Icon(Icons.groups),
-                title: const Text('Общая метка'),
+                title: const Text('Общественная точка'),
                 subtitle: const Text('Для всех пользователей'),
                 onTap: () {
                   Navigator.pop(ctx);

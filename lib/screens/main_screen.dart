@@ -44,8 +44,10 @@ import '../navigation/navigation_task.dart';
 import '../navigation/navigation_voice.dart';
 import '../navigation/vehicle_position_settings.dart';
 import '../services/chat_message_router.dart';
+import '../services/music_player_ui.dart';
 import '../services/now_playing_media_service.dart';
 import '../services/voice_action_router.dart';
+import '../widgets/music_source_sheet.dart';
 import '../services/odometer_refresh_coordinator.dart';
 import '../services/car_life_engagement_service.dart';
 import '../services/car_telemetry_cache.dart';
@@ -491,6 +493,7 @@ class _MainScreenState extends State<MainScreen>
   String? _serviceAlertLine;
   /// Короткие факты для карточки хаба (итог дня, документы, события) + «Закрыть день».
   HubInsights _hubInsights = const HubInsights();
+  NowPlayingSnapshot _hubNowPlaying = NowPlayingSnapshot.empty;
   bool _bondCarFemale = true;
   int? _feltRealAgeYears;
   double? _feltAgeYears;
@@ -593,11 +596,14 @@ class _MainScreenState extends State<MainScreen>
       if (mounted) unawaited(_mergeChatFromStorage());
     };
     OsagoCalculationJobService.instance.addListener(_onOsagoJobChanged);
+    NowPlayingMediaService.instance.addListener(_onHubNowPlayingChanged);
+    MusicPlayerUi.instance.addListener(_onHubMusicUiChanged);
     _car = widget.car;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (Platform.isAndroid) unawaited(ContinuousCallEar.instance.warm());
       unawaited(_loadActionDraft());
+      unawaited(NowPlayingMediaService.instance.start());
       context.read<DistanceUnitProvider>().bindCar(
             _car.id,
             fromServer: _car.useMiles,
@@ -3693,6 +3699,8 @@ class _MainScreenState extends State<MainScreen>
     CarPushNotificationService.onNavigateTab = null;
     SosClient.onFriendSosReceived = null;
     OsagoCalculationJobService.instance.removeListener(_onOsagoJobChanged);
+    NowPlayingMediaService.instance.removeListener(_onHubNowPlayingChanged);
+    MusicPlayerUi.instance.removeListener(_onHubMusicUiChanged);
     WidgetsBinding.instance.removeObserver(this);
     _chatPersistDebounce?.cancel();
     unawaited(_flushPersistChat(snapshot: List<ChatMessage>.from(_messages)));
@@ -8077,6 +8085,15 @@ class _MainScreenState extends State<MainScreen>
       onVoiceDialogueTap: _onChatVoiceCallTap,
       voiceDialogueActive: _hubVoiceLoop,
       onSendText: _onHomeTextSend,
+      musicSnapshot: _hubNowPlaying,
+      onMusicPlayPause: () =>
+          unawaited(NowPlayingMediaService.instance.playPause()),
+      onMusicNext: () => unawaited(NowPlayingMediaService.instance.skipNext()),
+      onMusicPrev: () =>
+          unawaited(NowPlayingMediaService.instance.skipPrevious()),
+      onMusicSeek: (ms) =>
+          unawaited(NowPlayingMediaService.instance.seekTo(ms)),
+      onMusicClose: () => unawaited(MusicPlayerUi.instance.close(pause: true)),
       onStartStop: _showDriveControls,
       onOpenAchievements: _openAchievementsFromHub,
       onOpenMap: () => _goToMainSection(1),
@@ -8496,12 +8513,80 @@ class _MainScreenState extends State<MainScreen>
     }
   }
 
+  void _onHubNowPlayingChanged() {
+    if (!mounted) return;
+    setState(() {
+      _hubNowPlaying = NowPlayingMediaService.instance.snapshot;
+    });
+  }
+
+  void _onHubMusicUiChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  Future<void> _openHubMusicPicker() async {
+    if (!mounted) return;
+    final ok = await showMusicSourceSheet(
+      context,
+      speakHint: '${_car.getDisplayName()}: что включить?',
+    );
+    if (!mounted) return;
+    if (ok) {
+      setState(() {
+        _hubNowPlaying = NowPlayingMediaService.instance.snapshot;
+      });
+    }
+  }
+
+  Future<bool> _tryHandleHubMusicCommand(String text) async {
+    final action = VoiceActionRouter.resolve(text);
+    if (!action.isMusic) return false;
+    final media = NowPlayingMediaService.instance;
+    switch (action.kind) {
+      case VoiceActionKind.musicOpen:
+      case VoiceActionKind.musicPlay:
+        await _openHubMusicPicker();
+        return true;
+      case VoiceActionKind.musicPause:
+        await media.pause();
+        MusicPlayerUi.instance.open();
+        return true;
+      case VoiceActionKind.musicPlayPause:
+        await media.playPause();
+        MusicPlayerUi.instance.open();
+        return true;
+      case VoiceActionKind.musicNext:
+        await media.skipNext();
+        MusicPlayerUi.instance.open();
+        return true;
+      case VoiceActionKind.musicPrevious:
+        await media.skipPrevious();
+        MusicPlayerUi.instance.open();
+        return true;
+      case VoiceActionKind.musicLouder:
+        await media.volumeUp();
+        MusicPlayerUi.instance.open();
+        return true;
+      case VoiceActionKind.musicQuieter:
+        await media.volumeDown();
+        MusicPlayerUi.instance.open();
+        return true;
+      default:
+        return false;
+    }
+  }
+
   void _onHomeTextSend(String text) {
     final trimmed = text.trim();
     if (trimmed.isEmpty || _isLoading) return;
-    if (!_chatOpen) _openChatFromHub();
-    _messageController.text = trimmed;
-    unawaited(_sendMessage());
+    unawaited(() async {
+      if (await _tryHandleHubMusicCommand(trimmed)) return;
+      if (!mounted) return;
+      if (!_chatOpen) _openChatFromHub();
+      _messageController.text = trimmed;
+      await _sendMessage();
+    }());
   }
 
   void _sendTextFromHub(String text) {
@@ -8517,9 +8602,18 @@ class _MainScreenState extends State<MainScreen>
       _continueHubVoiceAfterReply();
       return;
     }
-    if (_hubVoiceLoop) CarVoiceWave.instance.thinking();
-    _messageController.text = trimmed;
-    unawaited(_sendMessage());
+    unawaited(() async {
+      if (await _tryHandleHubMusicCommand(trimmed)) {
+        _hubVoiceGotWords = false;
+        _hubSttHandoff = false;
+        _continueHubVoiceAfterReply();
+        return;
+      }
+      if (!mounted) return;
+      if (_hubVoiceLoop) CarVoiceWave.instance.thinking();
+      _messageController.text = trimmed;
+      await _sendMessage();
+    }());
   }
 
   Future<void> _showEconomySaveFromHub() async {

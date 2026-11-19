@@ -44,7 +44,9 @@ import '../services/car_voice_choice.dart';
 import '../services/now_playing_media_service.dart';
 import '../services/voice_action_router.dart';
 import '../widgets/map_composer_bar.dart';
+import '../services/music_player_ui.dart';
 import '../widgets/map_music_mini_player.dart';
+import '../widgets/music_source_sheet.dart';
 import '../models/car.dart';
 import '../models/community_map_point.dart';
 import '../models/saved_place.dart';
@@ -308,8 +310,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool _navSpeechReady = false;
   NowPlayingSnapshot _nowPlaying = NowPlayingSnapshot.empty;
   bool _musicPanelPinned = false;
-  /// Видимость мини-плеера на карте (нота включает/выключает UI, не play/pause).
-  bool _musicUiVisible = false;
   DateTime? _lastMusicOfferAt;
   /// Чтобы музыка не запрещала руками раскрыть панель маршрута.
   bool _wasMusicShowingPlayer = false;
@@ -317,16 +317,17 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool _musicAutoCollapsedNav = false;
 
   bool get _musicPlayerVisible =>
-      _musicUiVisible && (_nowPlaying.showPlayer || _musicPanelPinned);
+      MusicPlayerUi.instance.visible &&
+      (_nowPlaying.showPlayer || _musicPanelPinned);
 
   void _showMusicUi() {
     _musicPanelPinned = true;
-    _musicUiVisible = true;
+    MusicPlayerUi.instance.open();
   }
 
-  void _hideMusicUi() {
+  void _hideMusicUi({bool pause = false}) {
     _musicPanelPinned = false;
-    _musicUiVisible = false;
+    unawaited(MusicPlayerUi.instance.close(pause: pause));
   }
   List<GeocodeResult> _geocodeCandidates = const [];
   bool _geocodeBusy = false;
@@ -377,6 +378,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   /// 2D вне маршрута: ручной pan — не возвращаем камеру телеметрией/follow.
   bool _mapCameraDetached = false;
   final TextEditingController _mapComposerController = TextEditingController();
+  final FocusNode _mapComposerFocus = FocusNode();
+  /// «Маршрут отсюда»: ждём точку/адрес назначения.
+  RouteLatLon? _routeFromPending;
+  /// Маршрут построен от точки на карте — ведение после входа телефона на линию.
+  bool _navAwaitingPhoneJoin = false;
   List<String> _mapRouteSuggestions = const [];
   /// Максимум ближайших адресов в панели выбора (высота = по числу строк).
   static const int _kMaxAddressSuggestions = 5;
@@ -862,6 +868,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     unawaited(_loadDestinationHistory());
     unawaited(_initNavSpeech());
     unawaited(_initNowPlaying());
+    MusicPlayerUi.instance.addListener(_onMusicPlayerUiChanged);
     SavedRouteMapPreview.instance.addListener(_onSavedRouteMapPreviewUpdate);
     if (PhoneRouteRecorder.instance.recording) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2189,8 +2196,50 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
 
     _appendBackendNavYandexObjects(objects);
+    _appendRouteOriginYandexObject(objects);
 
     return objects;
+  }
+
+  void _appendRouteOriginYandexObject(List<ym.MapObject> objects) {
+    final pending = _routeFromPending;
+    final task = _navTask;
+    double? lat;
+    double? lon;
+    if (pending != null) {
+      lat = pending.lat;
+      lon = pending.lon;
+    } else if (_navAwaitingPhoneJoin &&
+        task?.originLat != null &&
+        task?.originLon != null) {
+      lat = task!.originLat;
+      lon = task.originLon;
+    }
+    if (lat == null || lon == null) return;
+    if (_mapkitPlaceIcon == null) return;
+    objects.add(
+      ym.PlacemarkMapObject(
+        mapId: const ym.MapObjectId('nav_route_origin'),
+        point: ym.Point(latitude: lat, longitude: lon),
+        opacity: 1,
+        icon: ym.PlacemarkIcon.single(
+          ym.PlacemarkIconStyle(
+            image: _mapkitPlaceIcon!,
+            scale: 1.15,
+            anchor: const Offset(0.5, 0.5),
+          ),
+        ),
+        text: const ym.PlacemarkText(
+          text: 'А',
+          style: ym.PlacemarkTextStyle(
+            size: 11,
+            color: Color(0xFF1565C0),
+            placement: ym.TextStylePlacement.top,
+            offset: 4,
+          ),
+        ),
+      ),
+    );
   }
 
   void _appendBackendNavYandexObjects(List<ym.MapObject> objects) {
@@ -3031,7 +3080,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     bool moveCamera = true,
     bool showSnackBarOnError = false,
     bool zoomToCar = false,
+    bool forceCamera = false,
   }) async {
+    if (forceCamera) {
+      _clearCameraDetachedForUserFocus();
+    }
     final api = Provider.of<AuthProvider>(context, listen: false).apiService;
     if (api.token == 'demo_token' || api.token == 'test2_token') {
       if (api.token == 'demo_token') {
@@ -3048,7 +3101,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           if (zoomToCar) {
             await _focusCameraOnCar(point.latitude, point.longitude);
           } else {
-            await _moveCameraTo(point.latitude, point.longitude);
+            await _moveCameraTo(
+              point.latitude,
+              point.longitude,
+              force: forceCamera,
+            );
           }
           await _saveMapState();
         }
@@ -3114,18 +3171,24 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         final settings = context.read<MapProviderSettings>();
         if (_usesLibre3d(settings)) {
           // Только если сейчас фокус на авто — иначе не перебиваем телефон.
-          if (_follow3dTarget == 'car') {
+          if (_follow3dTarget == 'car' || forceCamera) {
             await _followSelectedCarIn3d();
           }
         } else if (_usesYandex3d(settings) &&
-            _follow3d &&
-            _follow3dTarget == 'car' &&
-            !_mapCameraDetached) {
+            (_follow3d || forceCamera) &&
+            (_follow3dTarget == 'car' || forceCamera)) {
+          if (forceCamera) {
+            setState(() {
+              _follow3d = true;
+              _follow3dTarget = 'car';
+              _follow3dEpoch++;
+            });
+          }
           await _updateYandexDriveCamera(animate: true);
-        } else if (zoomToCar) {
+        } else if (zoomToCar || forceCamera) {
           await _focusCameraOnCar(lat, lon);
         } else {
-          await _moveCameraTo(lat, lon);
+          await _moveCameraTo(lat, lon, force: forceCamera);
         }
         await _saveMapState();
       }
@@ -3223,9 +3286,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final phone = PhoneFixSource.instance.fix;
     if (_navRouteActive && phone != null) {
       _navMotion.onPhoneGps(phone);
+      _maybeJoinFixedOriginRoute();
       // Libre 3D слушает motion сам; Yandex 3D — в _applyNavTrimUi / follow tick.
       return;
     }
+    _maybeJoinFixedOriginRoute();
     final settings = context.read<MapProviderSettings>();
     if (_usesYandex3d(settings) &&
         _follow3d &&
@@ -3439,6 +3504,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   void _onNavMotionTick() {
     if (!mounted || !widget.active || !_navRouteActive) return;
+    _maybeJoinFixedOriginRoute();
     _maybeAutoReroute();
     _refreshNavRemainingStats();
     final markerCell = _navMotion.trimCell;
@@ -3510,14 +3576,22 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// «К машине» в композере — только при активном маршруте, если камера ушла с ведения.
   bool _shouldShowReturnToCarFab(bool show3d) {
+    if (!_navRouteActive) return false;
     if (_telemetryPanelVisible || _listExpanded || _carsPickerExpanded) {
       return false;
     }
     if (show3d && !_follow3d) return true;
-    if (_navRouteActive && _navCameraDetached) return true;
+    if (_navCameraDetached) return true;
     if (!show3d && _mapCameraDetached) return true;
     return false;
+  }
+
+  /// Явный тап «авто» / «я» — снова двигаем камеру даже после ручного pan.
+  void _clearCameraDetachedForUserFocus() {
+    _mapCameraDetached = false;
+    _navCameraDetached = false;
   }
 
   void _markMapCameraDetachedByUser() {
@@ -3646,10 +3720,82 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     await NavigationTaskStore.save(prefs, task);
   }
 
+  void _beginRouteFromHere(double lat, double lon) {
+    final origin = RouteLatLon(lat: lat, lon: lon);
+    if (!origin.isValid) return;
+    setState(() {
+      _routeFromPending = origin;
+      _mapToolsExpanded = false;
+      _listExpanded = false;
+      _carsPickerExpanded = false;
+      _invalidateYandexMapObjectsCache();
+    });
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text(
+          'Откуда выбрано. Укажите куда: долгий тап по карте или поиск',
+        ),
+        action: SnackBarAction(
+          label: 'Отмена',
+          onPressed: _cancelRouteFromPending,
+        ),
+        duration: const Duration(seconds: 10),
+      ),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _mapComposerFocus.requestFocus();
+    });
+  }
+
+  void _cancelRouteFromPending() {
+    if (_routeFromPending == null) return;
+    setState(() {
+      _routeFromPending = null;
+      _invalidateYandexMapObjectsCache();
+    });
+  }
+
+  bool _originFarFromPhone(RouteLatLon origin, {double meters = 80}) {
+    final phone = PhoneFixSource.instance.fix;
+    if (phone == null) return true;
+    return _haversineMeters(phone.lat, phone.lon, origin.lat, origin.lon) >
+        meters;
+  }
+
+  /// Телефон вошёл на линию маршрута «от точки» → обычное ведение.
+  void _maybeJoinFixedOriginRoute() {
+    if (!_navAwaitingPhoneJoin) return;
+    final task = _navTask;
+    final geom = task?.selectedRoute?.geometry;
+    if (task == null ||
+        task.phase != NavigationTaskPhase.ready ||
+        geom == null ||
+        geom.length < 2) {
+      return;
+    }
+    final phone = PhoneFixSource.instance.fix;
+    if (phone == null) return;
+    final dist = _minDistanceToGeometryM(phone.lat, phone.lon, geom);
+    if (dist > 45) return;
+    setState(() => _navAwaitingPhoneJoin = false);
+    final idx = task.selectedRouteIndex;
+    if (!_navRouteConfirmed) {
+      unawaited(_confirmNavRoute(idx));
+    }
+    unawaited(
+      _speakNav(
+        '${widget.car.nickname}: вы на маршруте, начинаю ведение.',
+      ),
+    );
+  }
+
   Future<void> _startBackendRouteTo({
     required double lat,
     required double lon,
     String? label,
+    RouteLatLon? originOverride,
   }) async {
     final dest = RouteLatLon(lat: lat, lon: lon);
     if (!dest.isValid) {
@@ -3660,6 +3806,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       return;
     }
 
+    final from = originOverride ?? _routeFromPending;
+    _routeFromPending = null;
+    final awaitJoin = from != null && _originFarFromPhone(from);
+
     _routing().cancelPending();
     final title = (label != null && label.trim().isNotEmpty)
         ? label.trim()
@@ -3669,7 +3819,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       lat: lat,
       lon: lon,
       label: label,
-    ).copyWith(phase: NavigationTaskPhase.building, clearError: true);
+    ).copyWith(
+      phase: NavigationTaskPhase.building,
+      clearError: true,
+      originLat: from?.lat,
+      originLon: from?.lon,
+    );
     if (!mounted) return;
     setState(() {
       _navTask = task;
@@ -3678,6 +3833,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _navRouteArmedIndex = null;
       _navRouteArmedAt = null;
       _navCameraDetached = false;
+      _navAwaitingPhoneJoin = awaitJoin;
       _mapRouteSuggestions = const [];
       _trafficOverlay = TrafficOverlayModel.empty;
       _invalidateYandexMapObjectsCache();
@@ -3692,15 +3848,27 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _rebuildCurrentNavRoute() async {
     final task = _navTask;
     if (task == null || !task.hasDestination) return;
+    RouteLatLon? from;
+    if (_navAwaitingPhoneJoin &&
+        task.originLat != null &&
+        task.originLon != null) {
+      from = RouteLatLon(lat: task.originLat!, lon: task.originLon!);
+    }
     await _startBackendRouteTo(
       lat: task.destinationLat!,
       lon: task.destinationLon!,
       label: task.destinationLabel ?? task.title,
+      originOverride: from,
     );
   }
 
   /// Устойчивый off-route → новый запрос до того же назначения без сброса сессии.
   void _maybeAutoReroute() {
+    // Пока ждём вход на маршрут «от точки» — не перестраиваем от телефона.
+    if (_navAwaitingPhoneJoin) {
+      _offRouteSince = null;
+      return;
+    }
     if (!_navRouteConfirmed || _autoRerouteBusy) {
       if (!_navMotion.offRoute) _offRouteSince = null;
       return;
@@ -3956,8 +4124,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _runBackendRouting(NavigationTask base) async {
-    await _ensurePhoneOriginForRouting();
-    final origin = _resolveRouteOrigin();
+    RouteLatLon? origin;
+    if (base.originLat != null && base.originLon != null) {
+      final fixed = RouteLatLon(lat: base.originLat!, lon: base.originLon!);
+      if (fixed.isValid) origin = fixed;
+    }
+    if (origin == null) {
+      await _ensurePhoneOriginForRouting();
+      origin = _resolveRouteOrigin();
+    }
     if (origin == null) {
       final failed = base.copyWith(
         phase: NavigationTaskPhase.error,
@@ -3969,6 +4144,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         _navTask = failed;
+        _navAwaitingPhoneJoin = false;
         _invalidateYandexMapObjectsCache();
       });
       await _persistNavTask(failed);
@@ -4433,8 +4609,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     PhoneFixSource.instance.setWanted(false);
     SavedRouteMapPreview.instance.removeListener(_onSavedRouteMapPreviewUpdate);
     NowPlayingMediaService.instance.removeListener(_onNowPlayingChanged);
+    MusicPlayerUi.instance.removeListener(_onMusicPlayerUiChanged);
     unawaited(_navSpeech.dispose());
-    unawaited(NowPlayingMediaService.instance.stop());
+    // Не stop() MediaSession — плеер общий с главной.
     _mapComposerController.dispose();
     super.dispose();
   }
@@ -4473,6 +4650,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     await media.setPollIntervalMs(fast ? 500 : 1000);
   }
 
+  void _onMusicPlayerUiChanged() {
+    if (!mounted) return;
+    setState(() {
+      if (!MusicPlayerUi.instance.visible) {
+        _musicPanelPinned = false;
+      }
+    });
+    unawaited(_syncMediaPollInterval());
+  }
+
   void _onNowPlayingChanged() {
     if (!mounted) return;
     final snap = NowPlayingMediaService.instance.snapshot;
@@ -4485,7 +4672,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     setState(() {
       _nowPlaying = snap;
       // Не авто-открываем раздел: выбор источника — только по ноте / голосу.
-      if (started && _musicUiVisible && !_musicAutoCollapsedNav) {
+      if (started &&
+          MusicPlayerUi.instance.visible &&
+          !_musicAutoCollapsedNav) {
         _navDialogExpanded = false;
         _musicAutoCollapsedNav = true;
       }
@@ -4660,17 +4849,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _onMusicFabTap() async {
-    // Нота: вкл — всегда выбор источника; выкл — пауза и скрыть UI.
+    // Нота: вкл — выбор источника; выкл — пауза и скрыть UI везде (и на главной).
     final media = NowPlayingMediaService.instance;
-    if (_musicUiVisible) {
+    if (MusicPlayerUi.instance.visible) {
       await media.refresh();
-      if (media.snapshot.playing || media.snapshot.hasTrack) {
-        await media.pause();
-      }
       if (!mounted) return;
       setState(() {
         _nowPlaying = media.snapshot;
-        _hideMusicUi();
+        _hideMusicUi(pause: true);
       });
       unawaited(_syncMediaPollInterval());
       return;
@@ -4679,158 +4865,29 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _openMusicPicker({bool speak = false}) async {
-    final media = NowPlayingMediaService.instance;
-    final access = await media.isNotificationAccessGranted();
-    if (!access) {
+    if (speak) {
+      await _speakNav(
+        '${widget.car.nickname}: выбери источник музыки.',
+      );
+    }
+    if (!mounted) return;
+    final ok = await showMusicSourceSheet(context);
+    if (!mounted) return;
+    if (ok) {
+      setState(() {
+        _musicPanelPinned = true;
+        _mapToolsExpanded = false;
+        _nowPlaying = NowPlayingMediaService.instance.snapshot;
+      });
+      unawaited(_syncMediaPollInterval());
+    } else if (!await NowPlayingMediaService.instance
+        .isNotificationAccessGranted()) {
       if (speak) {
         await _speakNav(
           NavigationVoice.musicNeedAccessSpeech(widget.car.nickname),
         );
       }
-      if (!mounted) return;
-      await showModalBottomSheet<void>(
-        context: context,
-        showDragHandle: true,
-        isScrollControlled: true,
-        builder: (ctx) {
-          final muted = HubTheme.mutedTextOf(ctx);
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Музыка на телефоне',
-                    style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'CarSoul ставится с APK, не из Play Store. Android из‑за этого '
-                    'блокирует доступ к уведомлениям («Ограниченный доступ»). '
-                    'Сами уведомления мы не читаем — только список играющих плееров.',
-                    style: Theme.of(ctx).textTheme.bodyMedium,
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Как включить на Xiaomi / HyperOS:',
-                    style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '1. Открой карточку CarSoul → ⋮ → «Разрешить ограниченный доступ».\n'
-                    '2. Вернись и открой доступ к уведомлениям → включи CarSoul.',
-                    style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(
-                          color: muted,
-                          height: 1.35,
-                        ),
-                  ),
-                  const SizedBox(height: 16),
-                  FilledButton(
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      unawaited(media.openAppDetailsSettings());
-                    },
-                    child: const Text('1. Карточка приложения'),
-                  ),
-                  const SizedBox(height: 8),
-                  OutlinedButton(
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      unawaited(media.openNotificationAccessSettings());
-                    },
-                    child: const Text('2. Доступ к уведомлениям'),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      );
-      return;
     }
-    await media.refresh();
-    final sources = await media.curatedMusicSources();
-    if (!mounted) return;
-    final anyInstalled = sources.any((s) => s.installed);
-    if (!anyInstalled) {
-      if (speak) {
-        await _speakNav(NavigationVoice.musicNoAppsSpeech(widget.car.nickname));
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Музыкальные приложения на телефоне не найдены'),
-        ),
-      );
-      return;
-    }
-    if (speak) {
-      unawaited(
-        _speakNav('${widget.car.nickname}: выбери источник музыки.'),
-      );
-    }
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) {
-        final muted = HubTheme.mutedTextOf(ctx);
-        return SafeArea(
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-                child: Text(
-                  'Что включить?',
-                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                ),
-              ),
-              for (final src in sources)
-                ListTile(
-                  enabled: src.installed && src.packageName.isNotEmpty,
-                  leading: Icon(
-                    src.id == 'yandex'
-                        ? Icons.music_note_rounded
-                        : src.id == 'vk'
-                            ? Icons.library_music_rounded
-                            : Icons.phone_android_rounded,
-                  ),
-                  title: Text(src.label),
-                  subtitle: Text(
-                    src.installed
-                        ? (src.subtitle ??
-                            (media.snapshot.packageName == src.packageName &&
-                                    media.snapshot.showPlayer
-                                ? 'Сейчас играет'
-                                : 'Установлено'))
-                        : 'Не установлено',
-                    style: TextStyle(color: muted),
-                  ),
-                  onTap: !src.installed || src.packageName.isEmpty
-                      ? null
-                      : () {
-                          Navigator.pop(ctx);
-                          unawaited(media.rememberPreferredSource(src.packageName));
-                          unawaited(media.launchApp(src.packageName));
-                          setState(() {
-                            _showMusicUi();
-                            _mapToolsExpanded = false;
-                          });
-                          unawaited(_syncMediaPollInterval());
-                        },
-                ),
-            ],
-          ),
-        );
-      },
-    );
   }
 
   bool _looksLikeEndRoute(String lower) {
@@ -5779,11 +5836,48 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool get _useInternalTelemetryOnly =>
       widget.car.cargonomicaId == null && _looksLikeImei(widget.car.deviceId);
 
+  /// Боковая кнопка «авто»: фокус с force (после pan) + 3D follow на трекер.
+  Future<void> _onCarFabTap() async {
+    final settings = context.read<MapProviderSettings>();
+    _clearCameraDetachedForUserFocus();
+    if (_usesLibre3d(settings) || _usesYandex3d(settings)) {
+      await _followSelectedCarIn3d();
+      final p = _carLocationPoint;
+      if (p != null) {
+        await _moveCameraTo(
+          p.latitude,
+          p.longitude,
+          zoom: _kCarFocusZoom,
+          animate: true,
+          force: true,
+        );
+      }
+      // Несколько машин — панель выбора без сброса follow.
+      final auth = Provider.of<AuthProvider>(context, listen: false);
+      if (!auth.isFreeTier && FeatureFlags.carHasTracker(widget.car)) {
+        await _loadUserCarsForMap();
+        if (_userCars.length > 1 && mounted) {
+          setState(() {
+            _carsPickerExpanded = !_carsPickerExpanded;
+            if (_carsPickerExpanded) _listExpanded = false;
+          });
+        }
+      }
+      return;
+    }
+    await _showCarLocation(zoomIn: true, togglePicker: true, forceCamera: true);
+  }
+
   /// Координаты авто только с нашего сервера (telemetry).
   Future<void> _showCarLocation({
     bool zoomIn = true,
     bool togglePicker = true,
+    bool forceCamera = false,
   }) async {
+    if (forceCamera) {
+      _clearCameraDetachedForUserFocus();
+      if (mounted) setState(() {});
+    }
     final auth = Provider.of<AuthProvider>(context, listen: false);
     if (auth.isDemoAccount) {
       final now = DateTime.now().toUtc();
@@ -5816,6 +5910,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         moveCamera: true,
         showSnackBarOnError: togglePicker,
         zoomToCar: zoomIn,
+        forceCamera: forceCamera,
       );
       if (!ok && mounted && togglePicker) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -5838,6 +5933,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         moveCamera: zoomIn,
         showSnackBarOnError: false,
         zoomToCar: zoomIn,
+        forceCamera: forceCamera,
       ));
     }
   }
@@ -7034,7 +7130,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (trip != null) {
         if (!mounted || requestGen != _myLocationRequestGen) return;
         setState(() => _myLocationPoint = trip);
-        await _moveCameraTo(trip.latitude, trip.longitude, zoom: 15);
+        await _moveCameraTo(
+          trip.latitude,
+          trip.longitude,
+          zoom: 15,
+          force: true,
+        );
         return;
       }
       final controller = _yandexController;
@@ -7073,6 +7174,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           userCam.target.latitude,
           userCam.target.longitude,
           zoom: 15,
+          force: true,
         );
       }
       if (!mounted || requestGen != _myLocationRequestGen) {
@@ -7121,7 +7223,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         if (!mounted || requestGen != _myLocationRequestGen) return;
         setState(() => _myLocationPoint = trip);
         await _saveMapState();
-        await _moveCameraTo(trip.latitude, trip.longitude);
+        await _moveCameraTo(
+          trip.latitude,
+          trip.longitude,
+          force: true,
+        );
         return;
       }
       final position = await Geolocator.getCurrentPosition(
@@ -7135,7 +7241,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             latlng.LatLng(position.latitude, position.longitude);
       });
       await _saveMapState();
-      await _moveCameraTo(position.latitude, position.longitude);
+      await _moveCameraTo(
+        position.latitude,
+        position.longitude,
+        force: true,
+      );
     } catch (_) {
       if (mounted && requestGen == _myLocationRequestGen) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -7155,18 +7265,39 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       await _showMyLocationIn3d();
       return;
     }
+    // 2D: повторный тап — снова к человеку (не скрывать слой), иначе «не фокусируется».
     if (_isYandexMapProvider) {
-      if (_myLocationLayerVisible) {
-        await _hideMyLocationOnYandex();
-      } else {
-        await _showMyLocationOnYandex();
+      if (_myLocationLayerVisible && _myLocationPoint != null) {
+        _clearCameraDetachedForUserFocus();
+        if (mounted) setState(() {});
+        await _moveCameraTo(
+          _myLocationPoint!.latitude,
+          _myLocationPoint!.longitude,
+          zoom: 15,
+          animate: true,
+          force: true,
+        );
+        return;
       }
+      _clearCameraDetachedForUserFocus();
+      if (mounted) setState(() {});
+      await _showMyLocationOnYandex();
       return;
     }
     if (_myLocationPoint != null) {
-      await _hideMyLocationOnFlutterMap();
+      _clearCameraDetachedForUserFocus();
+      if (mounted) setState(() {});
+      await _moveCameraTo(
+        _myLocationPoint!.latitude,
+        _myLocationPoint!.longitude,
+        zoom: 15,
+        animate: true,
+        force: true,
+      );
       return;
     }
+    _clearCameraDetachedForUserFocus();
+    if (mounted) setState(() {});
     await _showMyLocationOnFlutterMap();
   }
 
@@ -7727,7 +7858,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final carFab = _mapControlCircleFab(
       icon: Icons.directions_car_outlined,
       tooltip: 'Авто на карте',
-      onTap: _showCarLocation,
+      onTap: () => unawaited(_onCarFabTap()),
       active: _carsPickerExpanded,
       locked: trackerLocked,
     );
@@ -7773,9 +7904,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
     final musicFab = _mapControlCircleFab(
       icon: Icons.music_note_rounded,
-      tooltip: _musicUiVisible ? 'Скрыть и остановить' : 'Плеер',
+      tooltip: MusicPlayerUi.instance.visible
+          ? 'Скрыть и остановить'
+          : 'Плеер',
       onTap: () => unawaited(_onMusicFabTap()),
-      active: _musicUiVisible,
+      active: MusicPlayerUi.instance.visible,
       locked: false,
     );
 
@@ -8370,6 +8503,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                                   fillAvailableHeight: false,
                                   routeConfirmed: _navRouteConfirmed,
                                   armedRouteIndex: _navRouteArmedIndex,
+                                  awaitingPhoneJoin: _navAwaitingPhoneJoin,
                                   divergenceWarning:
                                       _phoneTrackerDivergenceWarning(),
                                   liveRemainingDistanceM:
@@ -8426,6 +8560,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                                       expanded: _navDialogExpanded,
                                       routeConfirmed: _navRouteConfirmed,
                                       armedRouteIndex: _navRouteArmedIndex,
+                                      awaitingPhoneJoin: _navAwaitingPhoneJoin,
                                       divergenceWarning:
                                           _phoneTrackerDivergenceWarning(),
                                       liveRemainingDistanceM:
@@ -8819,16 +8954,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       ),
                     MapComposerBar(
                       controller: _mapComposerController,
+                      focusNode: _mapComposerFocus,
                       toolsExpanded: _mapToolsExpanded,
                       voiceActive: _mapVoiceListening,
                       carName: widget.car.nickname,
+                      hintOverride: _routeFromPending != null
+                          ? 'Куда ехать от точки?'
+                          : null,
                       showFocusCar: _shouldShowReturnToCarFab(
                         mapSettings.show3d,
                       ),
                       onFocusCar: () => unawaited(
-                        _navRouteActive
-                            ? _focusCameraOnNavGuidance(snapFollow: true)
-                            : _followSelectedCarIn3d(),
+                        _focusCameraOnNavGuidance(snapFollow: true),
                       ),
                       onFocusChanged: (focused) {
                         setState(() => _composerFocused = focused);
@@ -9784,6 +9921,46 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 ),
               ),
             ],
+          ),
+        ),
+      );
+    }
+
+    final originPending = _routeFromPending;
+    final originTask = _navTask;
+    double? originLat;
+    double? originLon;
+    if (originPending != null) {
+      originLat = originPending.lat;
+      originLon = originPending.lon;
+    } else if (_navAwaitingPhoneJoin &&
+        originTask?.originLat != null &&
+        originTask?.originLon != null) {
+      originLat = originTask!.originLat;
+      originLon = originTask.originLon;
+    }
+    if (originLat != null && originLon != null) {
+      markers.add(
+        Marker(
+          key: const ValueKey('nav_route_origin'),
+          point: latlng.LatLng(originLat, originLon),
+          width: 36,
+          height: 36,
+          child: Container(
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: const Color(0xFF1565C0),
+              border: Border.all(color: Colors.white, width: 2),
+            ),
+            child: const Text(
+              'А',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w800,
+                fontSize: 14,
+              ),
+            ),
           ),
         ),
       );

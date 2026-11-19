@@ -14,10 +14,13 @@ import '../services/avatar_manager.dart';
 import '../services/car_soul_presence.dart';
 import '../services/car_voice_wave.dart';
 import '../services/document_scan_service.dart';
+import '../services/music_player_ui.dart';
 import '../services/my_garage_activity_service.dart';
+import '../services/now_playing_media_service.dart';
 import '../ui/hub_theme.dart';
 import '../utils/constants.dart';
 import 'document_scan_flow.dart';
+import 'map_music_mini_player.dart';
 import 'mood_car_illustration.dart';
 
 /// Горизонтальный inset секций Карта/Экономика и карточки сообщения.
@@ -87,6 +90,12 @@ class HomeHubView extends StatelessWidget {
     this.tourServiceKey,
     this.tourHistoryKey,
     this.tourEconomyKey,
+    this.musicSnapshot,
+    this.onMusicPlayPause,
+    this.onMusicNext,
+    this.onMusicPrev,
+    this.onMusicSeek,
+    this.onMusicClose,
   });
 
   final int carId;
@@ -118,6 +127,14 @@ class HomeHubView extends StatelessWidget {
   final GlobalKey? tourServiceKey;
   final GlobalKey? tourHistoryKey;
   final GlobalKey? tourEconomyKey;
+
+  /// Общий мини-плеер (как на карте); крестик закрывает везде.
+  final NowPlayingSnapshot? musicSnapshot;
+  final VoidCallback? onMusicPlayPause;
+  final VoidCallback? onMusicNext;
+  final VoidCallback? onMusicPrev;
+  final ValueChanged<int>? onMusicSeek;
+  final VoidCallback? onMusicClose;
   final double? speedKmh;
   final double? voltageV;
   final bool? ignitionOn;
@@ -246,6 +263,23 @@ class HomeHubView extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (musicSnapshot != null &&
+                    MusicPlayerUi.instance.visible &&
+                    musicSnapshot!.showPlayer &&
+                    onMusicPlayPause != null &&
+                    onMusicNext != null &&
+                    onMusicPrev != null &&
+                    onMusicClose != null) ...[
+                  _HubMusicPlayerCard(
+                    snapshot: musicSnapshot!,
+                    onPlayPause: onMusicPlayPause!,
+                    onNext: onMusicNext!,
+                    onPrev: onMusicPrev!,
+                    onSeek: onMusicSeek,
+                    onClose: onMusicClose!,
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Semantics(
                   label: moodLabel.isEmpty ? name : moodLabel,
                   child: KeyedSubtree(
@@ -309,6 +343,66 @@ class HomeHubView extends StatelessWidget {
           ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _HubMusicPlayerCard extends StatelessWidget {
+  const _HubMusicPlayerCard({
+    required this.snapshot,
+    required this.onPlayPause,
+    required this.onNext,
+    required this.onPrev,
+    required this.onClose,
+    this.onSeek,
+  });
+
+  final NowPlayingSnapshot snapshot;
+  final VoidCallback onPlayPause;
+  final VoidCallback onNext;
+  final VoidCallback onPrev;
+  final VoidCallback onClose;
+  final ValueChanged<int>? onSeek;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: HubTheme.panelOf(context),
+      borderRadius: HubTheme.panelRadius,
+      elevation: 0,
+      child: Container(
+        decoration: BoxDecoration(
+          color: HubTheme.panelOf(context),
+          borderRadius: HubTheme.panelRadius,
+          boxShadow: HubTheme.softShadowOf(context),
+        ),
+        padding: const EdgeInsets.fromLTRB(8, 4, 4, 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: MapMusicMiniPlayer(
+                snapshot: snapshot,
+                onPlayPause: onPlayPause,
+                onNext: onNext,
+                onPrev: onPrev,
+                onSeek: onSeek,
+              ),
+            ),
+            IconButton(
+              tooltip: 'Выключить музыку',
+              onPressed: onClose,
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+              icon: Icon(
+                Icons.close_rounded,
+                color: HubTheme.mutedTextOf(context),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
