@@ -1594,6 +1594,125 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   String _savedPlaceYandexCacheKey(String placeId, double dpr) =>
       'pl_circ_${placeId}_${(dpr * 100).round()}';
 
+  String _navDestinationCacheKey(String label, double dpr) =>
+      'nav_dest_v2_${label.hashCode}_${(dpr * 100).round()}';
+
+  Future<void> _ensureNavDestinationIcon(String label) async {
+    final dpr = _mapDevicePixelRatio();
+    final key = _navDestinationCacheKey(label, dpr);
+    if (_mapkitIconCache.containsKey(key)) return;
+    final icon = await _yandexNavDestinationBitmap(
+      label: label,
+      pixelRatio: dpr,
+      cacheKey: key,
+    );
+    if (!mounted) return;
+    _mapkitIconCache[key] = icon;
+    // Обновить placemark с готовой плашкой.
+    if (_navTask?.hasDestination == true) {
+      setState(() {});
+    }
+  }
+
+  /// Цель маршрута: точка + округлая плашка с адресом (под общим дизайном хаба).
+  Future<ym.BitmapDescriptor> _yandexNavDestinationBitmap({
+    required String label,
+    required double pixelRatio,
+    required String cacheKey,
+  }) async {
+    final existing = _mapkitIconCache[cacheKey];
+    if (existing != null) return existing;
+
+    final pr = pixelRatio.clamp(1.0, 4.0);
+    final text = label.trim().isEmpty ? 'Цель' : label.trim();
+
+    final tp = TextPainter(
+      textDirection: TextDirection.ltr,
+      maxLines: 2,
+      ellipsis: '…',
+      textAlign: TextAlign.center,
+      text: TextSpan(
+        text: text,
+        style: const TextStyle(
+          color: Color(0xFF232326),
+          fontSize: 10.5,
+          height: 1.15,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    )..layout(maxWidth: 168);
+
+    const pinR = 7.0;
+    const gap = 5.0;
+    const padH = 10.0;
+    const padV = 5.0;
+    const bubbleRadius = 12.0;
+    final bubbleW = (tp.width + padH * 2).clamp(44.0, 188.0);
+    final bubbleH = tp.height + padV * 2;
+    final w = math.max(bubbleW + 4, pinR * 2 + 12);
+    final h = pinR * 2 + gap + bubbleH + 3;
+    final cx = w / 2;
+    final pinCy = pinR + 1;
+
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    canvas.scale(pr);
+
+    // Тень плашки.
+    final bubbleTop = pinR * 2 + gap;
+    final bubbleLeft = cx - bubbleW / 2;
+    final bubbleRect = ui.RRect.fromRectAndRadius(
+      ui.Rect.fromLTWH(bubbleLeft, bubbleTop, bubbleW, bubbleH),
+      const ui.Radius.circular(bubbleRadius),
+    );
+    canvas.drawRRect(
+      bubbleRect.shift(const ui.Offset(0, 1)),
+      ui.Paint()..color = const Color(0x22000000),
+    );
+    canvas.drawRRect(
+      bubbleRect,
+      ui.Paint()..color = const Color(0xFFF6F6F8),
+    );
+    canvas.drawRRect(
+      bubbleRect,
+      ui.Paint()
+        ..color = const Color(0x1A000000)
+        ..style = ui.PaintingStyle.stroke
+        ..strokeWidth = 1,
+    );
+
+    // Красная точка цели над плашкой.
+    canvas.drawCircle(
+      ui.Offset(cx, pinCy),
+      pinR,
+      ui.Paint()..color = _kNavDestinationColor,
+    );
+    canvas.drawCircle(
+      ui.Offset(cx, pinCy),
+      pinR,
+      ui.Paint()
+        ..color = const Color(0xFFFFFFFF)
+        ..style = ui.PaintingStyle.stroke
+        ..strokeWidth = 1.5,
+    );
+
+    tp.paint(
+      canvas,
+      ui.Offset(
+        bubbleLeft + (bubbleW - tp.width) / 2,
+        bubbleTop + padV,
+      ),
+    );
+
+    final picture = recorder.endRecording();
+    final outW = (w * pr).ceil();
+    final outH = (h * pr).ceil();
+    final img = await picture.toImage(outW, outH);
+    final bd = await img.toByteData(format: ui.ImageByteFormat.png);
+    final bytes = bd?.buffer.asUint8List() ?? Uint8List(0);
+    return ym.BitmapDescriptor.fromBytes(bytes);
+  }
+
   /// Маркер «моего места» на Яндексе — как на 2ГИС/OSM: круг + одна строка подписи (до 10 символов).
   Future<ym.BitmapDescriptor> _savedPlaceSquareYandexIcon({
     required SavedPlace place,
@@ -2079,6 +2198,17 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (task == null) return;
 
     if (task.hasDestination) {
+      final destLabel = (task.destinationLabel ?? task.title).trim().isEmpty
+          ? 'Цель'
+          : (task.destinationLabel ?? task.title).trim();
+      final dpr = _mapDevicePixelRatio();
+      final destKey = _navDestinationCacheKey(destLabel, dpr);
+      final destIcon = _mapkitIconCache[destKey];
+      if (destIcon == null) {
+        unawaited(_ensureNavDestinationIcon(destLabel));
+      }
+      // Anchor у центра точки: плашка рисуется ниже в битмапе.
+      final anchorY = destIcon != null ? 0.18 : 0.5;
       objects.add(
         ym.PlacemarkMapObject(
           mapId: const ym.MapObjectId('nav_destination'),
@@ -2087,22 +2217,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             longitude: task.destinationLon!,
           ),
           opacity: 1,
-          icon: _mapkitPlaceIcon != null
+          icon: (destIcon ?? _mapkitPlaceIcon) != null
               ? ym.PlacemarkIcon.single(
                   ym.PlacemarkIconStyle(
-                    image: _mapkitPlaceIcon!,
+                    image: destIcon ?? _mapkitPlaceIcon!,
                     scale: _kYandexSavedPlacePlacemarkScale,
-                    anchor: const Offset(0.5, 0.5),
+                    anchor: Offset(0.5, anchorY),
                   ),
                 )
               : null,
-          text: ym.PlacemarkText(
-            text: task.destinationLabel ?? 'Цель',
-            style: ym.PlacemarkTextStyle(
-              size: 11,
-              color: _kNavDestinationColor,
-            ),
-          ),
+          // Крупный красный PlacemarkText убран — адрес в округлой плашке битмапа.
         ),
       );
     }
@@ -7724,7 +7848,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   /// Высота мини-плеера внутри панели (примерно) — для zoom/orb.
-  static const double _kMusicMiniPlayerReserve = 102.0;
+  static const double _kMusicMiniPlayerReserve = 96.0;
 
   bool get _musicPlayingInPanel =>
       _musicPlayerVisible && _nowPlaying.showPlayer;
@@ -8197,6 +8321,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                                 NowPlayingMediaService.instance
                                     .skipPrevious(),
                               ),
+                              onSeek: (ms) => unawaited(
+                                NowPlayingMediaService.instance.seekTo(ms),
+                              ),
                             ),
                           ),
                         ),
@@ -8263,6 +8390,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                                     NowPlayingMediaService.instance
                                         .skipPrevious(),
                                   ),
+                                  onMusicSeek: (ms) => unawaited(
+                                    NowPlayingMediaService.instance.seekTo(ms),
+                                  ),
                                   onToggleExpanded: () {},
                                   onEndRoute: () =>
                                       unawaited(_closeNavigationTask()),
@@ -8316,6 +8446,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                                       onMusicPrev: () => unawaited(
                                         NowPlayingMediaService.instance
                                             .skipPrevious(),
+                                      ),
+                                      onMusicSeek: (ms) => unawaited(
+                                        NowPlayingMediaService.instance
+                                            .seekTo(ms),
                                       ),
                                       onToggleExpanded: () => setState(() {
                                         _navDialogExpanded =
@@ -9589,6 +9723,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     markers.addAll(_buildSosFlutterMarkers());
     final navTask = _navTask;
     if (navTask != null && navTask.hasDestination) {
+      final destLabel = (navTask.destinationLabel ?? navTask.title).trim();
+      final label = destLabel.isEmpty ? 'Цель' : destLabel;
       markers.add(
         Marker(
           key: const ValueKey('nav_destination'),
@@ -9596,12 +9732,58 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             navTask.destinationLat!,
             navTask.destinationLon!,
           ),
-          width: 40,
-          height: 40,
-          child: const Icon(
-            Icons.flag,
-            color: _kNavDestinationColor,
-            size: 32,
+          width: 196,
+          height: 64,
+          alignment: Alignment.topCenter,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: _kNavDestinationColor,
+                  border: Border.all(color: Colors.white, width: 1.5),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.2),
+                      blurRadius: 3,
+                      offset: const Offset(0, 1),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 4),
+              Container(
+                constraints: const BoxConstraints(maxWidth: 180),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: HubTheme.pageBg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.black.withValues(alpha: 0.08)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.12),
+                      blurRadius: 4,
+                      offset: const Offset(0, 1),
+                    ),
+                  ],
+                ),
+                child: Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Color(0xFF232326),
+                    fontSize: 10.5,
+                    height: 1.15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       );

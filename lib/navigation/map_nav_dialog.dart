@@ -33,6 +33,7 @@ class MapNavDialog extends StatelessWidget {
     this.onMusicPlayPause,
     this.onMusicNext,
     this.onMusicPrev,
+    this.onMusicSeek,
     this.liveRemainingDistanceM,
     this.liveRemainingEtaSeconds,
     this.fillAvailableHeight = false,
@@ -63,6 +64,7 @@ class MapNavDialog extends StatelessWidget {
   final VoidCallback? onMusicPlayPause;
   final VoidCallback? onMusicNext;
   final VoidCallback? onMusicPrev;
+  final ValueChanged<int>? onMusicSeek;
 
   /// Живой остаток пути (м) / ETA (с) из NavigationMotion — не замороженный plan.
   final double? liveRemainingDistanceM;
@@ -329,6 +331,7 @@ class MapNavDialog extends StatelessWidget {
                     onPlayPause: onMusicPlayPause!,
                     onNext: onMusicNext!,
                     onPrev: onMusicPrev!,
+                    onSeek: onMusicSeek,
                   )
                 : const SizedBox.shrink(key: ValueKey('music_off')),
           )

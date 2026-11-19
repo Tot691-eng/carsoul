@@ -187,6 +187,38 @@ class NowPlayingMediaService extends ChangeNotifier {
   Future<bool> skipNext() => _cmd('skipNext');
   Future<bool> skipPrevious() => _cmd('skipPrevious');
 
+  /// Перемотка трека (MediaController.seekTo). Без общего throttle кнопок.
+  Future<bool> seekTo(int positionMs) async {
+    if (!Platform.isAndroid) return false;
+    final ms = positionMs < 0 ? 0 : positionMs;
+    try {
+      final ok = await _method.invokeMethod<bool>(
+            'seekTo',
+            {'positionMs': ms},
+          ) ??
+          false;
+      // Оптимистично двигаем позицию, пока poll не подтвердит.
+      final dur = _snapshot.durationMs;
+      _apply(
+        NowPlayingSnapshot(
+          available: _snapshot.available,
+          accessGranted: _snapshot.accessGranted,
+          playing: _snapshot.playing,
+          title: _snapshot.title,
+          artist: _snapshot.artist,
+          durationMs: dur,
+          positionMs: dur != null ? ms.clamp(0, dur) : ms,
+          packageName: _snapshot.packageName,
+          appLabel: _snapshot.appLabel,
+        ),
+      );
+      await refresh();
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> volumeUp() => _cmd('adjustVolume', {'direction': 1});
   Future<bool> volumeDown() => _cmd('adjustVolume', {'direction': -1});
 
