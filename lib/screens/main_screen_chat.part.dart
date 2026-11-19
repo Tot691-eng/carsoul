@@ -217,6 +217,21 @@ extension _MainScreenChatHandlers on _MainScreenState {
         _schedulePersistChat();
         return;
       }
+      if (await _continuePendingServiceInterval(text)) {
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        _scrollToBottom();
+        _schedulePersistChat();
+        return;
+      }
+      if (await _maybeHandleNavigatorModeVoice(text)) {
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        CarVoiceWave.instance.idleIfThinking();
+        _scrollToBottom();
+        _schedulePersistChat();
+        return;
+      }
       text = _expandServiceFollowUp(text);
       final route = ChatMessageRouter.resolve(
         ChatRouteContext(
@@ -510,6 +525,20 @@ extension _MainScreenChatHandlers on _MainScreenState {
             return;
           }
           break;
+
+        case ChatMessageRoute.serviceIntervalUpdate:
+          final intervalReply = await _handleServiceIntervalVoice(text);
+          if (!mounted) return;
+          setState(() {
+            _messages.add(
+              ChatMessage.ai(intervalReply, emotion: ChatMessageEmotion.care),
+            );
+            _isLoading = false;
+          });
+          _scrollToBottom();
+          _schedulePersistChat();
+          await _speakResponse(intervalReply);
+          return;
 
         case ChatMessageRoute.localDiagnostic:
           if (await _maybeHandleLocalDiagnostic(text, replyTo: replyTarget)) {
@@ -1418,7 +1447,7 @@ extension _MainScreenChatHandlers on _MainScreenState {
     return '$name: скажи «начни запись поездки» или «заверши поездку».';
   }
 
-  /// Открытие существующих вкладок / настроек.
+  /// Открытие существующих вкладок / настроек / спец-экранов по реестру.
   Future<String> _handleVoiceOpenScreen(String text) async {
     final name = _car.getDisplayName();
     final entry = CarsoulCommandRegistry.matchOpenOrAction(text);
@@ -1426,10 +1455,77 @@ extension _MainScreenChatHandlers on _MainScreenState {
       return '$name: не понял, какой раздел открыть. Скажи, например, «открой экономику».';
     }
     if (entry.action == CarsoulActionKind.telemetry) {
-      final handled = await _maybeHandleLocalTelemetryQuery('состояние автомобиля');
+      final handled =
+          await _maybeHandleLocalTelemetryQuery('состояние автомобиля');
       if (handled) return '';
       return '$name: спроси «где ты?» или «напряжение» — отвечу по телематике.';
     }
+
+    switch (entry.action) {
+      case CarsoulActionKind.openGarage:
+        if (!mounted) return 'Хозяин, открываю твой гараж.';
+        unawaited(_openGarageFromHub());
+        return 'Хозяин, открываю твой гараж.';
+      case CarsoulActionKind.openTripHistory:
+        if (!mounted) return 'Хозяин, открываю историю поездок.';
+        _openTripHistory();
+        return 'Хозяин, открываю историю поездок.';
+      case CarsoulActionKind.openDocuments:
+        if (!mounted) return 'Хозяин, открываю «Всё под рукой».';
+        unawaited(_showDocumentsFromHub());
+        return 'Хозяин, открываю «Всё под рукой».';
+      case CarsoulActionKind.openAchievements:
+        if (!mounted) return 'Хозяин, открываю достижения.';
+        unawaited(_openCarSoulProfile());
+        return 'Хозяин, открываю достижения.';
+      case CarsoulActionKind.openOsago:
+        if (!mounted) {
+          return 'Открыл оформление ОСАГО для ${_car.getDisplayName()}.';
+        }
+        unawaited(
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => EconomyInsuranceDealsScreen(car: _car),
+            ),
+          ),
+        );
+        return 'Открыл оформление ОСАГО для выбранного автомобиля.';
+      case CarsoulActionKind.openKasko:
+        if (!mounted) return 'Хозяин, открываю КАСКО.';
+        unawaited(
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => KaskoRequestScreen(car: _car),
+            ),
+          ),
+        );
+        return 'Хозяин, открываю заявку на КАСКО для выбранного автомобиля.';
+      case CarsoulActionKind.openParts:
+        if (!mounted) return 'Хозяин, открываю подбор запчастей.';
+        _openPartsSearchFromPanel(car: _car);
+        return 'Хозяин, открываю подбор запчастей для выбранного автомобиля.';
+      case CarsoulActionKind.scanReceipt:
+        if (!mounted) return 'Открываю сканирование чека.';
+        unawaited(
+          showDocumentScanFlow(
+            context: context,
+            kind: DocumentScanKind.fuelReceipt,
+          ),
+        );
+        return 'Открываю сканирование чека.';
+      case CarsoulActionKind.scanWorkOrder:
+        if (!mounted) return 'Открываю сканирование заказ-наряда.';
+        unawaited(
+          showDocumentScanFlow(
+            context: context,
+            kind: DocumentScanKind.workOrder,
+          ),
+        );
+        return 'Открываю сканирование заказ-наряда.';
+      default:
+        break;
+    }
+
     switch (entry.nav) {
       case CarsoulNavTarget.map:
         _goToMainSection(1);
@@ -1456,19 +1552,145 @@ extension _MainScreenChatHandlers on _MainScreenState {
           unawaited(_showDriveControls());
           return 'Конечно, хозяин. Открываю быстрые команды.';
         }
-        if (entry.id == CarsoulFeatureId.garage) {
-          _goHomeHub();
-          return 'Конечно, хозяин. На главной можно выбрать машину в гараже.';
-        }
         _goHomeHub();
         break;
       case CarsoulNavTarget.none:
         break;
     }
-    if (entry.id == CarsoulFeatureId.receipts) {
-      return 'Конечно, хозяин. Открываю экономику — там можно добавить чек и расход.';
-    }
     return 'Конечно, хозяин. Открываю «${entry.title}».';
+  }
+
+  /// Смена / скрытие сервисного интервала через существующий [ServiceIntervalStore].
+  Future<String> _handleServiceIntervalVoice(String text) async {
+    final name = _car.getDisplayName();
+    final parsed = ServiceIntervalVoice.parse(text);
+    if (parsed == null) {
+      return '$name: уточни компонент и значение, например '
+          '«поставь интервал масла на 7000».';
+    }
+    final title = ServiceComponentMatcher.displayName(parsed.componentId);
+    if (parsed.hide) {
+      _pendingServiceIntervalComponentId = parsed.componentId;
+      _pendingServiceIntervalKm = null;
+      return '$name: убрать пользовательский интервал для «$title» '
+          '(вернутся значения по умолчанию)? Скажи «да» или «нет».';
+    }
+    final km = parsed.km;
+    if (km == null) {
+      _pendingServiceIntervalComponentId = parsed.componentId;
+      _pendingServiceIntervalKm = null;
+      return '$name: на какое значение поставить интервал «$title»? '
+          'Например: «на семь тысяч».';
+    }
+    _pendingServiceIntervalComponentId = parsed.componentId;
+    _pendingServiceIntervalKm = km;
+    return '$name: поставить интервал «$title» на $km км '
+        'для ${_car.getDisplayName()}? Скажи «да» или «нет».';
+  }
+
+  Future<bool> _continuePendingServiceInterval(String text) async {
+    final pendingId = _pendingServiceIntervalComponentId;
+    if (pendingId == null) return false;
+    final name = _car.getDisplayName();
+    final title = ServiceComponentMatcher.displayName(pendingId);
+
+    if (ServiceIntervalVoice.isCancel(text)) {
+      _pendingServiceIntervalComponentId = null;
+      _pendingServiceIntervalKm = null;
+      if (!mounted) return true;
+      setState(() {
+        _messages.add(ChatMessage.ai(
+          '$name: отменила изменение интервала.',
+          emotion: ChatMessageEmotion.care,
+        ));
+      });
+      await _speakResponse('$name: отменила изменение интервала.');
+      return true;
+    }
+
+    // Follow-up только с км, пока значение ещё не задано.
+    if (_pendingServiceIntervalKm == null &&
+        !ServiceIntervalVoice.isConfirm(text)) {
+      final kmOnly = ServiceIntervalVoice.parseKmOnly(text);
+      if (kmOnly != null && kmOnly >= 500 && kmOnly <= 200000) {
+        _pendingServiceIntervalKm = kmOnly;
+        if (!mounted) return true;
+        final ask =
+            '$name: поставить интервал «$title» на $kmOnly км? Скажи «да» или «нет».';
+        setState(() {
+          _messages.add(ChatMessage.ai(ask, emotion: ChatMessageEmotion.care));
+        });
+        await _speakResponse(ask);
+        return true;
+      }
+      // Не наше продолжение — оставляем pending и не перехватываем.
+      return false;
+    }
+
+    if (!ServiceIntervalVoice.isConfirm(text)) return false;
+
+    final km = _pendingServiceIntervalKm;
+    _pendingServiceIntervalComponentId = null;
+    _pendingServiceIntervalKm = null;
+    await ServiceIntervalStore.setIntervalKm(_car.id, pendingId, km);
+    if (mounted) {
+      // Обновить вкладку сервиса (IndexedStack пересоздаёт при dataVersion).
+      setState(() => _dataVersion++);
+    }
+    final reply = km == null
+        ? '$name: интервал «$title» сброшен к значениям по умолчанию.'
+        : '$name: интервал замены «$title» установлен на $km км.';
+    if (!mounted) return true;
+    setState(() {
+      _messages.add(ChatMessage.ai(reply, emotion: ChatMessageEmotion.care));
+    });
+    await _speakResponse(reply);
+    return true;
+  }
+
+  /// «Ищи внутри CarSoul» / «используй Яндекс Навигатор».
+  Future<bool> _maybeHandleNavigatorModeVoice(String text) async {
+    final t = ChatIntent.norm(text);
+    final wantInternal = t.contains('ищи внутри') ||
+        t.contains('поиск в carsoul') ||
+        t.contains('верни поиск') ||
+        (t.contains('внутренн') && (t.contains('поиск') || t.contains('карт')));
+    final wantYandex = t.contains('яндекс навигатор') ||
+        t.contains('яндекс.навигатор') ||
+        t.contains('внешний навигатор') ||
+        (t.contains('используй') && t.contains('яндекс')) ||
+        (t.contains('переключись') && t.contains('яндекс'));
+    if (!wantInternal && !wantYandex) return false;
+
+    final prefs = await SharedPreferences.getInstance();
+    const key = 'carsoul_prefer_external_navigator';
+    final name = _car.getDisplayName();
+    if (wantInternal) {
+      await prefs.setBool(key, false);
+      final reply =
+          '$name: ищу на внутренней карте CarSoul. Внешний навигатор — запасной.';
+      if (!mounted) return true;
+      setState(() {
+        _messages.add(ChatMessage.ai(reply, emotion: ChatMessageEmotion.care));
+      });
+      await _speakResponse(reply);
+      return true;
+    }
+
+    await prefs.setBool(key, true);
+    final q = _mapPendingNearbyQuery?.trim().isNotEmpty == true
+        ? _mapPendingNearbyQuery!.trim()
+        : 'АЗС';
+    final opened = await NearbyPoiService.openExternalSearch(q);
+    final reply = opened
+        ? '$name: открываю Яндекс.Навигатор по запросу «$q».'
+        : '$name: не удалось открыть Яндекс.Навигатор. Проверь, установлен ли он.';
+    if (!mounted) return true;
+    setState(() {
+      _messages.add(ChatMessage.ai(reply, emotion: ChatMessageEmotion.care));
+    });
+    await _speakResponse(reply);
+    return true;
   }
 
   /// Голосовое/текстовое управление музыкой телефона с главной.
@@ -1720,22 +1942,53 @@ extension _MainScreenChatHandlers on _MainScreenState {
   }
 
   Future<bool> _maybeHandleNearbyPoiQuery(String text) async {
-    final kindKey = ChatIntent.nearbyPoiKind(text);
-    if (kindKey == null) {
+    final mapSearch = ChatIntent.nearbyMapSearch(text);
+    if (mapSearch == null) {
       if (!ChatIntent.isNearestBrandOrPlaceQuery(text)) return false;
       return _handleNearestBrandGeocode(text);
     }
-    final kind = switch (kindKey) {
-      'inspection' => NearbyPoiKind.inspection,
-      'service' => NearbyPoiKind.serviceStation,
-      _ => NearbyPoiKind.fuel,
-    };
-    final title = switch (kind) {
-      NearbyPoiKind.fuel => 'АЗС',
-      NearbyPoiKind.serviceStation => 'СТО',
-      NearbyPoiKind.inspection => 'пункты техосмотра',
-    };
+    final query = mapSearch.$1;
+    final title = mapSearch.$2;
+    // Основной путь: внутренний поиск на карте CarSoul.
+    if (!mounted) return true;
+    final prefs = await SharedPreferences.getInstance();
+    final preferExternal =
+        prefs.getBool('carsoul_prefer_external_navigator') ?? false;
+    if (preferExternal) {
+      final opened = await NearbyPoiService.openExternalSearch(query);
+      final name = _car.getDisplayName();
+      final reply = opened
+          ? '$name: по настройке открываю Яндекс.Навигатор («$title»). '
+              'Скажи «ищи внутри CarSoul», чтобы вернуть внутренний поиск.'
+          : '$name: внутренний поиск отключён, но Яндекс.Навигатор не открылся. '
+              'Скажи «ищи внутри CarSoul» или установи навигатор.';
+      if (!mounted) return true;
+      setState(() {
+        _messages.add(ChatMessage.ai(reply, emotion: ChatMessageEmotion.care));
+      });
+      _scrollToBottom();
+      _schedulePersistChat();
+      return true;
+    }
+
+    _openMapNearbySearch(query);
+    final female = await CarGenderGrammar.readGender(_car) == 'female';
+    final reply =
+        'Нашёл запрос «$title». Открываю внутреннюю карту CarSoul.';
+    setState(() {
+      _messages.add(ChatMessage.ai(reply, emotion: ChatMessageEmotion.care));
+    });
+    _scrollToBottom();
+    _schedulePersistChat();
+    // Дополнительно — короткий список в чат (карта уже открыта).
     try {
+      final kindKey = ChatIntent.nearbyPoiKind(text);
+      final kind = switch (kindKey) {
+        'inspection' => NearbyPoiKind.inspection,
+        'service' || 'tire' || 'wash' || 'tow' || 'parts_shop' =>
+          NearbyPoiKind.serviceStation,
+        _ => NearbyPoiKind.fuel,
+      };
       final loc = await _resolveTravelLocation();
       final items = await NearbyPoiService.search(
         kind: kind,
@@ -1744,42 +1997,35 @@ extension _MainScreenChatHandlers on _MainScreenState {
         lat: loc?.lat,
         lon: loc?.lon,
       );
-      final female = await CarGenderGrammar.readGender(_car) == 'female';
+      if (!mounted || items.isEmpty) return true;
       final foundVerb = female ? 'нашла' : 'нашёл';
-      final reply = items.isEmpty
-          ? 'Рядом не $foundVerb $title. Проверь геолокацию или открой карту и попробуй ещё раз.'
-          : () {
-              final buf = StringBuffer('Вот что $foundVerb рядом:\n');
-              for (final (index, poi) in items.indexed) {
-                buf.writeln(
-                  '${index + 1}. ${poi.name} - ${poi.distanceLabel}\n${poi.address}',
-                );
-              }
-              return buf.toString().trim();
-            }();
-      if (!mounted) return true;
+      final buf = StringBuffer('На карте $foundVerb рядом:\n');
+      for (final (index, poi) in items.indexed) {
+        buf.writeln(
+          '${index + 1}. ${poi.name} - ${poi.distanceLabel}\n${poi.address}',
+        );
+      }
       setState(() {
-        _messages.add(ChatMessage.ai(reply, emotion: ChatMessageEmotion.care));
+        _messages.add(
+          ChatMessage.ai(buf.toString().trim(), emotion: ChatMessageEmotion.care),
+        );
       });
       _scrollToBottom();
       _schedulePersistChat();
-      return true;
     } catch (e) {
       if (!mounted) return true;
       final detail = e.toString().replaceFirst('Exception: ', '').trim();
       final soft = detail.contains('геолокац') || detail.contains('местополож')
-          ? 'Не могу найти $title без геолокации. Разреши доступ к местоположению или открой карту.'
-          : 'Поиск ближайших мест сейчас недоступен. Попробуй ещё раз через минуту.';
+          ? 'Карту открыл. Для списка рядом нужен доступ к геолокации.'
+          : 'Карту открыл. Список рядом сейчас недоступен — смотри метки на карте. '
+              'Если внутренний поиск не сработает, скажи «используй Яндекс Навигатор».';
       setState(() {
-        _messages.add(ChatMessage.ai(
-          soft,
-          emotion: ChatMessageEmotion.care,
-        ));
+        _messages.add(ChatMessage.ai(soft, emotion: ChatMessageEmotion.care));
       });
       _scrollToBottom();
       _schedulePersistChat();
-      return true;
     }
+    return true;
   }
 
   /// «Найди ближайший Лукойл / Магнит» — geocode/items + сортировка по км.

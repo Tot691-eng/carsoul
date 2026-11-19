@@ -19,6 +19,10 @@ enum CarsoulFeatureId {
   parts,
   garage,
   settings,
+  documents,
+  achievements,
+  osago,
+  kasko,
 }
 
 /// Куда вести владельца: вкладка MainScreen или спец-действие.
@@ -43,6 +47,16 @@ enum CarsoulActionKind {
   nearbyPoi,
   telemetry,
   reports,
+  /// Специальные действия обрабатываются в [_handleVoiceOpenScreen] по [CarsoulFeatureId].
+  openGarage,
+  openTripHistory,
+  openDocuments,
+  openAchievements,
+  openOsago,
+  openKasko,
+  openParts,
+  scanReceipt,
+  scanWorkOrder,
   none,
 }
 
@@ -85,6 +99,8 @@ class CarsoulCommandRegistry {
         'открой расходы',
         'покажи экономику',
         'сколько стоит содержание',
+        'давай экономить',
+        'открой давай экономить',
       ],
       nav: CarsoulNavTarget.economy,
       action: CarsoulActionKind.openScreen,
@@ -102,6 +118,8 @@ class CarsoulCommandRegistry {
         'покажи обслуживание',
         'открой обслуживание',
         'когда то',
+        'покажи интервалы',
+        'открой интервалы',
       ],
       nav: CarsoulNavTarget.service,
       action: CarsoulActionKind.openScreen,
@@ -118,7 +136,6 @@ class CarsoulCommandRegistry {
         'открой историю',
         'покажи историю',
         'история обслуживания',
-        'открой заказ-наряды',
         'покажи заказ-наряды',
       ],
       nav: CarsoulNavTarget.history,
@@ -147,15 +164,18 @@ class CarsoulCommandRegistry {
     CarsoulCommandEntry(
       id: CarsoulFeatureId.trips,
       title: 'Поездки',
-      blurb: 'Запись маршрута с телефона (Phone GPS).',
+      blurb: 'История поездок с телефона (Phone GPS).',
       phrases: [
         'открой поездки',
         'покажи поездки',
+        'покажи мои поездки',
+        'открой историю поездок',
+        'покажи историю поездок',
+        'где я сегодня ездил',
         'покажи последнюю поездку',
       ],
-      nav: CarsoulNavTarget.map,
-      action: CarsoulActionKind.openScreen,
-      tabIndex: 1,
+      nav: CarsoulNavTarget.none,
+      action: CarsoulActionKind.openTripHistory,
       discoveryText:
           'Я умею записывать наши поездки. Можно посмотреть маршруты, '
           'расстояние и историю передвижений.',
@@ -169,13 +189,122 @@ class CarsoulCommandRegistry {
         'сканер чеков',
         'добавь чек',
         'давай добавим чек',
+        'отсканируй чек',
+        'открой сканирование чека',
+        'сфотографируй чек',
+        'хочу сфотографировать чек',
+        'выбери чек из галереи',
       ],
-      nav: CarsoulNavTarget.economy,
-      action: CarsoulActionKind.openScreen,
-      tabIndex: 4,
+      nav: CarsoulNavTarget.none,
+      action: CarsoulActionKind.scanReceipt,
       discoveryText:
           'Можно просто сфотографировать чек за топливо или обслуживание — '
           'я помогу сохранить это в истории расходов.',
+    ),
+    CarsoulCommandEntry(
+      id: CarsoulFeatureId.workOrders,
+      title: 'Сканер заказ-наряда',
+      blurb: 'Сканирование заказ-наряда камерой или из галереи.',
+      phrases: [
+        'отсканируй заказ-наряд',
+        'отсканируй заказ наряд',
+        'открой сканирование заказ-наряда',
+        'открой сканирование заказ наряда',
+        'добавь заказ-наряд',
+        'добавь заказ наряд',
+        'загрузи заказ-наряд',
+      ],
+      nav: CarsoulNavTarget.none,
+      action: CarsoulActionKind.scanWorkOrder,
+      discoveryText:
+          'Могу открыть сканирование заказ-наряда — камера или галерея, '
+          'как по кнопке «+» на главной.',
+    ),
+    CarsoulCommandEntry(
+      id: CarsoulFeatureId.documents,
+      title: 'Всё под рукой',
+      blurb: 'Документы автомобиля: ОСАГО, ПТС, СТС и другие.',
+      phrases: [
+        'открой всё под рукой',
+        'покажи всё под рукой',
+        'открой все под рукой',
+        'открой меню всех функций',
+        'что у меня есть в приложении',
+        'открой документы',
+        'покажи документы',
+      ],
+      nav: CarsoulNavTarget.none,
+      action: CarsoulActionKind.openDocuments,
+      discoveryText:
+          'В «Всё под рукой» лежат документы машины — полисы, ПТС, СТС и другое.',
+    ),
+    CarsoulCommandEntry(
+      id: CarsoulFeatureId.achievements,
+      title: 'Достижения',
+      blurb: 'Профиль души машины: связь, бейджи, возраст.',
+      phrases: [
+        'открой достижения',
+        'покажи достижения',
+        'покажи мои достижения',
+        'какие у меня достижения',
+        'что я уже заработал',
+        'покажи последнее достижение',
+        'открой профиль души',
+      ],
+      nav: CarsoulNavTarget.none,
+      action: CarsoulActionKind.openAchievements,
+      discoveryText:
+          'В достижениях видно, как мы сближаемся: бейджи, пробег вместе и настроение.',
+    ),
+    CarsoulCommandEntry(
+      id: CarsoulFeatureId.osago,
+      title: 'ОСАГО',
+      blurb: 'Оформление и расчёт ОСАГО для выбранного автомобиля.',
+      phrases: [
+        'открой осаго',
+        'оформить осаго',
+        'подбери осаго',
+        'рассчитай осаго',
+        'помоги оформить страховку',
+        'хочу застраховать машину',
+        'открой оформление осаго',
+        'открой оформление страховки',
+      ],
+      nav: CarsoulNavTarget.none,
+      action: CarsoulActionKind.openOsago,
+      discoveryText:
+          'Могу открыть оформление ОСАГО для выбранной машины и сравнить предложения.',
+    ),
+    CarsoulCommandEntry(
+      id: CarsoulFeatureId.kasko,
+      title: 'КАСКО',
+      blurb: 'Заявка на КАСКО для выбранного автомобиля.',
+      phrases: [
+        'открой каско',
+        'покажи каско',
+        'оформить каско',
+        'подбери каско',
+        'хочу каско',
+      ],
+      nav: CarsoulNavTarget.none,
+      action: CarsoulActionKind.openKasko,
+      discoveryText: 'Могу открыть заявку на КАСКО для выбранной машины.',
+    ),
+    CarsoulCommandEntry(
+      id: CarsoulFeatureId.parts,
+      title: 'Запчасти',
+      blurb: 'Подбор запчастей для выбранного автомобиля.',
+      phrases: [
+        'открой подбор запчастей',
+        'открой запчасти',
+        'подбери запчасть',
+        'найди запчасти',
+        'найди запчасти для моей машины',
+      ],
+      nav: CarsoulNavTarget.none,
+      action: CarsoulActionKind.openParts,
+      discoveryText:
+          'Могу открыть подбор запчастей с учётом выбранного автомобиля.',
     ),
     CarsoulCommandEntry(
       id: CarsoulFeatureId.telemetry,
@@ -235,12 +364,15 @@ class CarsoulCommandRegistry {
         'найди ближайшую заправку',
         'найди автосервис',
         'найди шиномонтаж',
+        'найди ближайшее сто',
+        'покажи заправки рядом',
+        'открой заправки',
       ],
       nav: CarsoulNavTarget.map,
       action: CarsoulActionKind.nearbyPoi,
       discoveryText:
           'Если нужна заправка, автосервис, шиномонтаж или что-то ещё рядом — '
-          'просто скажи. Попробую найти подходящие варианты.',
+          'просто скажи. Ищу на внутренней карте CarSoul.',
     ),
     CarsoulCommandEntry(
       id: CarsoulFeatureId.music,
@@ -276,10 +408,14 @@ class CarsoulCommandRegistry {
         'открой мой гараж',
         'открой гараж',
         'покажи гараж',
+        'покажи мой гараж',
+        'перейди в гараж',
+        'покажи мои автомобили',
+        'какие у меня машины',
+        'покажи информацию о моей машине',
       ],
-      nav: CarsoulNavTarget.hub,
-      action: CarsoulActionKind.openScreen,
-      tabIndex: 0,
+      nav: CarsoulNavTarget.none,
+      action: CarsoulActionKind.openGarage,
     ),
   ];
 
@@ -290,6 +426,20 @@ class CarsoulCommandRegistry {
     return null;
   }
 
+  static const _openActions = <CarsoulActionKind>{
+    CarsoulActionKind.openScreen,
+    CarsoulActionKind.telemetry,
+    CarsoulActionKind.openGarage,
+    CarsoulActionKind.openTripHistory,
+    CarsoulActionKind.openDocuments,
+    CarsoulActionKind.openAchievements,
+    CarsoulActionKind.openOsago,
+    CarsoulActionKind.openKasko,
+    CarsoulActionKind.openParts,
+    CarsoulActionKind.scanReceipt,
+    CarsoulActionKind.scanWorkOrder,
+  };
+
   /// Совпадение фразы открытия экрана / действия (не запись расхода).
   static CarsoulCommandEntry? matchOpenOrAction(String text) {
     final t = ChatIntent.norm(text);
@@ -299,16 +449,22 @@ class CarsoulCommandRegistry {
         ChatIntent.hasExpenseWriteVerb(text)) {
       return null;
     }
+    // КАСКО раньше ОСАГО/страховки, чтобы не путать.
+    if (_openKasko(t)) return byId(CarsoulFeatureId.kasko);
+    if (_openOsago(t)) return byId(CarsoulFeatureId.osago);
+
     for (final e in entries) {
-      if (e.action != CarsoulActionKind.openScreen &&
-          e.action != CarsoulActionKind.telemetry) {
-        continue;
-      }
+      if (!_openActions.contains(e.action)) continue;
       for (final p in e.phrases) {
         if (t == p || t.contains(p)) return e;
       }
     }
     // Общие шаблоны «открой/покажи X».
+    if (_openDocuments(t)) return byId(CarsoulFeatureId.documents);
+    if (_openAchievements(t)) return byId(CarsoulFeatureId.achievements);
+    if (_openTrips(t)) return byId(CarsoulFeatureId.trips);
+    if (_openParts(t)) return byId(CarsoulFeatureId.parts);
+    if (_openWorkOrderScan(t)) return byId(CarsoulFeatureId.workOrders);
     if (_openEconomy(t)) return byId(CarsoulFeatureId.economy);
     if (_openService(t)) return byId(CarsoulFeatureId.service);
     if (_openHistory(t)) return byId(CarsoulFeatureId.history);
@@ -347,6 +503,15 @@ class CarsoulCommandRegistry {
         return e;
       }
       if (e.id == CarsoulFeatureId.music && t.contains('музык')) return e;
+      if (e.id == CarsoulFeatureId.osago && t.contains('осаго')) return e;
+      if (e.id == CarsoulFeatureId.kasko && t.contains('каско')) return e;
+      if (e.id == CarsoulFeatureId.achievements && t.contains('достижен')) {
+        return e;
+      }
+      if (e.id == CarsoulFeatureId.documents &&
+          (t.contains('под рукой') || t.contains('документ'))) {
+        return e;
+      }
     }
     return null;
   }
@@ -403,17 +568,26 @@ class CarsoulCommandRegistry {
   static bool _openEconomy(String t) =>
       (t.contains('открой') || t.contains('покажи') || t.contains('зайди')) &&
       (t.contains('экономик') ||
-          (t.contains('расход') && !t.contains('добав') && !t.contains('запис')));
+          t.contains('давай экономить') ||
+          (t.contains('расход') &&
+              !t.contains('добав') &&
+              !t.contains('запис')));
 
   static bool _openService(String t) =>
       (t.contains('открой') || t.contains('покажи')) &&
-      (t.contains('сервис') || t.contains('обслуживан')) &&
+      (t.contains('сервис') ||
+          t.contains('обслуживан') ||
+          t.contains('интервал')) &&
       !t.contains('автосервис') &&
-      !t.contains('найди');
+      !t.contains('найди') &&
+      !t.contains('запис');
 
   static bool _openHistory(String t) =>
       (t.contains('открой') || t.contains('покажи')) &&
-      (t.contains('истори') || t.contains('заказ-наряд') || t.contains('заказ наряд'));
+      (t.contains('истори') || t.contains('заказ-наряд') || t.contains('заказ наряд')) &&
+      !t.contains('поездк') &&
+      !t.contains('отсканируй') &&
+      !t.contains('сканирован');
 
   static bool _openMap(String t) =>
       (t.contains('открой') || t.contains('покажи')) &&
@@ -425,16 +599,74 @@ class CarsoulCommandRegistry {
       (t.contains('открой') || t.contains('покажи')) && t.contains('настройк');
 
   static bool _openGarage(String t) =>
-      (t.contains('открой') || t.contains('покажи')) &&
-      (t.contains('гараж') || t.contains('мои машин'));
+      ((t.contains('открой') ||
+              t.contains('покажи') ||
+              t.contains('перейди') ||
+              t.contains('какие')) &&
+          (t.contains('гараж') ||
+              t.contains('мои машин') ||
+              t.contains('мои автомобил') ||
+              t.contains('у меня машин'))) ||
+      t.contains('информацию о моей машин');
 
   static bool _openReceipts(String t) =>
       t.contains('сканер чек') ||
+      t.contains('сканирован') && t.contains('чек') ||
+      t.contains('отсканируй чек') ||
+      t.contains('сфотографируй чек') ||
       t.contains('открой чек') ||
       (t.contains('добав') && t.contains('чек') && !RegExp(r'\d').hasMatch(t));
+
+  static bool _openWorkOrderScan(String t) =>
+      (t.contains('заказ-наряд') || t.contains('заказ наряд')) &&
+      (t.contains('скан') ||
+          t.contains('отсканируй') ||
+          t.contains('добав') ||
+          t.contains('загруз'));
 
   static bool _openDrive(String t) =>
       t.contains('быстр') && t.contains('команд') ||
       t.contains('команды оборудован') ||
       t.contains('покажи команды');
+
+  static bool _openDocuments(String t) =>
+      t.contains('всё под рукой') ||
+      t.contains('все под рукой') ||
+      t.contains('меню всех функций') ||
+      t.contains('что у меня есть в приложении') ||
+      ((t.contains('открой') || t.contains('покажи')) &&
+          t.contains('документ') &&
+          !t.contains('осаго') &&
+          !t.contains('каско'));
+
+  static bool _openAchievements(String t) =>
+      t.contains('достижен') ||
+      t.contains('профиль души') ||
+      (t.contains('что я уже') && t.contains('заработ'));
+
+  static bool _openTrips(String t) =>
+      t.contains('истори') && t.contains('поездк') ||
+      ((t.contains('открой') || t.contains('покажи')) && t.contains('поездк')) ||
+      t.contains('где я сегодня ездил') ||
+      t.contains('сколько я проехал');
+
+  static bool _openParts(String t) =>
+      t.contains('подбор запчаст') ||
+      ((t.contains('открой') || t.contains('покажи')) && t.contains('запчаст')) ||
+      (t.contains('подбери') && t.contains('запчаст'));
+
+  static bool _openOsago(String t) {
+    // Не путать с КАСКО.
+    if (t.contains('каско') && !t.contains('осаго')) return false;
+    if (t.contains('осаго')) return true;
+    if (t.contains('застрах')) return true;
+    return t.contains('страхов') &&
+        (t.contains('оформ') ||
+            t.contains('подбер') ||
+            t.contains('открой') ||
+            t.contains('рассчита') ||
+            t.contains('покажи'));
+  }
+
+  static bool _openKasko(String t) => t.contains('каско');
 }

@@ -169,7 +169,10 @@ class MapScreen extends StatefulWidget {
   /// При true при открытии экрана автоматически запускается поиск ближайших СТО (например, из раздела «Ближайшие СТО»).
   final bool initialSearchSto;
 
-  /// Вызывается после выполнения initialSearchSto, чтобы сбросить флаг в родителе.
+  /// Внутренний поиск POI при открытии (АЗС, шиномонтаж, автомойка…).
+  final String? initialNearbyQuery;
+
+  /// Вызывается после выполнения initialSearchSto / initialNearbyQuery.
   final VoidCallback? onSearchStoDone;
   /// С чата «дело после парковки» — центрировать камеру на точке.
   final bool focusParkCase;
@@ -182,6 +185,7 @@ class MapScreen extends StatefulWidget {
     required this.car,
     this.active = true,
     this.initialSearchSto = false,
+    this.initialNearbyQuery,
     this.onSearchStoDone,
     this.focusParkCase = false,
   });
@@ -853,10 +857,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
     });
 
-    if (widget.initialSearchSto) {
+    final nearbyQ = widget.initialNearbyQuery?.trim();
+    if (widget.initialSearchSto || (nearbyQ != null && nearbyQ.isNotEmpty)) {
+      final q = (nearbyQ != null && nearbyQ.isNotEmpty) ? nearbyQ : 'СТО';
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        _searchNearby('СТО', 'СТО').then((_) => widget.onSearchStoDone?.call());
+        _searchNearby(q, q).then((_) => widget.onSearchStoDone?.call());
       });
     }
 

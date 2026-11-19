@@ -79,6 +79,7 @@ import '../services/car_midday_status_service.dart';
 import '../services/car_capability_hint_service.dart';
 import '../services/feature_discovery_service.dart';
 import '../services/carsoul_command_registry.dart';
+import '../services/service_interval_voice.dart';
 import '../services/car_cloud_sync_service.dart';
 import 'app_settings_screen.dart';
 import '../services/car_documents_hint_service.dart';
@@ -140,9 +141,12 @@ import 'chat_header.dart';
 import 'car_soul_profile_screen.dart';
 import 'osago_offers_screen.dart';
 import 'my_garage_screen.dart';
+import 'kasko_request_screen.dart';
 import 'car_document_editor_screen.dart';
 import '../models/car_document.dart';
 import '../services/car_documents_store.dart';
+import '../services/document_scan_service.dart';
+import '../widgets/document_scan_flow.dart';
 import '../widgets/diagnostic_message_body.dart';
 import '../widgets/drive_controls_sheet.dart';
 import '../services/phone_route_recorder.dart';
@@ -401,6 +405,11 @@ class _MainScreenState extends State<MainScreen>
   String _hubMovementLabel = '';
   /// Флаг: при открытии карты сразу запустить поиск СТО (кнопка «Показать на карте» в ближайших СТО).
   bool _mapScreenInitialSearchSto = false;
+  /// Ожидающий внутренний POI-поиск на карте (голос / хаб).
+  String? _mapPendingNearbyQuery;
+  /// Подтверждение смены сервисного интервала: componentId → km.
+  String? _pendingServiceIntervalComponentId;
+  int? _pendingServiceIntervalKm;
   bool _mapFocusParkCase = false;
   /// После «Внести расходы» из вечернего финала — предложить закрыть день с учётом трат.
   bool _pendingEveningCloseAfterEconomy = false;
@@ -4344,11 +4353,18 @@ class _MainScreenState extends State<MainScreen>
   }
 
   Future<void> _handleOsagoHelpChatRequest() async {
-    const reply =
-        'ОСАГО можно оформить день в день, но страховые часто дают меньше предложений '
-        'или отказывают. Надёжнее дата начала через 1–3 дня. '
-        'Открой расчёт — заполним форму и сравним цены.';
+    // Голос «открой ОСАГО» уже уходит в openScreen; сюда — советы и мягкий переход.
     if (!mounted) return;
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => EconomyInsuranceDealsScreen(car: _car),
+        ),
+      ),
+    );
+    const reply =
+        'Открыл оформление ОСАГО для выбранного автомобиля. '
+        'Оформить день в день можно, но надёжнее дата начала через 1–3 дня.';
     setState(() {
       _messages.add(ChatMessage.ai(
         reply,
@@ -7946,17 +7962,39 @@ class _MainScreenState extends State<MainScreen>
     _mapSlotCarId = _car.id;
     final park = created && _mapFocusParkCase;
     final sto = created && _mapScreenInitialSearchSto;
+    final nearbyQ = created ? _mapPendingNearbyQuery : null;
     if (created) _mapFocusParkCase = false;
     return MapScreen(
       key: _mapStateKey,
       active: _currentIndex == 1 || _mapSwipeLive,
       car: _car,
       initialSearchSto: sto,
+      initialNearbyQuery: nearbyQ,
       focusParkCase: park,
       onSearchStoDone: () {
-        if (mounted) setState(() => _mapScreenInitialSearchSto = false);
+        if (mounted) {
+          setState(() {
+            _mapScreenInitialSearchSto = false;
+            _mapPendingNearbyQuery = null;
+          });
+        }
       },
     );
+  }
+
+  void _openMapNearbySearch(String query) {
+    setState(() {
+      _currentIndex = 1;
+      _chatOpen = false;
+      _mapPendingNearbyQuery = query.trim().isEmpty ? 'СТО' : query.trim();
+      _mapScreenInitialSearchSto =
+          _mapPendingNearbyQuery!.toUpperCase() == 'СТО';
+      _resetMapSlot();
+    });
+    unawaited(() async {
+      final p = await SharedPreferences.getInstance();
+      await p.setInt(AppConstants.lastMainNavIndexKey, 1);
+    }());
   }
 
   Widget _buildMainTabStack() {

@@ -826,6 +826,7 @@ class ChatIntent {
       'найди',
       'покажи',
       'где',
+      'открой',
     ]);
     if (!asksNearby) return null;
     if (_containsAny(t, [
@@ -841,19 +842,58 @@ class ChatIntent {
     ])) {
       return 'fuel';
     }
-    if (_containsAny(t, ['техосмотр', 'пто', 'осмотр'])) {
+    if (_containsAny(t, ['техосмотр', 'пто', 'пункт техосмотр'])) {
       return 'inspection';
+    }
+    if (_containsAny(t, ['шиномонтаж', 'шиномонт'])) {
+      return 'tire';
+    }
+    if (_containsAny(t, ['автомойк', 'мойк'])) {
+      return 'wash';
+    }
+    if (_containsAny(t, ['парковк', 'паркинг'])) {
+      return 'parking';
+    }
+    if (_containsAny(t, ['эвакуатор'])) {
+      return 'tow';
+    }
+    if (_containsAny(t, ['зарядн', 'электрозаправ', 'ev '])) {
+      return 'ev';
+    }
+    if (_containsAny(t, [
+          'магазин автозапчаст',
+          'автозапчаст',
+          'магазин запчаст',
+        ]) ||
+        (t.contains('запчаст') && t.contains('магазин'))) {
+      return 'parts_shop';
     }
     if (_containsAny(t, [
       'сто',
       'сервис',
       'автосервис',
-      'шиномонтаж',
-      'мойк',
     ])) {
       return 'service';
     }
     return null;
+  }
+
+  /// Подпись и запрос для внутреннего поиска на карте.
+  static (String query, String title)? nearbyMapSearch(String text) {
+    final kind = nearbyPoiKind(text);
+    if (kind == null) return null;
+    return switch (kind) {
+      'fuel' => ('АЗС', 'заправки'),
+      'service' => ('СТО', 'СТО'),
+      'inspection' => ('техосмотр', 'пункты техосмотра'),
+      'tire' => ('шиномонтаж', 'шиномонтажи'),
+      'wash' => ('автомойка', 'автомойки'),
+      'parking' => ('парковка', 'парковки'),
+      'tow' => ('эвакуатор', 'эвакуаторы'),
+      'ev' => ('зарядная станция', 'зарядные станции'),
+      'parts_shop' => ('автозапчасти', 'магазины автозапчастей'),
+      _ => null,
+    };
   }
 
   /// Сеть/бренд для геокодера («найди ближайший Лукойл»), не чистый адрес.

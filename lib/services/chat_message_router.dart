@@ -4,6 +4,7 @@ import '../services/conversation_intelligence.dart';
 import '../services/car_routine_engagement_service.dart';
 import '../services/car_travel_ideas_service.dart';
 import '../services/place_info_service.dart';
+import '../services/service_interval_voice.dart';
 import '../navigation/navigation_voice.dart';
 import '../services/voice_action_router.dart';
 import '../utils/chat_intent.dart';
@@ -79,6 +80,9 @@ enum ChatMessageRoute {
   /// Износ / «когда менять масло».
   localWear,
 
+  /// Смена / скрытие сервисного интервала с подтверждением.
+  serviceIntervalUpdate,
+
   /// Диагностика по базе неисправностей.
   localDiagnostic,
 
@@ -136,6 +140,11 @@ class ChatMessageRouter {
     // Музыка до openScreen/AI — иначе «включи музыку» уходит в LLM («сейчас включу»).
     if (VoiceActionRouter.resolve(text).isMusic) {
       return ChatMessageRoute.musicControl;
+    }
+
+    if (ServiceIntervalVoice.looksLike(text) &&
+        ServiceIntervalVoice.parse(text) != null) {
+      return ChatMessageRoute.serviceIntervalUpdate;
     }
 
     final openCmd = CarsoulCommandRegistry.matchOpenOrAction(text);
