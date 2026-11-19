@@ -1,5 +1,6 @@
 import '../navigation/navigation_voice.dart';
 import '../services/carsoul_command_registry.dart';
+import '../services/music_voice_query.dart';
 import '../utils/chat_intent.dart';
 
 /// Универсальные голосовые действия поверх существующих сервисов.
@@ -13,6 +14,10 @@ enum VoiceActionKind {
   musicLouder,
   musicQuieter,
   musicOpen,
+  /// «Включи Rammstein» / альбом / трек — с query.
+  musicPlayQuery,
+  /// «Всегда через Яндекс» / «используй VK».
+  musicPreferSource,
   navigationAsk,
   navigationCancel,
   navigationRemaining,
@@ -24,9 +29,16 @@ enum VoiceActionKind {
 }
 
 class VoiceAction {
-  const VoiceAction(this.kind, {this.raw = ''});
+  const VoiceAction(
+    this.kind, {
+    this.raw = '',
+    this.musicQuery,
+    this.preferredHint,
+  });
   final VoiceActionKind kind;
   final String raw;
+  final MusicVoiceQuery? musicQuery;
+  final MusicPreferredHint? preferredHint;
 
   bool get isMusic =>
       kind == VoiceActionKind.musicPlay ||
@@ -36,7 +48,9 @@ class VoiceAction {
       kind == VoiceActionKind.musicPrevious ||
       kind == VoiceActionKind.musicLouder ||
       kind == VoiceActionKind.musicQuieter ||
-      kind == VoiceActionKind.musicOpen;
+      kind == VoiceActionKind.musicOpen ||
+      kind == VoiceActionKind.musicPlayQuery ||
+      kind == VoiceActionKind.musicPreferSource;
 }
 
 /// STT → intent (без второго голосового стека).
@@ -81,7 +95,44 @@ class VoiceActionRouter {
     return const VoiceAction(VoiceActionKind.none);
   }
 
+  /// Follow-up в активном музыкальном контексте («а теперь Metallica»).
+  static VoiceAction? resolveMusicFollowUp(String text) {
+    if (MusicVoiceParse.isOpinionNotPlay(text)) {
+      return const VoiceAction(VoiceActionKind.none);
+    }
+    final pref = MusicVoiceParse.preferredSourceHint(text);
+    if (pref != null) {
+      return VoiceAction(
+        VoiceActionKind.musicPreferSource,
+        raw: text,
+        preferredHint: pref,
+      );
+    }
+    final q = MusicVoiceParse.parseFollowUp(text);
+    if (q != null) {
+      return VoiceAction(
+        VoiceActionKind.musicPlayQuery,
+        raw: text,
+        musicQuery: q,
+      );
+    }
+    return null;
+  }
+
   static VoiceAction? _resolveMusic(String t, {required String raw}) {
+    if (MusicVoiceParse.isOpinionNotPlay(raw)) {
+      return null;
+    }
+
+    final pref = MusicVoiceParse.preferredSourceHint(raw);
+    if (pref != null) {
+      return VoiceAction(
+        VoiceActionKind.musicPreferSource,
+        raw: raw,
+        preferredHint: pref,
+      );
+    }
+
     if (_has(t, ['следующ', 'дальше', 'next']) &&
         _has(t, ['песн', 'трек', 'музык', 'композ'])) {
       return VoiceAction(VoiceActionKind.musicNext, raw: raw);
@@ -116,8 +167,17 @@ class VoiceActionRouter {
       return VoiceAction(VoiceActionKind.musicNext, raw: raw);
     }
 
-    // «включи мне музыку» / «музыку включи» / «давай музыку» —
-    // не требуем сплошной подстроки «включи музык».
+    // Конкретный запрос раньше общего «включи музыку».
+    final playQ = MusicVoiceParse.parsePlayQuery(raw);
+    if (playQ != null) {
+      return VoiceAction(
+        VoiceActionKind.musicPlayQuery,
+        raw: raw,
+        musicQuery: playQ,
+      );
+    }
+
+    // «включи мне музыку» / «музыку включи» / «давай музыку».
     final hasMusicStem =
         t.contains('музык') || t == 'музыка' || t == 'музыку';
     if (hasMusicStem &&

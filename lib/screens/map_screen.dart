@@ -45,6 +45,8 @@ import '../services/now_playing_media_service.dart';
 import '../services/voice_action_router.dart';
 import '../widgets/map_composer_bar.dart';
 import '../services/music_player_ui.dart';
+import '../services/music_voice_actions.dart';
+import '../services/music_voice_query.dart';
 import '../widgets/map_music_mini_player.dart';
 import '../widgets/music_source_sheet.dart';
 import '../models/car.dart';
@@ -4691,7 +4693,17 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _submitMapComposer() async {
     final raw = _mapComposerController.text.trim();
     if (raw.isEmpty) return;
-    final action = VoiceActionRouter.resolve(raw);
+    var action = VoiceActionRouter.resolve(raw);
+    if (action.kind == VoiceActionKind.none) {
+      final media = NowPlayingMediaService.instance;
+      final inMusic = media.lastVoiceQuery != null ||
+          MusicPlayerUi.instance.visible ||
+          media.snapshot.playing;
+      if (inMusic) {
+        final follow = VoiceActionRouter.resolveMusicFollowUp(raw);
+        if (follow != null && follow.isMusic) action = follow;
+      }
+    }
     if (action.kind != VoiceActionKind.none) {
       _mapComposerController.clear();
       await _handleVoiceAction(action);
@@ -4759,7 +4771,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       case VoiceActionKind.musicLouder:
       case VoiceActionKind.musicQuieter:
       case VoiceActionKind.musicOpen:
-        await _handleMusicVoice(action.kind);
+      case VoiceActionKind.musicPlayQuery:
+      case VoiceActionKind.musicPreferSource:
+        await _handleMusicVoice(action);
         return;
       case VoiceActionKind.tripStart:
         if (PhoneRouteRecorder.instance.recording) {
@@ -4801,33 +4815,59 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _handleMusicVoice(VoiceActionKind kind) async {
+  Future<void> _handleMusicVoice(VoiceAction action) async {
+    final kind = action.kind;
     final media = NowPlayingMediaService.instance;
+    final name = widget.car.nickname;
     final access = await media.isNotificationAccessGranted();
-    if (!access) {
-      await _speakNav(
-        NavigationVoice.musicNeedAccessSpeech(widget.car.nickname),
-      );
+    if (!access &&
+        kind != VoiceActionKind.musicPlayQuery &&
+        kind != VoiceActionKind.musicPreferSource &&
+        kind != VoiceActionKind.musicOpen) {
+      await _speakNav(NavigationVoice.musicNeedAccessSpeech(name));
       setState(_showMusicUi);
       return;
     }
     await media.refresh();
     switch (kind) {
+      case VoiceActionKind.musicPreferSource:
+        if (!mounted) return;
+        final reply = await MusicVoiceActions.applyPreferredHint(
+          carName: name,
+          hint: action.preferredHint ?? MusicPreferredHint.ask,
+          context: context,
+        );
+        await _speakNav(reply);
+        break;
+      case VoiceActionKind.musicPlayQuery:
+        if (!mounted || action.musicQuery == null) return;
+        final reply = await MusicVoiceActions.playQuery(
+          carName: name,
+          query: action.musicQuery!,
+          context: context,
+        );
+        await _speakNav(reply);
+        setState(() {
+          _nowPlaying = media.snapshot;
+          _showMusicUi();
+        });
+        unawaited(_syncMediaPollInterval());
+        return;
       case VoiceActionKind.musicNext:
         await media.skipNext();
-        await _speakNav('${widget.car.nickname}: включаю следующую.');
+        await _speakNav('$name: включаю следующую.');
         break;
       case VoiceActionKind.musicPrevious:
         await media.skipPrevious();
-        await _speakNav('${widget.car.nickname}: возвращаю предыдущую.');
+        await _speakNav('$name: возвращаю предыдущую.');
         break;
       case VoiceActionKind.musicPause:
         await media.pause();
-        await _speakNav('${widget.car.nickname}: пауза.');
+        await _speakNav('$name: пауза.');
         break;
       case VoiceActionKind.musicPlay:
         await media.play();
-        await _speakNav('${widget.car.nickname}: продолжаю.');
+        await _speakNav('$name: продолжаю.');
         break;
       case VoiceActionKind.musicPlayPause:
         await media.playPause();
@@ -4839,13 +4879,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         await media.volumeDown();
         break;
       case VoiceActionKind.musicOpen:
-        // Всегда sheet с 3 источниками — не замыкаемся на hasTrack.
-        await _openMusicPicker(speak: true);
+        if (!mounted) return;
+        final openReply = await MusicVoiceActions.openMusic(
+          carName: name,
+          context: context,
+        );
+        await _speakNav(openReply);
         break;
       default:
         break;
     }
-    if (kind != VoiceActionKind.musicOpen) {
+    if (kind != VoiceActionKind.musicOpen &&
+        kind != VoiceActionKind.musicPreferSource) {
       setState(() {
         _nowPlaying = media.snapshot;
         _showMusicUi();

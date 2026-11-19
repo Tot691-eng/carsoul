@@ -45,6 +45,8 @@ import '../navigation/navigation_voice.dart';
 import '../navigation/vehicle_position_settings.dart';
 import '../services/chat_message_router.dart';
 import '../services/music_player_ui.dart';
+import '../services/music_voice_actions.dart';
+import '../services/music_voice_query.dart';
 import '../services/now_playing_media_service.dart';
 import '../services/voice_action_router.dart';
 import '../widgets/music_source_sheet.dart';
@@ -8579,15 +8581,66 @@ class _MainScreenState extends State<MainScreen>
   }
 
   Future<bool> _tryHandleHubMusicCommand(String text) async {
-    final action = VoiceActionRouter.resolve(text);
-    if (!action.isMusic) return false;
+    // Follow-up: «а теперь Metallica» после музыкального запроса.
+    VoiceAction? action = VoiceActionRouter.resolve(text);
+    if (!action.isMusic) {
+      final mediaProbe = NowPlayingMediaService.instance;
+      final inMusicCtx = mediaProbe.lastVoiceQuery != null ||
+          MusicPlayerUi.instance.visible ||
+          mediaProbe.snapshot.playing;
+      if (inMusicCtx) {
+        final follow = VoiceActionRouter.resolveMusicFollowUp(text);
+        if (follow != null && follow.isMusic) {
+          action = follow;
+        } else if (inMusicCtx &&
+            (ChatIntent.norm(text) == 'выключи' ||
+                ChatIntent.norm(text) == 'останови')) {
+          action = VoiceAction(VoiceActionKind.musicPause, raw: text);
+        } else {
+          return false;
+        }
+      } else {
+        return false;
+      }
+    }
     final media = NowPlayingMediaService.instance;
     await media.start();
     await media.refresh();
+    final name = _car.getDisplayName();
     switch (action.kind) {
+      case VoiceActionKind.musicPreferSource:
+        final hint = action.preferredHint ?? MusicPreferredHint.ask;
+        if (!mounted) return true;
+        final reply = await MusicVoiceActions.applyPreferredHint(
+          carName: name,
+          hint: hint,
+          context: context,
+        );
+        if (mounted && _hubVoiceLoop) {
+          unawaited(_speakResponse(reply));
+        }
+        return true;
+      case VoiceActionKind.musicPlayQuery:
+        final q = action.musicQuery;
+        if (q == null || !mounted) return true;
+        final reply = await MusicVoiceActions.playQuery(
+          carName: name,
+          query: q,
+          context: context,
+        );
+        if (mounted && _hubVoiceLoop) {
+          unawaited(_speakResponse(reply));
+        }
+        return true;
       case VoiceActionKind.musicOpen:
-        // Как на карте: всегда sheet источников, не прячемся за hasTrack.
-        await _openHubMusicPicker();
+        if (!mounted) return true;
+        final reply = await MusicVoiceActions.openMusic(
+          carName: name,
+          context: context,
+        );
+        if (mounted && _hubVoiceLoop) {
+          unawaited(_speakResponse(reply));
+        }
         return true;
       case VoiceActionKind.musicPlay:
         final snap = media.snapshot;
@@ -8596,7 +8649,8 @@ class _MainScreenState extends State<MainScreen>
           MusicPlayerUi.instance.open();
           return true;
         }
-        await _openHubMusicPicker();
+        if (!mounted) return true;
+        await MusicVoiceActions.openMusic(carName: name, context: context);
         return true;
       case VoiceActionKind.musicPause:
         await media.pause();

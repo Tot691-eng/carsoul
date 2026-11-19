@@ -7,9 +7,12 @@ import '../services/now_playing_media_service.dart';
 import '../ui/hub_theme.dart';
 
 /// Общий sheet выбора источника музыки (карта и главная).
+/// [pendingQuery] — после выбора сразу playFromSearch / deeplink.
 Future<bool> showMusicSourceSheet(
   BuildContext context, {
   String? speakHint,
+  String? pendingQuery,
+  String? pendingFocus,
 }) async {
   final media = NowPlayingMediaService.instance;
   final access = await media.isNotificationAccessGranted();
@@ -135,7 +138,19 @@ Future<bool> showMusicSourceSheet(
                         unawaited(
                           media.rememberPreferredSource(src.packageName),
                         );
-                        unawaited(media.launchApp(src.packageName));
+                        final q = pendingQuery?.trim() ?? '';
+                        if (q.isNotEmpty) {
+                          media.rememberVoiceQuery(q, focus: pendingFocus);
+                          unawaited(
+                            media.playFromSearch(
+                              packageName: src.packageName,
+                              query: q,
+                              focus: pendingFocus,
+                            ),
+                          );
+                        } else {
+                          unawaited(media.launchApp(src.packageName));
+                        }
                         MusicPlayerUi.instance.open();
                       },
               ),

@@ -1697,11 +1697,18 @@ extension _MainScreenChatHandlers on _MainScreenState {
   /// Источники — тот же sheet, что на карте; UI плеера общий ([MusicPlayerUi]).
   Future<String> _handleHubMusicVoice(String text) async {
     final name = _car.getDisplayName();
-    final action = VoiceActionRouter.resolve(text);
+    var action = VoiceActionRouter.resolve(text);
+    if (!action.isMusic) {
+      final follow = VoiceActionRouter.resolveMusicFollowUp(text);
+      if (follow != null && follow.isMusic) action = follow;
+    }
     final media = NowPlayingMediaService.instance;
     await media.start();
     final access = await media.isNotificationAccessGranted();
-    if (!access) {
+    if (!access &&
+        action.kind != VoiceActionKind.musicPlayQuery &&
+        action.kind != VoiceActionKind.musicPreferSource &&
+        action.kind != VoiceActionKind.musicOpen) {
       if (mounted) {
         await showMusicSourceSheet(context, speakHint: 'Что включить?');
       }
@@ -1709,6 +1716,22 @@ extension _MainScreenChatHandlers on _MainScreenState {
     }
     await media.refresh();
     switch (action.kind) {
+      case VoiceActionKind.musicPreferSource:
+        if (!mounted) return '$name: выбери сервис.';
+        return MusicVoiceActions.applyPreferredHint(
+          carName: name,
+          hint: action.preferredHint ?? MusicPreferredHint.ask,
+          context: context,
+        );
+      case VoiceActionKind.musicPlayQuery:
+        if (!mounted || action.musicQuery == null) {
+          return '$name: не поняла, что включить.';
+        }
+        return MusicVoiceActions.playQuery(
+          carName: name,
+          query: action.musicQuery!,
+          context: context,
+        );
       case VoiceActionKind.musicNext:
         await media.skipNext();
         MusicPlayerUi.instance.open();
@@ -1729,14 +1752,7 @@ extension _MainScreenChatHandlers on _MainScreenState {
           return '$name: продолжаю.';
         }
         if (!mounted) return '$name: выбери источник музыки.';
-        final openedPlay = await showMusicSourceSheet(
-          context,
-          speakHint: '$name: что включить?',
-        );
-        if (openedPlay) {
-          return '$name: открываю музыку.';
-        }
-        return NavigationVoice.musicNoAppsSpeech(name);
+        return MusicVoiceActions.openMusic(carName: name, context: context);
       case VoiceActionKind.musicLouder:
         await media.volumeUp();
         MusicPlayerUi.instance.open();
@@ -1746,16 +1762,8 @@ extension _MainScreenChatHandlers on _MainScreenState {
         MusicPlayerUi.instance.open();
         return '$name: сделала потише.';
       case VoiceActionKind.musicOpen:
-        // Как на карте: всегда sheet источников.
         if (!mounted) return '$name: выбери источник музыки.';
-        final openedOpen = await showMusicSourceSheet(
-          context,
-          speakHint: '$name: что включить?',
-        );
-        if (openedOpen) {
-          return '$name: открываю музыку.';
-        }
-        return '$name: выбери источник в меню или скажи ещё раз.';
+        return MusicVoiceActions.openMusic(carName: name, context: context);
       case VoiceActionKind.musicPlayPause:
         final snap = media.snapshot;
         if (snap.playing || snap.hasTrack) {
@@ -1764,16 +1772,9 @@ extension _MainScreenChatHandlers on _MainScreenState {
           return NavigationVoice.musicAlreadySpeech(name);
         }
         if (!mounted) return '$name: выбери источник музыки.';
-        final opened = await showMusicSourceSheet(
-          context,
-          speakHint: '$name: что включить?',
-        );
-        if (opened) {
-          return '$name: открываю музыку.';
-        }
-        return NavigationVoice.musicNoAppsSpeech(name);
+        return MusicVoiceActions.openMusic(carName: name, context: context);
       default:
-        return '$name: скажи «включи музыку», «пауза» или «следующая».';
+        return '$name: скажи «включи Rammstein», «включи музыку» или «пауза».';
     }
   }
 

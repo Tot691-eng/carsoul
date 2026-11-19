@@ -1,5 +1,6 @@
 package com.example.car_soul_flutter
 
+import android.app.SearchManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -8,9 +9,12 @@ import android.media.AudioManager
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.provider.Settings
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -82,6 +86,12 @@ class CarsoulMediaSessionBridge(
             "launchApp" -> {
                 val pkg = call.argument<String>("package")
                 result.success(launchApp(pkg))
+            }
+            "playFromSearch" -> {
+                val pkg = call.argument<String>("package")
+                val query = call.argument<String>("query")
+                val focus = call.argument<String>("focus")
+                result.success(playFromSearch(pkg, query, focus))
             }
             else -> result.notImplemented()
         }
@@ -376,6 +386,126 @@ class CarsoulMediaSessionBridge(
         } catch (_: Exception) {
             false
         }
+    }
+
+    /**
+     * Уровни (честно):
+     * 1) MediaController.playFromSearch — если есть активная сессия пакета
+     * 2) INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH на пакет
+     * 3) Известные search deeplink (Яндекс / VK)
+     * 4) Обычный launchApp (без гарантии поиска)
+     *
+     * Возвращает map: ok, mode = session|intent|deeplink|launch|fail
+     */
+    private fun playFromSearch(
+        packageName: String?,
+        queryRaw: String?,
+        focus: String?,
+    ): Map<String, Any?> {
+        val pkg = packageName?.trim().orEmpty()
+        val query = queryRaw?.trim().orEmpty()
+        if (pkg.isEmpty() || query.isEmpty()) {
+            return mapOf("ok" to false, "mode" to "fail", "reason" to "empty")
+        }
+
+        // 1) Active MediaSession for package.
+        try {
+            val ctrl =
+                activeControllers().firstOrNull {
+                    it.packageName.equals(pkg, ignoreCase = true)
+                }
+            if (ctrl != null) {
+                val extras = Bundle()
+                if (!focus.isNullOrBlank()) {
+                    extras.putString(MediaStore.EXTRA_MEDIA_FOCUS, focus)
+                }
+                extras.putString(SearchManager.QUERY, query)
+                ctrl.transportControls.playFromSearch(query, extras)
+                return mapOf("ok" to true, "mode" to "session")
+            }
+        } catch (_: Exception) {
+        }
+
+        // 2) MEDIA_PLAY_FROM_SEARCH intent targeted at package.
+        try {
+            val intent =
+                Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                    setPackage(pkg)
+                    putExtra(SearchManager.QUERY, query)
+                    if (!focus.isNullOrBlank()) {
+                        putExtra(MediaStore.EXTRA_MEDIA_FOCUS, focus)
+                    }
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            val can =
+                context.packageManager
+                    .queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                    .isNotEmpty()
+            if (can) {
+                context.startActivity(intent)
+                return mapOf("ok" to true, "mode" to "intent")
+            }
+        } catch (_: Exception) {
+        }
+
+        // 3) Known deeplinks (open search UI; autoplay not guaranteed).
+        val deeplink = searchDeeplink(pkg, query)
+        if (deeplink != null) {
+            try {
+                deeplink.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(deeplink)
+                return mapOf("ok" to true, "mode" to "deeplink")
+            } catch (_: Exception) {
+            }
+        }
+
+        // 4) Cold launch only.
+        val launched = launchApp(pkg)
+        return mapOf(
+            "ok" to launched,
+            "mode" to if (launched) "launch" else "fail",
+        )
+    }
+
+    private fun searchDeeplink(pkg: String, query: String): Intent? {
+        val encoded = Uri.encode(query)
+        val candidates =
+            when {
+                pkg.contains("yandex", ignoreCase = true) ||
+                    pkg == "ru.yandex.music" ||
+                    pkg == "com.yandex.music" ->
+                    listOf(
+                        "yandexmusic://search?text=$encoded",
+                        "https://music.yandex.ru/search?text=$encoded",
+                    )
+                pkg.contains("vk", ignoreCase = true) ||
+                    pkg == "com.uma.musicvk" ||
+                    pkg == "com.vk.music" ||
+                    pkg == "com.vkontakte.android" ->
+                    listOf(
+                        "vk://audio?q=$encoded",
+                        "https://m.vk.com/audio?q=$encoded",
+                        "https://vk.com/audio?q=$encoded",
+                    )
+                else -> emptyList()
+            }
+        for (uri in candidates) {
+            try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri))
+                intent.setPackage(pkg)
+                val can =
+                    context.packageManager
+                        .queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                        .isNotEmpty()
+                if (can) return intent
+                // Без setPackage — запасной браузер/хендлер.
+                val open = Intent(Intent.ACTION_VIEW, Uri.parse(uri))
+                open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                return open
+            } catch (_: Exception) {
+            }
+        }
+        return null
     }
 
     private fun appLabel(packageName: String?): String? {

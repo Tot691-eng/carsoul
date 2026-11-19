@@ -93,6 +93,18 @@ class MusicSourceOption {
   final String? subtitle;
 }
 
+class MusicPlayFromSearchResult {
+  const MusicPlayFromSearchResult({required this.ok, required this.mode});
+  final bool ok;
+  final String mode;
+
+  /// session/intent — наибольший шанс автовоспроизведения.
+  bool get likelyAutoplay => mode == 'session' || mode == 'intent';
+
+  /// deeplink — поиск открыт, трек пользователь может выбрать сам.
+  bool get openedSearch => mode == 'deeplink' || mode == 'intent';
+}
+
 /// Мост к системным MediaSession / MediaController.
 class NowPlayingMediaService extends ChangeNotifier {
   NowPlayingMediaService._();
@@ -254,6 +266,66 @@ class NowPlayingMediaService extends ChangeNotifier {
     }
   }
 
+  /// Результат запуска поиска/воспроизведения во внешнем приложении.
+  /// mode: session | intent | deeplink | launch | fail
+  Future<MusicPlayFromSearchResult> playFromSearch({
+    required String packageName,
+    required String query,
+    String? focus,
+  }) async {
+    if (!Platform.isAndroid) {
+      return const MusicPlayFromSearchResult(ok: false, mode: 'fail');
+    }
+    final q = query.trim();
+    final pkg = packageName.trim();
+    if (q.isEmpty || pkg.isEmpty) {
+      return const MusicPlayFromSearchResult(ok: false, mode: 'fail');
+    }
+    try {
+      final raw = await _method.invokeMethod<dynamic>(
+        'playFromSearch',
+        {
+          'package': pkg,
+          'query': q,
+          if (focus != null && focus.isNotEmpty) 'focus': focus,
+        },
+      );
+      if (raw is Map) {
+        return MusicPlayFromSearchResult(
+          ok: raw['ok'] == true,
+          mode: (raw['mode'] ?? 'fail').toString(),
+        );
+      }
+      return const MusicPlayFromSearchResult(ok: false, mode: 'fail');
+    } catch (_) {
+      return const MusicPlayFromSearchResult(ok: false, mode: 'fail');
+    }
+  }
+
+  /// Последний голосовой музыкальный запрос (для «а теперь Metallica»).
+  String? lastVoiceQuery;
+  String? lastVoiceFocus;
+
+  void rememberVoiceQuery(String query, {String? focus}) {
+    final q = query.trim();
+    if (q.isEmpty) return;
+    lastVoiceQuery = q;
+    lastVoiceFocus = focus;
+  }
+
+  Future<void> clearPreferredSource() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(preferredSourceKey);
+  }
+
+  Future<bool> setPreferredSourceId(String id) async {
+    final sources = await curatedMusicSources();
+    final hit = sources.where((s) => s.id == id && s.installed).toList();
+    if (hit.isEmpty) return false;
+    await rememberPreferredSource(hit.first.packageName);
+    return true;
+  }
+
   /// Адаптивный poll MediaSession: быстрее при видимом плеере, медленнее в idle.
   Future<void> setPollIntervalMs(int ms) async {
     if (!Platform.isAndroid) return;
@@ -339,6 +411,11 @@ class NowPlayingMediaService extends ChangeNotifier {
     if (pkg.isEmpty) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(preferredSourceKey, pkg);
+  }
+
+  Future<bool> hasPreferredSourceStored() async {
+    final prefs = await SharedPreferences.getInstance();
+    return (prefs.getString(preferredSourceKey) ?? '').trim().isNotEmpty;
   }
 
   /// Для голосового open без UI: prefs → Яндекс → VK → любой плеер.
