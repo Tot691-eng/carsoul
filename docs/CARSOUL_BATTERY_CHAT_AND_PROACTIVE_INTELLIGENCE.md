@@ -66,17 +66,20 @@
 
 `lib/utils/power_diagnostics.dart` — счётчики GPS-слушателей, GPS-fix, motion wake/frame/idle (только `kDebugMode`, без координат).
 
-## 7. Тесты
+## 7. Тесты (прогон 2026-11-19, Europe/Moscow)
 
-- `car_engagement_policy_test.dart` — morning не жжёт daily-fact  
-- `navigation_motion_idle_frames_test.dart`  
-- существующие navigation / route tests  
+**PASS:** `car_engagement_policy_test`, `navigation_motion_idle_frames_test`, `route_progress_fraction_test`, `route_remaining_test`.
+
+`flutter analyze` по затронутым файлам: только ранее существовавшие info/warning в `main_screen` / `home_hub_view` (unused elements) — новых ошибок в motion/GPS/engagement/PowerDiag нет.
+
+**Release APK:** `2.0.310+401` собран и выложен (S3 + `api.ewaz-m.ru/download`).
 
 ## 8. Ограничения
 
 - Нет системного battery profiler в CI — **не утверждаем** снижение мА·ч.
 - Проактивность зависит от доступных данных (погода/телеметрия/новости).
-- Push на реальном устройстве — проверить вручную.
+- Push FCM на реальном устройстве — проверить вручную.
+- `git push` на GitHub с этой машины: **BLOCKED** (нет интерактивных credentials / token).
 
 ## Изменённые файлы
 
