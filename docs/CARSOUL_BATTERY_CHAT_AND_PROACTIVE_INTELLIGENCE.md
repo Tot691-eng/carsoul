@@ -83,7 +83,7 @@ Follow-up engagement (аудит chat line):
 
 `flutter analyze` по затронутым файлам: только ранее существовавшие info/warning в `main_screen` / `home_hub_view` (unused elements) — новых ошибок в motion/GPS/engagement/PowerDiag нет.
 
-**Release APK:** `2.0.310+401` собран и выложен (S3 + `api.ewaz-m.ru/download`).
+**Release APK:** `2.0.311+402` собран и выложен (S3 + `api.ewaz-m.ru/download`); включает follow-up по аудитам battery + chat/engagement.
 
 ## 8. Ограничения
 
