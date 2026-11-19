@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/car.dart';
@@ -210,10 +211,15 @@ class CarRoutineEngagementService {
   static bool _telemetryFreshEnough(SharedPreferences prefs, int carId) {
     final raw = prefs.getString('car_${carId}_last_telemetry_ts');
     final ts = raw != null ? DateTime.tryParse(raw) : null;
-    if (ts == null) return false;
+    // Нет трекера / free — не блокируем вечернее приветствие.
+    if (ts == null) return true;
     // Вечером допускаем более старый снимок: машина могла давно стоять на парковке.
     return DateTime.now().difference(ts) <= const Duration(hours: 6);
   }
+
+  @visibleForTesting
+  static bool debugTelemetryFreshEnough(SharedPreferences prefs, int carId) =>
+      _telemetryFreshEnough(prefs, carId);
 
   static bool looksParkedForEvening(SharedPreferences prefs, int carId) {
     final status = (prefs.getString('car_${carId}_movement_status') ?? '')

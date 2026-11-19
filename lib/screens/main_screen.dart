@@ -1190,8 +1190,14 @@ class _MainScreenState extends State<MainScreen>
         minInterval: CarEngagementPolicy.personalityPingInterval,
       );
       if (ping != null && mounted) {
-        final sent = await _enqueueContentEngagement(ping, CasualEngagementKind.contentPersonality);
-        if (sent) return;
+        final sent = await _enqueueContentEngagement(
+          ping,
+          CasualEngagementKind.contentPersonality,
+        );
+        if (sent) {
+          await CarLifeEngagementService.commitPersonalityPing(prefs, _car.id);
+          return;
+        }
       }
     } finally {
       _socialEngagementRunning = false;
@@ -7908,7 +7914,10 @@ class _MainScreenState extends State<MainScreen>
               ),
               Transform.translate(
                 offset: Offset(onHub ? dx : dx - width, 0),
-                child: _chatOpen ? _buildChatScreen() : _buildHomeHub(),
+                child: TickerMode(
+                  enabled: onHub,
+                  child: _chatOpen ? _buildChatScreen() : _buildHomeHub(),
+                ),
               ),
             ],
           ),
@@ -7947,7 +7956,11 @@ class _MainScreenState extends State<MainScreen>
       index: _currentIndex,
       sizing: StackFit.expand,
       children: [
-        _chatOpen ? _buildChatScreen() : _buildHomeHub(),
+        // IndexedStack не гасит тикеры у offstage — волна хаба иначе жрёт CPU на карте.
+        TickerMode(
+          enabled: _currentIndex == 0,
+          child: _chatOpen ? _buildChatScreen() : _buildHomeHub(),
+        ),
         _mapStackChild(),
         _currentIndex == 2
             ? ServiceScreen(

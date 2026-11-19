@@ -494,14 +494,26 @@ class CarLifeEngagementService {
       return null;
     }
 
-    var idx = prefs.getInt(_kPersonalityIndex(car.id)) ?? 0;
-    idx = (idx + 1) % 6;
-    await prefs.setInt(_kPersonalityIndex(car.id), idx);
-    await prefs.setString(_kPersonalityLast(car.id), DateTime.now().toIso8601String());
+    // Индекс/cooldown фиксируем только после успешной доставки ([commitPersonalityPing]).
+    final idx = ((prefs.getInt(_kPersonalityIndex(car.id)) ?? 0) + 1) % 6;
 
     return CarEngagementMessage(
       text: CarPersonalityVoice.personalityPing(car, prefs, idx),
       emotion: ChatMessageEmotion.joy,
+    );
+  }
+
+  /// После успешного enqueue personality — иначе failed canSend жжёт 20ч cooldown.
+  static Future<void> commitPersonalityPing(
+    SharedPreferences prefs,
+    int carId,
+  ) async {
+    if (carId <= 0) return;
+    final idx = ((prefs.getInt(_kPersonalityIndex(carId)) ?? 0) + 1) % 6;
+    await prefs.setInt(_kPersonalityIndex(carId), idx);
+    await prefs.setString(
+      _kPersonalityLast(carId),
+      DateTime.now().toIso8601String(),
     );
   }
 

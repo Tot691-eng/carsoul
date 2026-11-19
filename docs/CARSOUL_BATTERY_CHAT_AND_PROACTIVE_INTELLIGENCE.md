@@ -1,6 +1,6 @@
 # CarSoul — Battery, Live Chat Line & Proactive Intelligence
 
-**Версия:** 2.0.310+401 · ветка `cursor/battery-chat-proactive-934b`
+**Версия:** 2.0.311+402 · ветка `cursor/battery-chat-proactive-934b`
 
 ## 1. Энергопотребление — подтверждённые причины
 
@@ -10,6 +10,17 @@
 | 2 | `PhoneFixSource`: `bestForNavigation` + `distanceFilter: 3` | **DONE** → `high` + 5 м |
 | 3 | Компас: Timer 80 мс всегда | **DONE** → 200 мс, стоп если invisible |
 | 4 | Personality/news timers в фоне | **DONE** — gate `TelemetryPollGate.appInForeground` |
+| 5 | Libre smooth-ticker на IndexedStack keep-alive | **DONE** — `mapActive` pause |
+| 6 | Nav GPS→motion→UI при скрытой карте (+ запись) | **DONE** — early `!widget.active` |
+| 7 | Hub voice wave 60fps off-tab | **DONE** — `TickerMode` на хабе |
+| 8 | Компас при `!map.active` | **DONE** — `visible: widget.active` |
+
+Follow-up engagement (аудит chat line):
+
+| # | Находка | Статус |
+| --- | --- | --- |
+| E1 | Personality stamp до доставки | **DONE** — `commitPersonalityPing` после send |
+| E2 | Evening blocked без telemetry ts | **DONE** — `ts == null` → OK |
 
 Не утверждаем численное снижение мА·ч без замера на устройстве.
 

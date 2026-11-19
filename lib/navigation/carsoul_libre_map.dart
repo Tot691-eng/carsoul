@@ -46,6 +46,7 @@ class CarsoulLibreMap extends StatefulWidget {
     required this.follow,
     required this.onUserMoved,
     required this.onLeave,
+    this.mapActive = true,
     this.tracks = const [],
     this.chaseRoute = const [],
     this.followEpoch = 0,
@@ -59,6 +60,9 @@ class CarsoulLibreMap extends StatefulWidget {
 
   final VehiclePositionChoice choice;
   final bool follow;
+
+  /// Вкладка карты видима — иначе пауза smooth-ticker (IndexedStack keep-alive).
+  final bool mapActive;
   final VoidCallback onUserMoved;
   final VoidCallback onLeave;
   final List<CarsoulMapTrack> tracks;
@@ -152,8 +156,19 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     });
     widget.navigationMotion?.addListener(_onNavMotion);
     _bindCameraBridge();
-    _smoothTicker = createTicker(_onSmoothTick)..start();
+    _smoothTicker = createTicker(_onSmoothTick);
+    _syncSmoothTicker();
     _captureTarget(snap: true);
+  }
+
+  void _syncSmoothTicker() {
+    final t = _smoothTicker;
+    if (t == null) return;
+    if (widget.mapActive) {
+      if (!t.isActive) t.start();
+    } else if (t.isActive) {
+      t.stop();
+    }
   }
 
   void _bindCameraBridge() {
@@ -244,6 +259,9 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
   @override
   void didUpdateWidget(CarsoulLibreMap oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.mapActive != widget.mapActive) {
+      _syncSmoothTicker();
+    }
     if (oldWidget.cameraBridge != widget.cameraBridge) {
       oldWidget.cameraBridge?.clear();
       _bindCameraBridge();
@@ -562,7 +580,7 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
   }
 
   void _onSmoothTick(Duration elapsed) {
-    if (!_styleReady || !mounted) {
+    if (!widget.mapActive || !_styleReady || !mounted) {
       _lastTick = elapsed;
       return;
     }

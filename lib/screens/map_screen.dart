@@ -3091,6 +3091,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   void _onNavigationFix() {
     if (!mounted) return;
     _syncPhoneFixWant();
+    // Скрытая вкладка IndexedStack: не кормим motion/UI (в т.ч. при записи поездки).
+    if (!widget.active) return;
     // GPS телефона → motion (map-match + интерполяция); setState не на каждый пакет.
     final phone = PhoneFixSource.instance.fix;
     if (_navRouteActive && phone != null) {
@@ -3310,7 +3312,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   int _lastNavMarkerUiCell = -1;
 
   void _onNavMotionTick() {
-    if (!mounted || !_navRouteActive) return;
+    if (!mounted || !widget.active || !_navRouteActive) return;
     _maybeAutoReroute();
     _refreshNavRemainingStats();
     final markerCell = _navMotion.trimCell;
@@ -3337,7 +3339,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (last != null && now.difference(last) < minGap) {
       _navUiTrailingTimer?.cancel();
       _navUiTrailingTimer = Timer(minGap, () {
-        if (!mounted || !_navRouteActive) return;
+        if (!mounted || !widget.active || !_navRouteActive) return;
         _applyNavTrimUi(forceRoute: routeChanged);
       });
       return;
@@ -7953,6 +7955,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               child: _usesLibre3d(mapSettings)
                   ? CarsoulLibreMap(
                       key: ValueKey('libre3d_${widget.car.id}'),
+                      mapActive: widget.active,
                       choice: _positionChoiceFor3d,
                       follow: _follow3d && _navChromeReady,
                       followEpoch: _follow3dEpoch,
@@ -8542,6 +8545,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                     duration: const Duration(milliseconds: 180),
                     opacity: _mapToolsExpanded ? 0 : 1,
                     child: MapCompassButton(
+                      visible: widget.active,
                       bearingOf: () {
                         if (_manualCameraPose) return _manualBearingDeg;
                         if (_usesLibre3d(mapSettings)) {
