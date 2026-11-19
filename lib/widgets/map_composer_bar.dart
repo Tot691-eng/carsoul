@@ -15,6 +15,8 @@ class MapComposerBar extends StatefulWidget {
     required this.onSubmit,
     required this.onVoice,
     required this.carName,
+    this.focusNode,
+    this.hintOverride,
     this.voiceActive = false,
     this.showFocusCar = false,
     this.onFocusCar,
@@ -22,6 +24,9 @@ class MapComposerBar extends StatefulWidget {
   });
 
   final TextEditingController controller;
+  final FocusNode? focusNode;
+  /// Подмена подсказки (например «Куда ехать от точки?»).
+  final String? hintOverride;
   final bool toolsExpanded;
   final VoidCallback onToggleTools;
   final VoidCallback onSubmit;
@@ -99,7 +104,10 @@ class _MapComposerBarState extends State<MapComposerBar> {
 
   @override
   Widget build(BuildContext context) {
-    final hint = 'Спроси ${_accusativeHint(widget.carName)}...';
+    final override = (widget.hintOverride ?? '').trim();
+    final hint = override.isNotEmpty
+        ? override
+        : 'Спроси ${_accusativeHint(widget.carName)}...';
     const noBorder = InputBorder.none;
     final buttonsOnRight =
         context.watch<MapProviderSettings>().mapCarMeFabOnRight;
@@ -181,6 +189,7 @@ class _MapComposerBarState extends State<MapComposerBar> {
                         widget.onFocusChanged?.call(focused),
                     child: TextField(
                       controller: widget.controller,
+                      focusNode: widget.focusNode,
                       minLines: 1,
                       maxLines: 4,
                       textInputAction: TextInputAction.send,

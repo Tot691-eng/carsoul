@@ -37,6 +37,7 @@ class MapNavDialog extends StatelessWidget {
     this.liveRemainingDistanceM,
     this.liveRemainingEtaSeconds,
     this.fillAvailableHeight = false,
+    this.awaitingPhoneJoin = false,
   });
 
   final NavigationTask task;
@@ -73,12 +74,15 @@ class MapNavDialog extends StatelessWidget {
   /// Растянуть панель на всю высоту родителя: список адресов занимает остаток вверх.
   final bool fillAvailableHeight;
 
+  /// Маршрут от точки на карте: телефон ещё не на линии.
+  final bool awaitingPhoneJoin;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final selected = task.selectedRoute;
     final name = carName.trim().isEmpty ? 'CarSoul' : carName.trim();
-    final body = _message(task);
+    final body = _message(task, awaitingPhoneJoin: awaitingPhoneJoin);
     final radius = HubTheme.panelRadius;
 
     final collapsedHint = suggestions.isNotEmpty
@@ -89,6 +93,7 @@ class MapNavDialog extends StatelessWidget {
             divergenceWarning: divergenceWarning,
             liveRemainingDistanceM: liveRemainingDistanceM,
             liveRemainingEtaSeconds: liveRemainingEtaSeconds,
+            awaitingPhoneJoin: awaitingPhoneJoin,
           );
 
     final header = InkWell(
@@ -386,7 +391,13 @@ class MapNavDialog extends StatelessWidget {
     );
   }
 
-  static String _message(NavigationTask task) {
+  static String _message(
+    NavigationTask task, {
+    bool awaitingPhoneJoin = false,
+  }) {
+    if (awaitingPhoneJoin && task.phase == NavigationTaskPhase.ready) {
+      return 'Вы не на маршруте. Когда окажетесь на нём — начну ведение.';
+    }
     switch (task.phase) {
       case NavigationTaskPhase.building:
         return 'Строю маршрут к «${task.destinationLabel ?? task.title}»…';
@@ -410,7 +421,11 @@ class MapNavDialog extends StatelessWidget {
     String? divergenceWarning,
     double? liveRemainingDistanceM,
     int? liveRemainingEtaSeconds,
+    bool awaitingPhoneJoin = false,
   }) {
+    if (awaitingPhoneJoin && task.phase == NavigationTaskPhase.ready) {
+      return 'Вы не на маршруте';
+    }
     final warn = (divergenceWarning ?? '').trim();
     if (warn.isNotEmpty) return warn;
     final dest = (task.destinationLabel ?? task.title).trim();
