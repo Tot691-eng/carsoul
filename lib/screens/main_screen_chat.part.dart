@@ -1472,6 +1472,7 @@ extension _MainScreenChatHandlers on _MainScreenState {
   }
 
   /// Голосовое/текстовое управление музыкой телефона с главной.
+  /// Источники — тот же sheet, что на карте; UI плеера общий ([MusicPlayerUi]).
   Future<String> _handleHubMusicVoice(String text) async {
     final name = _car.getDisplayName();
     final action = VoiceActionRouter.resolve(text);
@@ -1479,41 +1480,71 @@ extension _MainScreenChatHandlers on _MainScreenState {
     await media.start();
     final access = await media.isNotificationAccessGranted();
     if (!access) {
+      if (mounted) {
+        await showMusicSourceSheet(context, speakHint: 'Что включить?');
+      }
       return NavigationVoice.musicNeedAccessSpeech(name);
     }
     await media.refresh();
     switch (action.kind) {
       case VoiceActionKind.musicNext:
         await media.skipNext();
+        MusicPlayerUi.instance.open();
         return '$name: включаю следующую.';
       case VoiceActionKind.musicPrevious:
         await media.skipPrevious();
+        MusicPlayerUi.instance.open();
         return '$name: возвращаю предыдущую.';
       case VoiceActionKind.musicPause:
         await media.pause();
+        MusicPlayerUi.instance.open();
         return '$name: пауза.';
       case VoiceActionKind.musicPlay:
-        await media.play();
-        return '$name: продолжаю.';
+        final snapPlay = media.snapshot;
+        if (snapPlay.playing || snapPlay.hasTrack) {
+          await media.play();
+          MusicPlayerUi.instance.open();
+          return '$name: продолжаю.';
+        }
+        if (!mounted) return '$name: выбери источник музыки.';
+        final openedPlay = await showMusicSourceSheet(
+          context,
+          speakHint: '$name: что включить?',
+        );
+        if (openedPlay) {
+          return '$name: открываю музыку.';
+        }
+        return NavigationVoice.musicNoAppsSpeech(name);
       case VoiceActionKind.musicLouder:
         await media.volumeUp();
+        MusicPlayerUi.instance.open();
         return '$name: сделала погромче.';
       case VoiceActionKind.musicQuieter:
         await media.volumeDown();
+        MusicPlayerUi.instance.open();
         return '$name: сделала потише.';
       case VoiceActionKind.musicOpen:
       case VoiceActionKind.musicPlayPause:
         final snap = media.snapshot;
         if (snap.playing || snap.hasTrack) {
+          // «Включи музыку» при уже идущем треке — показать плеер, не глухой launchApp.
+          if (action.kind == VoiceActionKind.musicOpen && snap.playing) {
+            MusicPlayerUi.instance.open();
+            return NavigationVoice.musicAlreadySpeech(name);
+          }
           await media.playPause();
+          MusicPlayerUi.instance.open();
           return NavigationVoice.musicAlreadySpeech(name);
         }
-        final app = await media.resolvePreferredMusicApp();
-        if (app == null) {
-          return NavigationVoice.musicNoAppsSpeech(name);
+        if (!mounted) return '$name: выбери источник музыки.';
+        final opened = await showMusicSourceSheet(
+          context,
+          speakHint: '$name: что включить?',
+        );
+        if (opened) {
+          return '$name: открываю музыку.';
         }
-        await media.launchApp(app.packageName);
-        return '$name: открываю ${app.label}.';
+        return NavigationVoice.musicNoAppsSpeech(name);
       default:
         return '$name: скажи «включи музыку», «пауза» или «следующая».';
     }

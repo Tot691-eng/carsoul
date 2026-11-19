@@ -8543,9 +8543,19 @@ class _MainScreenState extends State<MainScreen>
     final action = VoiceActionRouter.resolve(text);
     if (!action.isMusic) return false;
     final media = NowPlayingMediaService.instance;
+    await media.start();
+    await media.refresh();
     switch (action.kind) {
       case VoiceActionKind.musicOpen:
       case VoiceActionKind.musicPlay:
+        final snap = media.snapshot;
+        if (snap.playing || snap.hasTrack) {
+          if (action.kind == VoiceActionKind.musicPlay && !snap.playing) {
+            await media.play();
+          }
+          MusicPlayerUi.instance.open();
+          return true;
+        }
         await _openHubMusicPicker();
         return true;
       case VoiceActionKind.musicPause:
