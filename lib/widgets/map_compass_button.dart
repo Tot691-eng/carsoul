@@ -30,7 +30,13 @@ class _MapCompassButtonState extends State<MapCompassButton> {
   void initState() {
     super.initState();
     _bearing = _norm(widget.bearingOf());
-    _tick = Timer.periodic(const Duration(milliseconds: 80), (_) {
+    if (widget.visible) _startTick();
+  }
+
+  void _startTick() {
+    _tick?.cancel();
+    // 200 мс достаточно для компаса; 80 мс зря будит CPU на 3D-карте.
+    _tick = Timer.periodic(const Duration(milliseconds: 200), (_) {
       if (!mounted || !widget.visible) return;
       final next = _norm(widget.bearingOf());
       if ((next - _bearing).abs() < 0.35) return;
@@ -41,7 +47,12 @@ class _MapCompassButtonState extends State<MapCompassButton> {
   @override
   void didUpdateWidget(covariant MapCompassButton oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.visible) return;
+    if (!widget.visible) {
+      _tick?.cancel();
+      _tick = null;
+      return;
+    }
+    if (_tick == null) _startTick();
     final next = _norm(widget.bearingOf());
     if ((next - _bearing).abs() >= 0.35) {
       _bearing = next;

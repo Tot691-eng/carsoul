@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../utils/power_diagnostics.dart';
 import 'drive_camera.dart';
 import 'vehicle_position.dart';
 
@@ -97,16 +98,34 @@ class NavigationMotion extends ChangeNotifier {
     if (_running) return;
     _running = true;
     _lastFrame = Duration.zero;
-    _scheduleFrame();
+    PowerDiagnostics.noteNavRunning(true);
+    _wakeFrames();
   }
 
   void stop() {
     _running = false;
+    PowerDiagnostics.noteNavRunning(false);
+    PowerDiagnostics.noteMotionIdle();
     final id = _frameCallbackId;
     if (id != null) {
       SchedulerBinding.instance.cancelFrameCallbackWithId(id);
       _frameCallbackId = null;
     }
+  }
+
+  /// Кадры только пока есть работа (догон цели / движение). Стоянка не крутит 60 fps.
+  void _wakeFrames() {
+    if (!_running) return;
+    if (_frameCallbackId != null) return;
+    PowerDiagnostics.noteMotionWake();
+    _scheduleFrame();
+  }
+
+  bool get _needsAnimation {
+    if (!_running || !_hasPose) return false;
+    if (_targetM > _displayM + 0.05) return true;
+    if (_speedMps > 0.25 && !_offRoute) return true;
+    return false;
   }
 
   /// Сырой GPS телефона (единственный вход координат при активной навигации).
@@ -174,16 +193,24 @@ class NavigationMotion extends ChangeNotifier {
       // Heading с ленты приоритетнее шумного GPS course.
       _bearing = _blendBearing(_bearing, match.bearingDeg, 0.28);
       notifyListeners();
+      if (_needsAnimation) _wakeFrames();
     }
   }
 
   void _scheduleFrame() {
     if (!_running) return;
+    if (_frameCallbackId != null) return;
     _frameCallbackId = SchedulerBinding.instance.scheduleFrameCallback((ts) {
       _frameCallbackId = null;
       if (!_running) return;
+      PowerDiagnostics.noteMotionFrame();
       _onFrame(ts);
-      _scheduleFrame();
+      // Не крутим кадры на стоянке / без догона — экономия батареи.
+      if (_needsAnimation) {
+        _scheduleFrame();
+      } else {
+        PowerDiagnostics.noteMotionIdle();
+      }
     });
   }
 

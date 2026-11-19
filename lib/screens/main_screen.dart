@@ -733,10 +733,12 @@ class _MainScreenState extends State<MainScreen>
           (_placeholderIndex.value + 1) % _inputPlaceholders.length;
     });
     _personalityPingTimer = Timer.periodic(const Duration(hours: 2), (_) {
+      if (!TelemetryPollGate.appInForeground) return;
       unawaited(_tickSocialEngagement());
     });
     _newsTravelTimer = Timer.periodic(const Duration(minutes: 30), (_) {
       if (!mounted || _featureTourVisible) return;
+      if (!TelemetryPollGate.appInForeground) return;
       unawaited(_tickNewsAndTravelEngagement());
     });
     Future<void>.delayed(const Duration(seconds: 6), () {

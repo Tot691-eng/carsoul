@@ -25,18 +25,19 @@ class CarEngagementPolicy {
   CarEngagementPolicy._();
 
   /// Базовый лимит «контентных» реплик в день (после первой недели).
-  static const int maxContentPerDaySteady = 1;
+  /// Умеренная проактивность: 2 полезных слота + dedicated news/travel отдельно.
+  static const int maxContentPerDaySteady = 2;
 
   /// Минимальный интервал между любыми несрочными проактивными сообщениями.
   static const Duration casualMinGapSteady = Duration(minutes: 5);
 
-  static const Duration newsIntervalSteady = Duration(days: 1);
-  /// ~2 раза в неделю (раньше 2 дня → слишком часто/нестабильно).
-  static const Duration travelIntervalSteady = Duration(days: 3);
-  static const Duration digestInterval = Duration(days: 3);
-  static const Duration capabilityHintIntervalSteady = Duration(days: 7);
-  static const Duration personalityPingInterval = Duration(days: 2);
-  static const Duration weatherHintInterval = Duration(days: 3);
+  static const Duration newsIntervalSteady = Duration(hours: 18);
+  /// Поездки / места — чаще, но не спам.
+  static const Duration travelIntervalSteady = Duration(days: 2);
+  static const Duration digestInterval = Duration(days: 2);
+  static const Duration capabilityHintIntervalSteady = Duration(days: 5);
+  static const Duration personalityPingInterval = Duration(hours: 20);
+  static const Duration weatherHintInterval = Duration(days: 1);
 
   /// Совместимость со старым кодом.
   static const int maxContentPerDay = maxContentPerDaySteady;
@@ -83,7 +84,9 @@ class CarEngagementPolicy {
   }
 
   static int maxContentPerDayFor(SharedPreferences prefs, int carId) {
-    daysSinceFirstOpen(prefs, carId);
+    final days = daysSinceFirstOpen(prefs, carId);
+    if (days <= 3) return 3;
+    if (days <= 7) return 2;
     return maxContentPerDaySteady;
   }
 
@@ -274,11 +277,12 @@ class CarEngagementPolicy {
       await markContentSent(prefs, carId);
       return;
     }
+    await markCasualGap(prefs, carId);
+    // Утро/вечер НЕ сжигают daily-fact — иначе после «доброе утро» машина молчит сутки.
+    if (isRoutine(kind)) return;
     if (!_isDedicatedContent(kind)) {
       await markDailyFact(prefs, carId);
     }
-    await markCasualGap(prefs, carId);
-    if (isRoutine(kind)) return;
     final ymd = _ymd(DateTime.now());
     if (_isDedicatedContent(kind)) {
       final key = _dedicatedContentKey(carId, kind, ymd);

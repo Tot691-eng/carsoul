@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../services/phone_route_recorder.dart';
+import '../utils/power_diagnostics.dart';
 import 'drive_camera.dart';
 import 'vehicle_position.dart';
 
@@ -82,10 +83,12 @@ class PhoneFixSource extends ChangeNotifier {
           perm == LocationPermission.deniedForever) {
         return;
       }
+      // high + 5 м: достаточно для map-match, меньше батареи чем bestForNavigation/3 м.
+      PowerDiagnostics.noteGpsListenStart();
       _sub = Geolocator.getPositionStream(
         locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.bestForNavigation,
-          distanceFilter: 3,
+          accuracy: LocationAccuracy.high,
+          distanceFilter: 5,
         ),
       ).listen((pos) {
         if (pos.accuracy > 50) return;
@@ -104,6 +107,7 @@ class PhoneFixSource extends ChangeNotifier {
           speedMps: speed,
           courseDeg: course,
         );
+        PowerDiagnostics.noteGpsFix();
         notifyListeners();
       }, onError: (_) {});
     } catch (_) {
@@ -112,7 +116,9 @@ class PhoneFixSource extends ChangeNotifier {
   }
 
   Future<void> _stop() async {
+    final had = _sub != null;
     await _sub?.cancel();
     _sub = null;
+    if (had) PowerDiagnostics.noteGpsListenStop();
   }
 }

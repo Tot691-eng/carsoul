@@ -703,10 +703,13 @@ class _MessageCard extends StatefulWidget {
 }
 
 class _MessageCardState extends State<_MessageCard> {
-  /// Пояснение настроения → последнее сообщение чата → короткие факты дня.
-  static const _rotateEvery = Duration(minutes: 1);
+  /// Критика → последнее сообщение чата → настроение → факты.
+  /// Ротация реже, когда на экране живой ответ из диалога.
+  static const _rotateIdle = Duration(minutes: 1);
+  static const _rotateAfterChat = Duration(minutes: 4);
   Timer? _timer;
   int _index = 0;
+  DateTime? _preferChatUntil;
 
   @override
   void initState() {
@@ -717,10 +720,28 @@ class _MessageCardState extends State<_MessageCard> {
   @override
   void didUpdateWidget(covariant _MessageCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final chatChanged =
+        oldWidget.chatText.trim() != widget.chatText.trim() &&
+            widget.chatText.trim().isNotEmpty;
+    final alertChanged =
+        oldWidget.alertText.trim() != widget.alertText.trim() &&
+            widget.alertText.trim().isNotEmpty;
     if (oldWidget.feelingText != widget.feelingText ||
-        oldWidget.chatText != widget.chatText ||
+        chatChanged ||
+        alertChanged ||
         oldWidget.alertText != widget.alertText ||
+        oldWidget.chatText != widget.chatText ||
         !_sameList(oldWidget.extraTexts, widget.extraTexts)) {
+      if (alertChanged) {
+        _index = 0;
+        _preferChatUntil = null;
+      } else if (chatChanged) {
+        _preferChatUntil = DateTime.now().add(_rotateAfterChat);
+        final texts = _texts;
+        final chat = widget.chatText.trim();
+        final i = texts.indexWhere((t) => t == chat);
+        if (i >= 0) _index = i;
+      }
       _armTimer();
     }
   }
@@ -741,8 +762,9 @@ class _MessageCardState extends State<_MessageCard> {
       if (t.isNotEmpty && !out.contains(t)) out.add(t);
     }
     add(widget.alertText);
-    add(widget.feelingText);
+    // Живой диалог выше «общего настроения» — иначе сутками висит feeling.
     add(widget.chatText);
+    add(widget.feelingText);
     for (final e in widget.extraTexts) {
       add(e);
     }
@@ -752,13 +774,27 @@ class _MessageCardState extends State<_MessageCard> {
   void _armTimer() {
     _timer?.cancel();
     final texts = _texts;
-    // Сохраняем позицию, если она ещё валидна, чтобы не «прыгать» при обновлении.
     if (_index >= texts.length) _index = 0;
     if (texts.length < 2) return;
-    _timer = Timer.periodic(_rotateEvery, (_) {
+    final preferChat = _preferChatUntil != null &&
+        DateTime.now().isBefore(_preferChatUntil!);
+    final every = preferChat ? _rotateAfterChat : _rotateIdle;
+    _timer = Timer.periodic(every, (_) {
       if (!mounted) return;
       final n = _texts.length;
       if (n < 2) return;
+      // Пока держим свежий ответ чата — не уходим на feeling.
+      final until = _preferChatUntil;
+      if (until != null && DateTime.now().isBefore(until)) {
+        final chat = widget.chatText.trim();
+        if (chat.isNotEmpty) {
+          final i = _texts.indexWhere((t) => t == chat);
+          if (i >= 0 && _index != i) {
+            setState(() => _index = i);
+          }
+          return;
+        }
+      }
       setState(() => _index = (_index + 1) % n);
     });
   }
