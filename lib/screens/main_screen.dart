@@ -146,6 +146,7 @@ import 'my_garage_screen.dart';
 import 'kasko_request_screen.dart';
 import 'car_document_editor_screen.dart';
 import '../models/car_document.dart';
+import '../services/car_document_voice_open.dart';
 import '../services/car_documents_store.dart';
 import '../services/document_scan_service.dart';
 import '../widgets/document_scan_flow.dart';

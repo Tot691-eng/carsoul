@@ -1,3 +1,4 @@
+import '../models/car_document.dart';
 import '../utils/chat_intent.dart';
 
 /// Идентификаторы возможностей CarSoul (для discovery и объяснений).
@@ -51,6 +52,8 @@ enum CarsoulActionKind {
   openGarage,
   openTripHistory,
   openDocuments,
+  /// Открыть прикреплённый файл (ОСАГО / права / …), не калькулятор.
+  showDocumentFile,
   openAchievements,
   openOsago,
   openKasko,
@@ -71,6 +74,7 @@ class CarsoulCommandEntry {
     required this.action,
     this.discoveryText,
     this.tabIndex,
+    this.documentKind,
   });
 
   final CarsoulFeatureId id;
@@ -81,6 +85,8 @@ class CarsoulCommandEntry {
   final CarsoulActionKind action;
   final String? discoveryText;
   final int? tabIndex;
+  /// Для [CarsoulActionKind.showDocumentFile].
+  final CarDocumentKind? documentKind;
 }
 
 /// Единый реестр команд поверх существующих экранов и сервисов.
@@ -432,6 +438,7 @@ class CarsoulCommandRegistry {
     CarsoulActionKind.openGarage,
     CarsoulActionKind.openTripHistory,
     CarsoulActionKind.openDocuments,
+    CarsoulActionKind.showDocumentFile,
     CarsoulActionKind.openAchievements,
     CarsoulActionKind.openOsago,
     CarsoulActionKind.openKasko,
@@ -439,6 +446,18 @@ class CarsoulCommandRegistry {
     CarsoulActionKind.scanReceipt,
     CarsoulActionKind.scanWorkOrder,
   };
+
+  static CarsoulCommandEntry _showDocEntry(CarDocumentKind kind) {
+    return CarsoulCommandEntry(
+      id: CarsoulFeatureId.documents,
+      title: kind.title,
+      blurb: 'Открыть прикреплённый файл «${kind.title}».',
+      phrases: const [],
+      nav: CarsoulNavTarget.none,
+      action: CarsoulActionKind.showDocumentFile,
+      documentKind: kind,
+    );
+  }
 
   /// Совпадение фразы открытия экрана / действия (не запись расхода).
   static CarsoulCommandEntry? matchOpenOrAction(String text) {
@@ -449,6 +468,9 @@ class CarsoulCommandRegistry {
         ChatIntent.hasExpenseWriteVerb(text)) {
       return null;
     }
+    // «Покажи ОСАГО / права» → файл раньше калькулятора.
+    final showKind = matchShowDocumentKind(t);
+    if (showKind != null) return _showDocEntry(showKind);
     // КАСКО раньше ОСАГО/страховки, чтобы не путать.
     if (_openKasko(t)) return byId(CarsoulFeatureId.kasko);
     if (_openOsago(t)) return byId(CarsoulFeatureId.osago);
@@ -637,7 +659,11 @@ class CarsoulCommandRegistry {
       ((t.contains('открой') || t.contains('покажи')) &&
           t.contains('документ') &&
           !t.contains('осаго') &&
-          !t.contains('каско'));
+          !t.contains('каско') &&
+          !t.contains('прав') &&
+          !t.contains('стс') &&
+          !t.contains('птс') &&
+          !t.contains('полис'));
 
   static bool _openAchievements(String t) =>
       t.contains('достижен') ||
@@ -655,18 +681,69 @@ class CarsoulCommandRegistry {
       ((t.contains('открой') || t.contains('покажи')) && t.contains('запчаст')) ||
       (t.contains('подбери') && t.contains('запчаст'));
 
-  static bool _openOsago(String t) {
-    // Не путать с КАСКО.
-    if (t.contains('каско') && !t.contains('осаго')) return false;
-    if (t.contains('осаго')) return true;
-    if (t.contains('застрах')) return true;
-    return t.contains('страхов') &&
-        (t.contains('оформ') ||
-            t.contains('подбер') ||
-            t.contains('открой') ||
-            t.contains('рассчита') ||
-            t.contains('покажи'));
+  static bool _isShowOrOpenVerb(String t) =>
+      t.contains('покажи') ||
+      t.contains('открой') ||
+      t.contains('открою') ||
+      t.contains('дай') ||
+      t.contains('выведи') ||
+      t.contains('посмотри');
+
+  static bool _isCalcOrIssueVerb(String t) =>
+      t.contains('оформ') ||
+      t.contains('подбер') ||
+      t.contains('рассчита') ||
+      t.contains('застрах') ||
+      t.contains('заявк') ||
+      t.contains('куп');
+
+  /// «Покажи ОСАГО / страховку / права / СТС / ПТС / КАСКО» → файл.
+  static CarDocumentKind? matchShowDocumentKind(String text) {
+    final t = ChatIntent.norm(text);
+    if (t.isEmpty) return null;
+    if (_isCalcOrIssueVerb(t)) return null;
+    if (!_isShowOrOpenVerb(t) &&
+        !t.startsWith('страхов') &&
+        !t.startsWith('полис') &&
+        !t.startsWith('права') &&
+        !t.startsWith('осаго')) {
+      return null;
+    }
+
+    if (t.contains('каско')) return CarDocumentKind.kasko;
+    if (t.contains('осаго') ||
+        t.contains('полис') ||
+        t.contains('страхов')) {
+      return CarDocumentKind.osago;
+    }
+    // «права» / «водительское» — не цеплять «исправь» и т.п.
+    if (t.contains('водительск') ||
+        t.contains('права') ||
+        RegExp(r'(^|\s)ву(\s|$)').hasMatch(t)) {
+      if (t.contains('под рукой')) return null;
+      return CarDocumentKind.license;
+    }
+    if (RegExp(r'\bстс\b').hasMatch(t) || t.contains('свидетельство')) {
+      return CarDocumentKind.sts;
+    }
+    if (RegExp(r'\bптс\b').hasMatch(t) || t.contains('паспорт транспорт')) {
+      return CarDocumentKind.pts;
+    }
+    return null;
   }
 
-  static bool _openKasko(String t) => t.contains('каско');
+  /// Калькулятор / оформление ОСАГО (не файл).
+  static bool _openOsago(String t) {
+    if (t.contains('каско') && !t.contains('осаго')) return false;
+    if (!_isCalcOrIssueVerb(t) && !t.contains('оформление')) return false;
+    if (t.contains('осаго')) return true;
+    if (t.contains('застрах')) return true;
+    return t.contains('страхов');
+  }
+
+  /// Заявка КАСКО (не файл). «Покажи каско» уходит в showDocumentFile раньше.
+  static bool _openKasko(String t) {
+    if (!t.contains('каско')) return false;
+    return _isCalcOrIssueVerb(t) || t.contains('заявк') || t.contains('хочу');
+  }
 }

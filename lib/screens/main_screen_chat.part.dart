@@ -1474,6 +1474,20 @@ extension _MainScreenChatHandlers on _MainScreenState {
         if (!mounted) return 'Хозяин, открываю «Всё под рукой».';
         unawaited(_showDocumentsFromHub());
         return 'Хозяин, открываю «Всё под рукой».';
+      case CarsoulActionKind.showDocumentFile:
+        final kind = entry.documentKind ?? CarDocumentKind.osago;
+        final opened = await CarDocumentVoiceOpen.openAttached(
+          carId: _car.id,
+          kind: kind,
+        );
+        if (opened.status != CarDocumentVoiceOpenStatus.openedFile &&
+            mounted) {
+          unawaited(_showDocumentsFromHub());
+        }
+        return CarDocumentVoiceOpen.speech(
+          carName: name,
+          result: opened,
+        );
       case CarsoulActionKind.openAchievements:
         if (!mounted) return 'Хозяин, открываю достижения.';
         unawaited(_openCarSoulProfile());

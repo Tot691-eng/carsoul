@@ -137,6 +137,12 @@ class MusicVoiceParse {
     if (t.isEmpty) return null;
     if (isOpinionNotPlay(t)) return null;
     if (preferredSourceHint(t) != null) return null;
+    // Не перехватывать сервисные интервалы («поставь масло на 7000»).
+    if (t.contains('интервал') ||
+        (t.contains('масл') && (t.contains('километр') || RegExp(r'\d').hasMatch(t))) ||
+        t.contains('замен')) {
+      return null;
+    }
 
     final hasVerb = _has(t, [
       'включи',

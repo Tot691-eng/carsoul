@@ -137,14 +137,15 @@ class ChatMessageRouter {
       }
     }
 
-    // Музыка до openScreen/AI — иначе «включи музыку» уходит в LLM («сейчас включу»).
-    if (VoiceActionRouter.resolve(text).isMusic) {
-      return ChatMessageRoute.musicControl;
-    }
-
+    // Сервисные интервалы раньше музыки: «поставь … масла на 7000» ≠ трек.
     if (ServiceIntervalVoice.looksLike(text) &&
         ServiceIntervalVoice.parse(text) != null) {
       return ChatMessageRoute.serviceIntervalUpdate;
+    }
+
+    // Музыка до openScreen/AI — иначе «включи музыку» уходит в LLM («сейчас включу»).
+    if (VoiceActionRouter.resolve(text).isMusic) {
+      return ChatMessageRoute.musicControl;
     }
 
     final openCmd = CarsoulCommandRegistry.matchOpenOrAction(text);

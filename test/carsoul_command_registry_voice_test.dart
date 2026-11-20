@@ -1,3 +1,4 @@
+import 'package:car_soul_flutter/models/car_document.dart';
 import 'package:car_soul_flutter/services/carsoul_command_registry.dart';
 import 'package:car_soul_flutter/services/chat_message_router.dart';
 import 'package:car_soul_flutter/services/service_interval_voice.dart';
@@ -24,18 +25,45 @@ void main() {
       );
     });
 
-    test('osago vs kasko', () {
+    test('show attached document file vs calculator', () {
+      final showOsago =
+          CarsoulCommandRegistry.matchOpenOrAction('покажи страховой полис');
+      expect(showOsago?.action, CarsoulActionKind.showDocumentFile);
+      expect(showOsago?.documentKind, CarDocumentKind.osago);
+
       expect(
-        CarsoulCommandRegistry.matchOpenOrAction('открой осаго')?.id,
-        CarsoulFeatureId.osago,
+        CarsoulCommandRegistry.matchOpenOrAction('покажи ОСАГО')?.documentKind,
+        CarDocumentKind.osago,
       );
       expect(
-        CarsoulCommandRegistry.matchOpenOrAction('открой каско')?.id,
-        CarsoulFeatureId.kasko,
+        CarsoulCommandRegistry.matchOpenOrAction('покажи страховку')
+            ?.documentKind,
+        CarDocumentKind.osago,
+      );
+      expect(
+        CarsoulCommandRegistry.matchOpenOrAction('покажи права')?.documentKind,
+        CarDocumentKind.license,
+      );
+      expect(
+        CarsoulCommandRegistry.matchOpenOrAction('открой права')?.documentKind,
+        CarDocumentKind.license,
+      );
+      expect(
+        CarsoulCommandRegistry.matchOpenOrAction('покажи каско')?.documentKind,
+        CarDocumentKind.kasko,
+      );
+
+      expect(
+        CarsoulCommandRegistry.matchOpenOrAction('рассчитай осаго')?.action,
+        CarsoulActionKind.openOsago,
       );
       expect(
         CarsoulCommandRegistry.matchOpenOrAction('подбери каско')?.action,
         CarsoulActionKind.openKasko,
+      );
+      expect(
+        CarsoulCommandRegistry.matchOpenOrAction('оформить осаго')?.action,
+        CarsoulActionKind.openOsago,
       );
     });
 
