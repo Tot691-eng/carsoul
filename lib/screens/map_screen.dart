@@ -460,6 +460,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         '${_navTask?.selectedRoute?.geometry.length ?? 0}_'
         'mk${markerCell}_'
         'rt${routeCell}_'
+        'co${_navPhoneCarColocated ? 1 : 0}_'
         'tf${RouteTrafficColors.fingerprint(_navTask?.selectedRoute)}';
   }
 
@@ -468,17 +469,36 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _navColoredSegments(RoutePlan plan) {
     final fix = _navGuidanceFix;
     final hasMotion = _navRouteActive && _navMotion.hasPose;
+    // Pin всегда при активной навигации — иначе хвост остаётся позади стрелки.
+    final pin = _navRouteActive && fix != null;
     return RouteTrafficColors.coloredSegments(
       plan,
       trimFraction: hasMotion ? _navMotion.progressFraction : null,
-      pinStartLat: hasMotion ? fix?.lat : null,
-      pinStartLon: hasMotion ? fix?.lon : null,
-      trimLat: hasMotion ? null : fix?.lat,
-      trimLon: hasMotion ? null : fix?.lon,
+      trimProgressM: hasMotion ? _navMotion.progressMeters : null,
+      trimRouteLengthM: hasMotion ? _navMotion.routeLengthMeters : null,
+      pinStartLat: pin ? fix.lat : null,
+      pinStartLon: pin ? fix.lon : null,
+      trimLat: (!hasMotion && fix != null) ? fix.lat : null,
+      trimLon: (!hasMotion && fix != null) ? fix.lon : null,
       softBlends: true,
       smoothIterations: 1,
       blendSteps: 12,
     );
+  }
+
+  /// Телефон и машина примерно вместе — можно вести «машинкой» по ленте.
+  static const double _kNavColocateMeters = 100;
+
+  bool get _navPhoneCarColocated {
+    if (!_navRouteActive) return true;
+    final phone = PhoneFixSource.instance.fix ?? _positionChoice.phone;
+    final tracker = _trackerFix;
+    if (phone == null || tracker == null) return false;
+    if (tracker.source != PositionSourceKind.tracker) return false;
+    final age = DateTime.now().toUtc().difference(tracker.at.toUtc());
+    if (age > const Duration(minutes: 10)) return false;
+    return _haversineMeters(phone.lat, phone.lon, tracker.lat, tracker.lon) <=
+        _kNavColocateMeters;
   }
 
   bool get _phoneRouteRecordingActive => PhoneRouteRecorder.instance.recording;
@@ -1962,37 +1982,106 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   List<ym.MapObject> _buildYandexMapObjects() {
     final objects = <ym.MapObject>[];
 
-    // Маркер авто — только с готовой иконкой, иначе MapKit может нарисовать дубликат.
-    // Во время replay двигаем тот же placemark (тот же mapId), иначе иконка появляется только со 2-го play.
-    // На активном маршруте — display-поза телефона на ленте, не трекер.
+    // Replay / навигация / обычный маркер авто.
+    // На маршруте: по ленте всегда владелец (телефон); машинка — только если рядом.
     final replay = _trackReplayActive ? _trackReplayPoint : null;
     final guide = _navRouteActive ? _navGuidanceFix : null;
-    final p = replay ??
-        (guide != null
-            ? latlng.LatLng(guide.lat, guide.lon)
-            : _carLocationPoint);
-    if (p != null && _mapkitIconsReady && _mapkitCarIcon != null) {
-      final dir = guide?.courseDeg ?? 0.0;
+    final colocated = !_navRouteActive || _navPhoneCarColocated;
+    if (replay != null && _mapkitIconsReady && _mapkitCarIcon != null) {
+      objects.add(
+        ym.PlacemarkMapObject(
+          mapId: ym.MapObjectId('car_location_${widget.car.id}'),
+          point: ym.Point(latitude: replay.latitude, longitude: replay.longitude),
+          opacity: 1,
+          direction: 0,
+          icon: ym.PlacemarkIcon.single(
+            ym.PlacemarkIconStyle(
+              image: _mapkitCarIcon!,
+              scale: _kYandexMeScale,
+              anchor: const Offset(0.5, 0),
+            ),
+          ),
+        ),
+      );
+    } else if (guide != null && _mapkitIconsReady) {
+      final dir = guide.courseDeg ?? 0.0;
+      final guideIcon = colocated
+          ? _mapkitCarIcon
+          : (_mapkitMyLocationIcon ?? _mapkitCarIcon);
+      if (guideIcon != null) {
+        objects.add(
+          ym.PlacemarkMapObject(
+            mapId: ym.MapObjectId(
+              colocated
+                  ? 'car_location_${widget.car.id}'
+                  : 'nav_owner_guide_${widget.car.id}',
+            ),
+            point: ym.Point(latitude: guide.lat, longitude: guide.lon),
+            opacity: 1,
+            direction: dir,
+            icon: ym.PlacemarkIcon.single(
+              ym.PlacemarkIconStyle(
+                image: guideIcon,
+                scale: _kYandexMeScale,
+                anchor: const Offset(0.5, 0.5),
+              ),
+            ),
+            onTap: (_, __) {
+              if (colocated) {
+                _onCarMarkerTap(
+                  point: latlng.LatLng(guide.lat, guide.lon),
+                  carId: widget.car.id,
+                );
+              }
+            },
+          ),
+        );
+      }
+      // Машина далеко — отдельная метка на последней точке трекера (не на ленте).
+      if (!colocated &&
+          _trackerFix != null &&
+          _mapkitCarIcon != null &&
+          _trackerFix!.source == PositionSourceKind.tracker) {
+        final tf = _trackerFix!;
+        objects.add(
+          ym.PlacemarkMapObject(
+            mapId: ym.MapObjectId('car_location_${widget.car.id}'),
+            point: ym.Point(latitude: tf.lat, longitude: tf.lon),
+            opacity: 0.95,
+            direction: 0,
+            icon: ym.PlacemarkIcon.single(
+              ym.PlacemarkIconStyle(
+                image: _mapkitCarIcon!,
+                scale: _kYandexMeScale * 0.9,
+                anchor: const Offset(0.5, 0),
+              ),
+            ),
+            onTap: (_, __) => _onCarMarkerTap(
+              point: latlng.LatLng(tf.lat, tf.lon),
+              carId: widget.car.id,
+            ),
+          ),
+        );
+      }
+    } else if (_carLocationPoint != null &&
+        _mapkitIconsReady &&
+        _mapkitCarIcon != null) {
+      final p = _carLocationPoint!;
       objects.add(
         ym.PlacemarkMapObject(
           mapId: ym.MapObjectId('car_location_${widget.car.id}'),
           point: ym.Point(latitude: p.latitude, longitude: p.longitude),
           opacity: 1,
-          direction: _navRouteActive ? dir : 0,
+          direction: 0,
           icon: ym.PlacemarkIcon.single(
             ym.PlacemarkIconStyle(
               image: _mapkitCarIcon!,
               scale: _kYandexMeScale,
-              // На маршруте якорь в центре — direction крутит стрелку/машину.
-              anchor: _navRouteActive
-                  ? const Offset(0.5, 0.5)
-                  : const Offset(0.5, 0),
+              anchor: const Offset(0.5, 0),
             ),
           ),
-          onTap: (_, __) {
-            if (replay != null) return;
-            _onCarMarkerTap(point: p, carId: widget.car.id);
-          },
+          onTap: (_, __) =>
+              _onCarMarkerTap(point: p, carId: widget.car.id),
         ),
       );
     }
@@ -3626,14 +3715,22 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   /// Для 3D: follow целится в выбранную кнопку (авто или телефон).
-  /// Во время маршрута — всегда guidance (телефон), иначе стрелка уезжает от ленты.
+  /// На маршруте стрелка = телефон; машинка на ленте только если рядом.
   VehiclePositionChoice get _positionChoiceFor3d {
     final base = _positionChoice;
     if (_navTask != null) {
       final guide = _navGuidanceFix ?? base.phone;
-      // Не передаём сырой phone — иначе синяя точка рядом со стрелкой.
+      if (_navPhoneCarColocated) {
+        return VehiclePositionChoice(
+          car: guide,
+          phone: null,
+          guidance: guide,
+          recordSource: base.recordSource,
+        );
+      }
+      // Машина далеко — не тащим её по маршруту; стрелка = владелец.
       return VehiclePositionChoice(
-        car: guide,
+        car: _trackerFix ?? base.car,
         phone: null,
         guidance: guide,
         recordSource: base.recordSource,
@@ -4398,19 +4495,27 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   double? _phoneTrackerDivergenceMeters() {
-    final phone = _positionChoice.phone ?? PhoneFixSource.instance.fix;
-    final tracker = _positionChoice.car ?? _trackerFix;
+    // Всегда сырой трекер vs телефон (не подмена car=phone в auto).
+    final phone = PhoneFixSource.instance.fix ?? _positionChoice.phone;
+    final tracker = _trackerFix;
     if (phone == null || tracker == null) return null;
-    if (phone.source != PositionSourceKind.phone) return null;
     if (tracker.source != PositionSourceKind.tracker) return null;
     return _haversineMeters(phone.lat, phone.lon, tracker.lat, tracker.lon);
   }
 
   String? _phoneTrackerDivergenceWarning() {
+    if (!_navRouteActive) return null;
     final d = _phoneTrackerDivergenceMeters();
-    if (d == null || d < 80) return null;
+    if (d == null || d < _kNavColocateMeters) return null;
     final m = d.round();
-    return 'Телефон и трекер расходятся ≈ $m м — веду по GPS телефона.';
+    final tracker = _trackerFix;
+    final stale = tracker != null &&
+        DateTime.now().toUtc().difference(tracker.at.toUtc()) >
+            const Duration(hours: 1);
+    if (stale) {
+      return 'Машина далеко / давно без связи ≈ $m м — веду по GPS владельца.';
+    }
+    return 'Машина далеко от телефона ≈ $m м — веду по GPS владельца.';
   }
 
   static double _haversineMeters(
@@ -9904,26 +10009,78 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
     final replay = _trackReplayActive ? _trackReplayPoint : null;
     final guide = _navRouteActive ? _navGuidanceFix : null;
-    final car = replay ??
-        (guide != null
-            ? latlng.LatLng(guide.lat, guide.lon)
-            : _carLocationPoint);
-    if (car != null) {
-      // Во время навигации узкий hitbox — широкий 180×72 перехватывал pan по центру.
-      final navGuide = guide != null && replay == null;
+    final colocated = !_navRouteActive || _navPhoneCarColocated;
+    if (replay != null) {
+      markers.add(
+        Marker(
+          key: ValueKey('car_location_${widget.car.id}'),
+          point: replay,
+          alignment: Alignment.topCenter,
+          width: 180,
+          height: 72,
+          child: _buildFlutterMapCarMarkerChild(layout),
+        ),
+      );
+    } else if (guide != null) {
+      final guidePt = latlng.LatLng(guide.lat, guide.lon);
+      markers.add(
+        Marker(
+          key: ValueKey(
+            colocated
+                ? 'car_location_${widget.car.id}'
+                : 'nav_owner_guide_${widget.car.id}',
+          ),
+          point: guidePt,
+          alignment: Alignment.topCenter,
+          width: 56,
+          height: 56,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: colocated
+                ? () => _onCarMarkerTap(point: guidePt, carId: widget.car.id)
+                : null,
+            child: colocated
+                ? _buildFlutterMapCarMarkerChild(layout)
+                : Icon(
+                    Icons.navigation_rounded,
+                    color: Theme.of(context).colorScheme.primary,
+                    size: 36,
+                  ),
+          ),
+        ),
+      );
+      if (!colocated &&
+          _trackerFix != null &&
+          _trackerFix!.source == PositionSourceKind.tracker) {
+        final tf = _trackerFix!;
+        final carPt = latlng.LatLng(tf.lat, tf.lon);
+        markers.add(
+          Marker(
+            key: ValueKey('car_location_${widget.car.id}'),
+            point: carPt,
+            alignment: Alignment.topCenter,
+            width: 180,
+            height: 72,
+            child: GestureDetector(
+              onTap: () =>
+                  _onCarMarkerTap(point: carPt, carId: widget.car.id),
+              child: _buildFlutterMapCarMarkerChild(layout),
+            ),
+          ),
+        );
+      }
+    } else if (_carLocationPoint != null) {
+      final car = _carLocationPoint!;
       markers.add(
         Marker(
           key: ValueKey('car_location_${widget.car.id}'),
           point: car,
           alignment: Alignment.topCenter,
-          width: navGuide ? 56 : 180,
-          height: navGuide ? 56 : 72,
+          width: 180,
+          height: 72,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () {
-              if (replay != null) return;
-              _onCarMarkerTap(point: car, carId: widget.car.id);
-            },
+            onTap: () => _onCarMarkerTap(point: car, carId: widget.car.id),
             child: _buildFlutterMapCarMarkerChild(layout),
           ),
         ),

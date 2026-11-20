@@ -214,8 +214,8 @@ class NavigationVoice {
     required int meters,
   }) {
     final name = carName.trim().isEmpty ? 'Я' : carName.trim();
-    return '$name: телефон и трекер расходятся примерно на $meters метров. '
-        'Веду по GPS телефона.';
+    return '$name: машина далеко от телефона — примерно $meters метров. '
+        'Веду по GPS владельца; машинку по маршруту не двигаю.';
   }
 
   static RoutePlan? _longerAlternative(

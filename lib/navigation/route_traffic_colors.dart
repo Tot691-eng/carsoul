@@ -150,7 +150,7 @@ class RouteTrafficColors {
     return stitchEndpoints(pinned);
   }
 
-  /// Старт оставшейся ленты = поза стрелки (без щели и без хвоста позади).
+  /// Старт оставшейся ленты = поза стрелки; срезаем всё позади pin.
   static List<({List<({double lat, double lon})> points, Color color})>
       _pinStart(
     List<({List<({double lat, double lon})> points, Color color})> pieces,
@@ -158,32 +158,84 @@ class RouteTrafficColors {
     double lon,
   ) {
     if (pieces.isEmpty) return pieces;
-    final first = pieces.first;
-    if (first.points.isEmpty) return pieces;
-    final pts = List<({double lat, double lon})>.of(first.points);
-    pts[0] = (lat: lat, lon: lon);
-    // Убрать дубль, если вторая точка почти совпала со стартом.
-    if (pts.length >= 2 &&
-        (pts[1].lat - lat).abs() < 1e-7 &&
-        (pts[1].lon - lon).abs() < 1e-7) {
-      pts.removeAt(1);
-    }
-    if (pts.length < 2) {
-      if (pieces.length >= 2) {
-        return [
-          (
-            points: [pts.first, pieces[1].points.first],
-            color: first.color,
-          ),
-          ...pieces.skip(1),
-        ];
+
+    final flat = <({double lat, double lon})>[];
+    final owner = <int>[];
+    for (var i = 0; i < pieces.length; i++) {
+      final pts = pieces[i].points;
+      for (var j = 0; j < pts.length; j++) {
+        if (flat.isNotEmpty &&
+            j == 0 &&
+            (flat.last.lat - pts[j].lat).abs() < 1e-9 &&
+            (flat.last.lon - pts[j].lon).abs() < 1e-9) {
+          continue;
+        }
+        flat.add(pts[j]);
+        owner.add(i);
       }
-      return pieces;
     }
-    return [
-      (points: pts, color: first.color),
-      ...pieces.skip(1),
-    ];
+    if (flat.length < 2) return pieces;
+
+    final detail = RouteRemaining.trimDetail(
+      geometry: flat,
+      lat: lat,
+      lon: lon,
+      maxSnapM: 250,
+      rubberBand: false,
+    );
+
+    List<({double lat, double lon})> remaining;
+    final int startEdge;
+    if (detail.snapped && detail.points.length >= 2) {
+      remaining = List.of(detail.points);
+      remaining[0] = (lat: lat, lon: lon);
+      startEdge = detail.segmentIndex.clamp(0, owner.length - 1);
+    } else {
+      var bestI = 0;
+      var bestD = double.infinity;
+      for (var i = 0; i < flat.length; i++) {
+        final d = _haversineM(lat, lon, flat[i].lat, flat[i].lon);
+        if (d < bestD) {
+          bestD = d;
+          bestI = i;
+        }
+      }
+      startEdge = bestI.clamp(0, owner.length - 1);
+      final skip = bestI + (bestD < 4 && bestI + 1 < flat.length ? 1 : 0);
+      remaining = <({double lat, double lon})>[
+        (lat: lat, lon: lon),
+        ...flat.skip(skip),
+      ];
+      if (remaining.length < 2) {
+        remaining = [(lat: lat, lon: lon), flat.last];
+      }
+    }
+
+    // Цвета: каждый кусок = вершины remaining с тем же owner.
+    final out =
+        <({List<({double lat, double lon})> points, Color color})>[];
+    var buf = <({double lat, double lon})>[remaining.first];
+    var curPiece = owner[startEdge];
+    for (var i = 1; i < remaining.length; i++) {
+      final flatIdx = (startEdge + i).clamp(0, owner.length - 1);
+      final piece = owner[flatIdx];
+      if (piece != curPiece && buf.length >= 2) {
+        out.add((points: List.of(buf), color: pieces[curPiece].color));
+        buf = <({double lat, double lon})>[buf.last, remaining[i]];
+        curPiece = piece;
+      } else {
+        buf.add(remaining[i]);
+      }
+    }
+    if (buf.length >= 2) {
+      out.add((
+        points: buf,
+        color: pieces[curPiece.clamp(0, pieces.length - 1)].color,
+      ));
+    } else if (remaining.length >= 2) {
+      out.add((points: remaining, color: pieces.first.color));
+    }
+    return out;
   }
 
   /// Обрезка по доле длины сглаженной склейки (согласовано с motion fraction).

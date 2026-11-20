@@ -35,7 +35,8 @@ class NavigationMotion extends ChangeNotifier {
   static const double trimCellMeters = 1.5;
 
   /// Более грубая ячейка для пересборки polyline на Yandex (~8 м).
-  static const double routeTrimCellMeters = 8;
+  /// Мельче ячейка — лента убирается ближе к стрелке при движении.
+  static const double routeTrimCellMeters = 4;
 
   GeoFix? _displayFix;
   GeoFix? _rawGpsFix;
