@@ -3577,18 +3577,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _refreshNavRemainingStats();
     _navEtaUiBucket = ((_navRemainingEtaS ?? 0) / 15).floor();
     _navDistUiBucket = ((_navRemainingDistanceM ?? 0) / 50).floor();
-    // Yandex (2D и 3D): обновление mapObjects часто сдвигает камеру — при ручном pan
-    // сохраняем позицию (иначе карта «липнет» к маршруту/маркеру).
     final settings = context.read<MapProviderSettings>();
     final onYandex = settings.mapProvider == AppConstants.mapProviderYandex;
-    final preserveYandex = onYandex &&
-        !_usesLibre3d(settings) &&
-        (_mapCameraDetached || _navCameraDetached);
-    if (preserveYandex) {
-      unawaited(_withPreservedYandexCamera(() {
-        if (!mounted) return;
-        setState(() => _invalidateYandexMapObjectsCache());
-      }));
+    final userPanning = _mapCameraDetached || _navCameraDetached;
+    // Пока пользователь крутит/двигает карту — не трогаем mapObjects и не
+    // восстанавливаем CameraPosition: иначе pan «залипает», остаётся только rotate.
+    if (userPanning && onYandex && !_usesLibre3d(settings)) {
+      setState(() {});
       return;
     }
     setState(() {
@@ -4474,6 +4469,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   void _showSavedPlaceNavSheet(SavedPlace place) {
+    // Не перекрывать выбор варианта маршрута новым «построить».
+    final nav = _navTask;
+    if (nav != null &&
+        (nav.phase == NavigationTaskPhase.building ||
+            nav.phase == NavigationTaskPhase.ready ||
+            nav.routes.isNotEmpty)) {
+      return;
+    }
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -8513,6 +8516,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 child: Center(
                   child: GestureDetector(
                     onTap: () {
+                      // Во время маршрута никнейм не открывает телематику.
+                      if (_navTask != null) return;
                       if (_carLocationPoint != null) {
                         _onCarMarkerTap(point: _carLocationPoint!);
                       }
@@ -9900,14 +9905,17 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             ? latlng.LatLng(guide.lat, guide.lon)
             : _carLocationPoint);
     if (car != null) {
+      // Во время навигации узкий hitbox — широкий 180×72 перехватывал pan по центру.
+      final navGuide = guide != null && replay == null;
       markers.add(
         Marker(
           key: ValueKey('car_location_${widget.car.id}'),
           point: car,
           alignment: Alignment.topCenter,
-          width: 180,
-          height: 72,
+          width: navGuide ? 56 : 180,
+          height: navGuide ? 56 : 72,
           child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
             onTap: () {
               if (replay != null) return;
               _onCarMarkerTap(point: car, carId: widget.car.id);

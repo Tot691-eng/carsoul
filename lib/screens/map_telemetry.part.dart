@@ -108,7 +108,16 @@ extension _MapScreenTelemetry on _MapScreenState {
   }
 
   /// Показать окно телематики по тапу на иконку авто (или FAB «Построить трек»).
-  Future<void> _onCarMarkerTap({latlng.LatLng? point, int? carId}) async {
+  /// [force] — явный FAB; без него во время навигации тап по стрелке игнорируется.
+  Future<void> _onCarMarkerTap({
+    latlng.LatLng? point,
+    int? carId,
+    bool force = false,
+  }) async {
+    // Стрелка ведения / центр карты при pan — не открывать телематику поверх вариантов маршрута.
+    if (!force && _navTask != null) {
+      return;
+    }
     final auth = Provider.of<AuthProvider>(context, listen: false);
     if (auth.isFreeTier) {
       if (!mounted) return;
@@ -196,7 +205,7 @@ extension _MapScreenTelemetry on _MapScreenState {
       zoomToCar: true,
     );
     if (!mounted) return;
-    await _onCarMarkerTap(point: _carLocationPoint);
+    await _onCarMarkerTap(point: _carLocationPoint, force: true);
   }
 
   void _openTelemetryPanel({

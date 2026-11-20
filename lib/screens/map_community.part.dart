@@ -547,6 +547,15 @@ extension _MapScreenCommunity on _MapScreenState {
       return;
     }
 
+    // Пока идёт навигация / выбор варианта маршрута — не всплывать «построить маршрут».
+    final nav = _navTask;
+    if (nav != null &&
+        (nav.phase == NavigationTaskPhase.building ||
+            nav.phase == NavigationTaskPhase.ready ||
+            nav.routes.isNotEmpty)) {
+      return;
+    }
+
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
