@@ -28,7 +28,9 @@ import '../navigation/navigation_progress.dart';
 import '../navigation/navigation_task.dart';
 import '../navigation/navigation_voice.dart';
 import '../navigation/phone_fix_source.dart';
+import '../navigation/route_from_pending_store.dart';
 import '../navigation/route_plan.dart';
+import '../services/carsoul_command_registry.dart';
 import '../navigation/route_traffic_colors.dart';
 import '../navigation/traffic_overlay_model.dart';
 import '../navigation/vehicle_position.dart';
@@ -3335,11 +3337,23 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     await VehiclePositionSettings.instance.load(prefs);
     final task = await NavigationTaskStore.load(prefs);
     final tracker = _trackerFromPrefs(prefs) ?? _savedMapCarFix(prefs);
+    final pendingFrom = await RouteFromPendingStore.load(prefs);
+    RouteLatLon? restoredFrom = pendingFrom;
+    if (restoredFrom == null &&
+        task?.originLat != null &&
+        task?.originLon != null) {
+      final o = RouteLatLon(lat: task!.originLat!, lon: task.originLon!);
+      if (o.isValid) restoredFrom = o;
+    }
     if (!mounted) return;
     setState(() {
       _navTask = task;
       _trackerFix = tracker;
       _navChromeReady = true;
+      if (restoredFrom != null) {
+        _routeFromPending = restoredFrom;
+        _invalidateYandexMapObjectsCache();
+      }
     });
     _syncPhoneFixWant();
     if (task != null &&
@@ -3354,7 +3368,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         task.title.trim().isNotEmpty) {
       final dest = _extractRouteDestination(task.title);
       if (dest.isNotEmpty) {
-        unawaited(_handleMapRouteQuery(dest));
+        unawaited(
+          _handleMapRouteQuery(
+            dest,
+            originOverride: restoredFrom,
+          ),
+        );
       }
     }
   }
@@ -3738,6 +3757,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _carsPickerExpanded = false;
       _invalidateYandexMapObjectsCache();
     });
+    unawaited(() async {
+      final prefs = await SharedPreferences.getInstance();
+      await RouteFromPendingStore.save(prefs, origin);
+    }());
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -3763,6 +3786,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _routeFromPending = null;
       _invalidateYandexMapObjectsCache();
     });
+    unawaited(() async {
+      final prefs = await SharedPreferences.getInstance();
+      await RouteFromPendingStore.clear(prefs);
+    }());
   }
 
   bool _originFarFromPhone(RouteLatLon origin, {double meters = 80}) {
@@ -3816,6 +3843,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
     final from = originOverride ?? _routeFromPending;
     _routeFromPending = null;
+    unawaited(() async {
+      final prefs = await SharedPreferences.getInstance();
+      await RouteFromPendingStore.clear(prefs);
+    }());
     final awaitJoin = from != null && _originFarFromPhone(from);
 
     _routing().cancelPending();
@@ -3850,6 +3881,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _syncPhoneFixWant();
     unawaited(_releaseForegroundGps());
     await _persistNavTask(task);
+    // Текст/геокод тоже в «Последние места», не только подтверждённый тап.
+    unawaited(_rememberDestinationFromTask(task));
     await _runBackendRouting(task);
   }
 
@@ -4694,7 +4727,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final raw = _mapComposerController.text.trim();
     if (raw.isEmpty) return;
     var action = VoiceActionRouter.resolve(raw);
-    if (action.kind == VoiceActionKind.none) {
+    if (action.kind == VoiceActionKind.none &&
+        CarsoulCommandRegistry.matchOpenOrAction(raw) == null) {
       final media = NowPlayingMediaService.instance;
       final inMusic = media.lastVoiceQuery != null ||
           MusicPlayerUi.instance.visible ||
@@ -5017,12 +5051,27 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     return null;
   }
 
-  Future<void> _handleMapRouteQuery(String query) async {
+  Future<void> _handleMapRouteQuery(
+    String query, {
+    RouteLatLon? originOverride,
+  }) async {
     final rawQ = query.trim();
     if (rawQ.isEmpty) return;
     final nearestIntent = BackendGeocodingService.looksLikeNearestIntent(rawQ);
     final q = BackendGeocodingService.stripSearchQuery(rawQ);
     if (q.isEmpty) return;
+    // Снимок «откуда» до async-геокода (чат/пересоздание карты).
+    var pendingOrigin = originOverride ?? _routeFromPending;
+    if (pendingOrigin == null) {
+      final prefs = await SharedPreferences.getInstance();
+      pendingOrigin = await RouteFromPendingStore.load(prefs);
+      if (pendingOrigin != null && mounted && _routeFromPending == null) {
+        setState(() {
+          _routeFromPending = pendingOrigin;
+          _invalidateYandexMapObjectsCache();
+        });
+      }
+    }
 
     final shortcut = _savedPlaceForShortcut(q);
     if (shortcut != null) {
@@ -5035,6 +5084,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         lat: shortcut.latitude,
         lon: shortcut.longitude,
         label: _normalizePlaceName(shortcut.name),
+        originOverride: pendingOrigin,
       );
       return;
     }
@@ -5059,6 +5109,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         lat: matches.first.latitude,
         lon: matches.first.longitude,
         label: _normalizePlaceName(matches.first.name),
+        originOverride: pendingOrigin,
       );
       return;
     }
@@ -5071,7 +5122,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         _geocodeCandidates = const [];
         // Список адресов — компактная панель по числу строк (≤5).
         _navDialogExpanded = false;
-        _navTask ??= NavigationTask.waiting(q);
+        _navTask = (_navTask ?? NavigationTask.waiting(q)).copyWith(
+          title: q,
+          originLat: pendingOrigin?.lat,
+          originLon: pendingOrigin?.lon,
+        );
       });
       return;
     }
@@ -5084,12 +5139,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _navTask = NavigationTask.waiting(q).copyWith(
         phase: NavigationTaskPhase.building,
         clearError: true,
+        originLat: pendingOrigin?.lat,
+        originLon: pendingOrigin?.lon,
       );
       _mapRouteSuggestions = const [];
       _geocodeCandidates = const [];
     });
     try {
-      final origin = _resolveRouteOrigin();
+      final origin = pendingOrigin ?? _resolveRouteOrigin();
       final results = await _geocoding().search(
         query: q,
         location: origin,
@@ -5107,6 +5164,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             phase: NavigationTaskPhase.error,
             errorMessage:
                 'Адрес «$q» не найден. Уточни запрос или долго нажми точку на карте.',
+            originLat: pendingOrigin?.lat,
+            originLon: pendingOrigin?.lon,
           );
           _mapRouteSuggestions = _savedPlaces
               .take(_kMaxAddressSuggestions)
@@ -5127,6 +5186,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           lat: results.first.lat,
           lon: results.first.lon,
           label: results.first.label,
+          originOverride: pendingOrigin,
         );
         return;
       }
@@ -5140,6 +5200,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           lat: results.first.lat,
           lon: results.first.lon,
           label: results.first.labelWithDistance,
+          originOverride: pendingOrigin,
         );
         return;
       }
@@ -5153,6 +5214,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         _navTask = NavigationTask.waiting(q).copyWith(
           phase: NavigationTaskPhase.waiting,
           clearError: true,
+          originLat: pendingOrigin?.lat,
+          originLon: pendingOrigin?.lon,
         );
       });
       await _speakNav(
@@ -5186,6 +5249,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _routeToSavedPlaceByName(String name) async {
+    final pendingOrigin = _routeFromPending ??
+        (_navTask?.originLat != null && _navTask?.originLon != null
+            ? RouteLatLon(
+                lat: _navTask!.originLat!,
+                lon: _navTask!.originLon!,
+              )
+            : null);
     for (final g in _geocodeCandidates) {
       if (g.label == name || g.labelWithDistance == name) {
         setState(() {
@@ -5196,6 +5266,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           lat: g.lat,
           lon: g.lon,
           label: g.label,
+          originOverride: pendingOrigin,
         );
         return;
       }
@@ -5216,6 +5287,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       lat: place.latitude,
       lon: place.longitude,
       label: name,
+      originOverride: pendingOrigin,
     );
   }
 

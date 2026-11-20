@@ -100,6 +100,13 @@ class VoiceActionRouter {
     if (MusicVoiceParse.isOpinionNotPlay(text)) {
       return const VoiceAction(VoiceActionKind.none);
     }
+    // Не перехватывать «открой ОСАГО» / разделы, пока играет музыка.
+    if (CarsoulCommandRegistry.matchOpenOrAction(text) != null) {
+      return null;
+    }
+    if (MusicVoiceParse.looksLikeNonMusicCommand(text)) {
+      return null;
+    }
     final pref = MusicVoiceParse.preferredSourceHint(text);
     if (pref != null) {
       return VoiceAction(

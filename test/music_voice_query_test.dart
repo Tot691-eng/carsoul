@@ -64,6 +64,25 @@ void main() {
       expect(a?.musicQuery?.query.toLowerCase(), 'metallica');
     });
 
+    test('follow-up does not steal OSAGO / open commands', () {
+      expect(
+        VoiceActionRouter.resolveMusicFollowUp('покажи полис ОСАГО'),
+        isNull,
+      );
+      expect(
+        VoiceActionRouter.resolveMusicFollowUp('открой страховку'),
+        isNull,
+      );
+      expect(
+        VoiceActionRouter.resolveMusicFollowUp('покажи права'),
+        isNull,
+      );
+      expect(
+        MusicVoiceParse.looksLikeNonMusicCommand('покажи осаго'),
+        isTrue,
+      );
+    });
+
     test('genre rock', () {
       final q = MusicVoiceParse.parsePlayQuery('включи рок');
       expect(q?.kind, MusicQueryKind.genre);

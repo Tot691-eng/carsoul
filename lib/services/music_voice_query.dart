@@ -102,12 +102,44 @@ class MusicVoiceParse {
     return null;
   }
 
+  /// «открой / покажи …» без музыкального глагола — не follow-up трека.
+  static bool looksLikeNonMusicCommand(String text) {
+    final t = _norm(text);
+    if (t.isEmpty) return false;
+    if (t.contains('осаго') ||
+        t.contains('каско') ||
+        t.contains('полис') ||
+        t.contains('страхов') ||
+        t.contains('права') ||
+        t.contains('документ') ||
+        t.contains('под рукой') ||
+        t.contains('маршрут') ||
+        t.contains('навигац') ||
+        t.contains('гараж') ||
+        t.contains('экономик') ||
+        t.contains('сервис') ||
+        t.contains('поездк')) {
+      return true;
+    }
+    final openish = t.contains('открой') ||
+        t.contains('покажи') ||
+        t.contains('выведи') ||
+        t.contains('дай ');
+    final musicVerb = t.contains('включи') ||
+        t.contains('поставь') ||
+        t.contains('запусти') ||
+        t.contains('вруби') ||
+        t.contains('послуша');
+    return openish && !musicVerb;
+  }
+
   /// Follow-up в музыкальном контексте: «а теперь Metallica», «Metallica».
   static MusicVoiceQuery? parseFollowUp(String text) {
     final t = _norm(text);
     if (t.isEmpty || t.length > 80) return null;
     if (isOpinionNotPlay(t)) return null;
     if (preferredSourceHint(t) != null) return null;
+    if (looksLikeNonMusicCommand(t)) return null;
     // Убрать связки продолжения.
     var q = t;
     for (final p in [

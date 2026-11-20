@@ -41,6 +41,7 @@ import '../services/telemetry_snapshot_service.dart';
 import '../services/telemetry_track_loader.dart';
 import '../services/telemetry_poll_gate.dart';
 import '../navigation/navigation_task.dart';
+import '../navigation/route_from_pending_store.dart';
 import '../navigation/navigation_voice.dart';
 import '../navigation/vehicle_position_settings.dart';
 import '../services/chat_message_router.dart';
@@ -8582,6 +8583,10 @@ class _MainScreenState extends State<MainScreen>
   }
 
   Future<bool> _tryHandleHubMusicCommand(String text) async {
+    // Разделы / документы важнее музыкального follow-up.
+    if (CarsoulCommandRegistry.matchOpenOrAction(text) != null) {
+      return false;
+    }
     // Follow-up: «а теперь Metallica» после музыкального запроса.
     VoiceAction? action = VoiceActionRouter.resolve(text);
     if (!action.isMusic) {

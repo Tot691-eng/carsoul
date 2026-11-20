@@ -431,11 +431,16 @@ extension _MainScreenChatHandlers on _MainScreenState {
           final navPrefs = await SharedPreferences.getInstance();
           if (NavigationVoice.cancels(text)) {
             await NavigationTaskStore.clear(navPrefs);
+            await RouteFromPendingStore.clear(navPrefs);
           } else {
-            // Карта подхватит waiting(title) и прогонит через 2ГИС Geocoder.
+            // Сохраняем «откуда» с карты, если точка уже выбрана.
+            final from = await RouteFromPendingStore.load(navPrefs);
             await NavigationTaskStore.save(
               navPrefs,
-              NavigationTask.waiting(text),
+              NavigationTask.waiting(text).copyWith(
+                originLat: from?.lat,
+                originLon: from?.lon,
+              ),
             );
             _goToMainSection(1);
           }
@@ -1712,7 +1717,8 @@ extension _MainScreenChatHandlers on _MainScreenState {
   Future<String> _handleHubMusicVoice(String text) async {
     final name = _car.getDisplayName();
     var action = VoiceActionRouter.resolve(text);
-    if (!action.isMusic) {
+    if (!action.isMusic &&
+        CarsoulCommandRegistry.matchOpenOrAction(text) == null) {
       final follow = VoiceActionRouter.resolveMusicFollowUp(text);
       if (follow != null && follow.isMusic) action = follow;
     }
