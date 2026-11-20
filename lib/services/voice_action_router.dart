@@ -71,14 +71,7 @@ class VoiceActionRouter {
       return VoiceAction(VoiceActionKind.tripStop, raw: text);
     }
 
-    // Музыка раньше openScreen: «открой музыку» не должна уходить в разделы.
-    final music = _resolveMusic(t, raw: text);
-    if (music != null) return music;
-
-    if (CarsoulCommandRegistry.matchOpenOrAction(text) != null) {
-      return VoiceAction(VoiceActionKind.openScreen, raw: text);
-    }
-
+    // Навигация раньше музыки: «построй маршрут / до АЗС» ≠ трек.
     if (NavigationVoice.cancels(text)) {
       return VoiceAction(VoiceActionKind.navigationCancel, raw: text);
     }
@@ -92,6 +85,14 @@ class VoiceActionRouter {
       return VoiceAction(VoiceActionKind.navigationAsk, raw: text);
     }
 
+    // Музыка раньше openScreen: «открой музыку» не должна уходить в разделы.
+    final music = _resolveMusic(t, raw: text);
+    if (music != null) return music;
+
+    if (CarsoulCommandRegistry.matchOpenOrAction(text) != null) {
+      return VoiceAction(VoiceActionKind.openScreen, raw: text);
+    }
+
     return const VoiceAction(VoiceActionKind.none);
   }
 
@@ -99,6 +100,10 @@ class VoiceActionRouter {
   static VoiceAction? resolveMusicFollowUp(String text) {
     if (MusicVoiceParse.isOpinionNotPlay(text)) {
       return const VoiceAction(VoiceActionKind.none);
+    }
+    if (NavigationVoice.looksLikeRouteRequest(text) ||
+        NavigationVoice.cancels(text)) {
+      return null;
     }
     // Не перехватывать «открой ОСАГО» / разделы, пока играет музыка.
     if (CarsoulCommandRegistry.matchOpenOrAction(text) != null) {

@@ -11,6 +11,15 @@ class NavigationVoice {
     final t = ChatIntent.norm(text);
     if (t.isEmpty) return false;
     if (ChatIntent.isEconomyEntryRequest(text)) return false;
+    // «открой сервис» — вкладка CarSoul, не маршрут до СТО.
+    if ((t.contains('открой') || t.contains('открыть')) &&
+        t.contains('сервис') &&
+        !t.contains('автосервис') &&
+        !t.contains('маршрут') &&
+        !t.contains('азс') &&
+        !t.contains('заправ')) {
+      return false;
+    }
     if (_has(t, ['отмени навига', 'останови навига', 'выключи навига'])) {
       return true;
     }
@@ -21,10 +30,54 @@ class NavigationVoice {
         _has(t, ['домой', 'до дома', 'до работы'])) {
       return true;
     }
-    if (_has(t, ['построй', 'проложи', 'веди']) && _has(t, ['до ', ' к ', ' на '])) {
+    if (_has(t, ['построй', 'проложи', 'проложить', 'построить', 'веди', 'съезди']) &&
+        _has(t, ['до ', ' к ', ' на ', 'домой', 'заправ', 'азс', 'сто'])) {
       return true;
     }
+    // «ближайшая заправка / АЗС / СТО» без слова «маршрут».
+    if (_has(t, ['ближайш', 'рядом', 'поблизости', 'недалеко']) &&
+        _hasPoiDestination(t)) {
+      return true;
+    }
+    if (_has(t, ['до ', 'к ', 'на ']) && _hasPoiDestination(t)) {
+      return true;
+    }
+    // Коротко: «заправка», «АЗС», «СТО рядом».
+    if (_isBarePoiDestination(t)) return true;
     return false;
+  }
+
+  static bool _hasPoiDestination(String t) {
+    return t.contains('азс') ||
+        t.contains('заправ') ||
+        t.contains('бензоколон') ||
+        t.contains('автосервис') ||
+        t.contains('шиномонтаж') ||
+        t.contains('автомойк') ||
+        t.contains('мойк') ||
+        t.contains('парковк') ||
+        RegExp(r'(^|\s)сто(\s|$)').hasMatch(t) ||
+        (t.contains('сервис') &&
+            !t.contains('интервал') &&
+            !(t.contains('открой') && !t.contains('авто')));
+  }
+
+  static bool _isBarePoiDestination(String t) {
+    final s = t
+        .replaceAll(RegExp(r'\b(пожалуйста|мне|давай)\b'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return s == 'азс' ||
+        s == 'заправка' ||
+        s == 'заправку' ||
+        s == 'заправки' ||
+        s == 'сто' ||
+        s == 'автосервис' ||
+        s == 'шиномонтаж' ||
+        s == 'автомойка' ||
+        s == 'мойка' ||
+        s == 'парковка' ||
+        s == 'парковку';
   }
 
   static bool cancels(String text) {

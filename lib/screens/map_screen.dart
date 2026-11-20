@@ -4730,7 +4730,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final raw = _mapComposerController.text.trim();
     if (raw.isEmpty) return;
     var action = VoiceActionRouter.resolve(raw);
-    if (action.kind == VoiceActionKind.none &&
+    // Адрес / маршрут / АЗС — никогда не follow-up музыки.
+    final routeFirst = NavigationVoice.looksLikeRouteRequest(raw) ||
+        NavigationVoice.cancels(raw);
+    if (!routeFirst &&
+        action.kind == VoiceActionKind.none &&
         CarsoulCommandRegistry.matchOpenOrAction(raw) == null) {
       final media = NowPlayingMediaService.instance;
       final inMusic = media.lastVoiceQuery != null ||

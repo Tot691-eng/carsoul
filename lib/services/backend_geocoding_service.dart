@@ -95,11 +95,12 @@ class BackendGeocodingService {
         caseSensitive: false,
       ),
       RegExp(r'^(маршрут|навигация)\s+(до|к|на)\s+', caseSensitive: false),
-      RegExp(r'^(поехали|едем|веди)\s+(до|к|на)\s+', caseSensitive: false),
+      RegExp(r'^(поехали|едем|веди|съезди)\s+(до|к|на)\s+', caseSensitive: false),
       RegExp(r'^(до|к|на)\s+', caseSensitive: false),
     ];
+    // \w в Dart не матчит кириллицу — явные окончания.
     final nearest = RegExp(
-      r'\b(ближайш\w*|рядом|поблизости|недалеко|около\s+меня|возле\s+меня)\b',
+      r'(ближайш[а-яё]*|рядом|поблизости|недалеко|около\s+меня|возле\s+меня)',
       caseSensitive: false,
     );
     for (var i = 0; i < 4; i++) {
@@ -111,7 +112,39 @@ class BackendGeocodingService {
       q = q.replaceAll(RegExp(r'^[,\.\-\s]+|[,\.\-\s]+$'), '');
       if (q == prev) break;
     }
-    return q.isEmpty ? raw.trim() : q;
+    if (q.isEmpty) return raw.trim();
+    return canonicalizePoiQuery(q);
+  }
+
+  /// Однозначные запросы для 2ГИС: «сервис» ≠ строймагазин.
+  static String canonicalizePoiQuery(String q) {
+    final t = q.toLowerCase().replaceAll('ё', 'е').trim();
+    if (t.isEmpty) return q;
+    // \w в Dart не покрывает кириллицу — только [а-яё]*.
+    if (RegExp(
+      r'^(азс|заправк[а-яё]*|заправ[а-яё]*|бензоколонк[а-яё]*|бензин)$',
+    ).hasMatch(t)) {
+      return 'АЗС';
+    }
+    if (RegExp(
+      r'^(сто|автосервис[а-яё]*|авто\s*сервис[а-яё]*|техобслуживан[а-яё]*|то\s*сервис)$',
+    ).hasMatch(t)) {
+      return 'автосервис';
+    }
+    // Голое «сервис» в навигации → автосервис (не «сервисный центр» стройки).
+    if (RegExp(r'^сервис[ауеом]?$').hasMatch(t)) {
+      return 'автосервис';
+    }
+    if (RegExp(r'^(шиномонтаж[а-яё]*|шины)$').hasMatch(t)) {
+      return 'шиномонтаж';
+    }
+    if (RegExp(r'^(автомойк[а-яё]*|мойк[а-яё]*)$').hasMatch(t)) {
+      return 'автомойка';
+    }
+    if (RegExp(r'^(парковк[а-яё]*|паркинг)$').hasMatch(t)) {
+      return 'парковка';
+    }
+    return q;
   }
 
   static bool looksLikeNearestIntent(String raw) {

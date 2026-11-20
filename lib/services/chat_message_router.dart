@@ -143,6 +143,13 @@ class ChatMessageRouter {
       return ChatMessageRoute.serviceIntervalUpdate;
     }
 
+    // Навигация / АЗС / СТО раньше музыки (иначе «маршрут до…» уходит в Яндекс Музыку).
+    if (NavigationVoice.looksLikeRouteRequest(text) ||
+        NavigationVoice.cancels(text) ||
+        NavigationVoice.asksRemaining(text)) {
+      return ChatMessageRoute.navigationAsk;
+    }
+
     // Музыка до openScreen/AI — иначе «включи музыку» уходит в LLM («сейчас включу»).
     if (VoiceActionRouter.resolve(text).isMusic) {
       return ChatMessageRoute.musicControl;
@@ -169,10 +176,6 @@ class ChatMessageRouter {
 
     if (PlaceInfoService.looksLikePlaceInfoRequest(text)) {
       return ChatMessageRoute.placeInfo;
-    }
-
-    if (NavigationVoice.looksLikeRouteRequest(text)) {
-      return ChatMessageRoute.navigationAsk;
     }
 
     if (CarTravelIdeasService.looksLikeTravelRequest(text) ||

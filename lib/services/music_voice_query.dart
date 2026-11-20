@@ -1,3 +1,4 @@
+import '../navigation/navigation_voice.dart';
 import '../utils/chat_intent.dart';
 
 /// Тип музыкального объекта в голосовой команде.
@@ -102,10 +103,11 @@ class MusicVoiceParse {
     return null;
   }
 
-  /// «открой / покажи …» без музыкального глагола — не follow-up трека.
+  /// «открой / покажи …» / навигация / POI — не музыка.
   static bool looksLikeNonMusicCommand(String text) {
     final t = _norm(text);
     if (t.isEmpty) return false;
+    if (NavigationVoice.looksLikeRouteRequest(text)) return true;
     if (t.contains('осаго') ||
         t.contains('каско') ||
         t.contains('полис') ||
@@ -117,10 +119,20 @@ class MusicVoiceParse {
         t.contains('навигац') ||
         t.contains('гараж') ||
         t.contains('экономик') ||
-        t.contains('сервис') ||
-        t.contains('поездк')) {
+        t.contains('поездк') ||
+        t.contains('азс') ||
+        t.contains('заправ') ||
+        t.contains('автосервис') ||
+        t.contains('шиномонтаж') ||
+        t.contains('парковк') ||
+        t.contains('улиц') ||
+        t.contains('просп') ||
+        t.contains('адрес') ||
+        RegExp(r'(^|\s)сто(\s|$)').hasMatch(t)) {
       return true;
     }
+    // «сервис» без «музык» — вкладка или СТО, не трек.
+    if (t.contains('сервис') && !t.contains('музык')) return true;
     final openish = t.contains('открой') ||
         t.contains('покажи') ||
         t.contains('выведи') ||
@@ -169,10 +181,18 @@ class MusicVoiceParse {
     if (t.isEmpty) return null;
     if (isOpinionNotPlay(t)) return null;
     if (preferredSourceHint(t) != null) return null;
+    if (looksLikeNonMusicCommand(t)) return null;
     // Не перехватывать сервисные интервалы («поставь масло на 7000»).
     if (t.contains('интервал') ||
         (t.contains('масл') && (t.contains('километр') || RegExp(r'\d').hasMatch(t))) ||
         t.contains('замен')) {
+      return null;
+    }
+    // «поставь маршрут» / «построй» — не музыкальный глагол.
+    if (t.contains('маршрут') ||
+        t.contains('навигац') ||
+        t.contains('построй') ||
+        t.contains('пролож')) {
       return null;
     }
 

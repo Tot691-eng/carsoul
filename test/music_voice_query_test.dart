@@ -83,6 +83,21 @@ void main() {
       );
     });
 
+    test('follow-up does not steal route / AZS', () {
+      expect(
+        VoiceActionRouter.resolveMusicFollowUp('построй маршрут до АЗС'),
+        isNull,
+      );
+      expect(
+        VoiceActionRouter.resolveMusicFollowUp('ближайшая заправка'),
+        isNull,
+      );
+      expect(
+        MusicVoiceParse.parsePlayQuery('поставь маршрут до работы'),
+        isNull,
+      );
+    });
+
     test('genre rock', () {
       final q = MusicVoiceParse.parsePlayQuery('включи рок');
       expect(q?.kind, MusicQueryKind.genre);

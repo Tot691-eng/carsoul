@@ -8583,7 +8583,11 @@ class _MainScreenState extends State<MainScreen>
   }
 
   Future<bool> _tryHandleHubMusicCommand(String text) async {
-    // Разделы / документы важнее музыкального follow-up.
+    // Навигация / разделы важнее музыкального follow-up.
+    if (NavigationVoice.looksLikeRouteRequest(text) ||
+        NavigationVoice.cancels(text)) {
+      return false;
+    }
     if (CarsoulCommandRegistry.matchOpenOrAction(text) != null) {
       return false;
     }
