@@ -91,6 +91,36 @@ class NavigationVoice {
     ]);
   }
 
+  /// Закрыть список найденных объектов без выбора (не стоп навигации).
+  static bool dismissesSearchResults(String text) {
+    final t = ChatIntent.norm(text);
+    if (t.isEmpty) return false;
+    if (cancels(text)) return false;
+    // Не перехватывать «закрой музыку / экран …».
+    if (t.contains('музык') ||
+        t.contains('экран') ||
+        t.contains('навига') ||
+        t.contains('маршрут')) {
+      return false;
+    }
+    if (t == 'отмена' ||
+        t == 'отменить' ||
+        t == 'не нужно' ||
+        t == 'передумал' ||
+        t == 'передумала') {
+      return true;
+    }
+    return _has(t, [
+      'закрой список',
+      'закрыть список',
+      'закрой результаты',
+      'закрыть результаты',
+      'отмени поиск',
+      'отмена поиска',
+      'не надо',
+    ]);
+  }
+
   static bool asksRemaining(String text) {
     final t = ChatIntent.norm(text);
     return _has(t, ['сколько осталось']);

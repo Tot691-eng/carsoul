@@ -7,6 +7,10 @@ class PowerDiagnostics {
 
   static int gpsListenStarts = 0;
   static int gpsFixesAccepted = 0;
+  static int gpsFixesRejected = 0;
+  static String lastGpsRejectReason = '';
+  static double? lastGpsAccuracyM;
+  static int? lastGpsAgeMs;
   static int motionFrames = 0;
   static int motionWakeups = 0;
   static bool gpsStreamActive = false;
@@ -24,8 +28,16 @@ class PowerDiagnostics {
     log('gps_listen_stop');
   }
 
-  static void noteGpsFix() {
+  static void noteGpsFix({double? accuracyM, int? ageMs}) {
     gpsFixesAccepted++;
+    lastGpsAccuracyM = accuracyM;
+    lastGpsAgeMs = ageMs;
+  }
+
+  static void noteGpsRejected(String reason) {
+    gpsFixesRejected++;
+    lastGpsRejectReason = reason;
+    log('gps_reject', {'reason': reason, 'total': gpsFixesRejected});
   }
 
   static void noteMotionWake() {
@@ -63,6 +75,10 @@ class PowerDiagnostics {
         'gpsStreamActive': gpsStreamActive,
         'gpsListenStarts': gpsListenStarts,
         'gpsFixesAccepted': gpsFixesAccepted,
+        'gpsFixesRejected': gpsFixesRejected,
+        'lastGpsRejectReason': lastGpsRejectReason,
+        'lastGpsAccuracyM': lastGpsAccuracyM,
+        'lastGpsAgeMs': lastGpsAgeMs,
         'motionAnimating': motionAnimating,
         'motionFrames': motionFrames,
         'motionWakeups': motionWakeups,

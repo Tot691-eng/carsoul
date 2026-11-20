@@ -20,6 +20,8 @@ enum VoiceActionKind {
   musicPreferSource,
   navigationAsk,
   navigationCancel,
+  /// Закрыть панель выбора найденных объектов (не стоп навигации).
+  searchResultsDismiss,
   navigationRemaining,
   navigationAlt,
   sos,
@@ -74,6 +76,9 @@ class VoiceActionRouter {
     // Навигация раньше музыки: «построй маршрут / до АЗС» ≠ трек.
     if (NavigationVoice.cancels(text)) {
       return VoiceAction(VoiceActionKind.navigationCancel, raw: text);
+    }
+    if (NavigationVoice.dismissesSearchResults(text)) {
+      return VoiceAction(VoiceActionKind.searchResultsDismiss, raw: text);
     }
     if (NavigationVoice.asksRemaining(text)) {
       return VoiceAction(VoiceActionKind.navigationRemaining, raw: text);

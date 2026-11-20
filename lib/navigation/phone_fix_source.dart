@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
@@ -9,6 +10,9 @@ import 'drive_camera.dart';
 import 'vehicle_position.dart';
 
 /// Одна точка телефона для ведения. Пока пишется поездка, второй поток не открывается.
+///
+/// Во время активной навигации — более частый/точный поток (bestForNavigation),
+/// иначе — экономичный high + 5 м.
 class PhoneFixSource extends ChangeNotifier {
   PhoneFixSource._() {
     PhoneRouteRecorder.instance.addListener(_onRecorder);
@@ -18,8 +22,11 @@ class PhoneFixSource extends ChangeNotifier {
 
   GeoFix? _own;
   bool _wanted = false;
+  bool _navigationActive = false;
   StreamSubscription<Position>? _sub;
+  bool _streamIsNavProfile = false;
 
+  /// Последний принятый fix (для диагностики).
   GeoFix? get fix {
     final recorder = PhoneRouteRecorder.instance;
     final live = recorder.livePoint;
@@ -37,6 +44,8 @@ class PhoneFixSource extends ChangeNotifier {
     return _own;
   }
 
+  bool get navigationProfileActive => _navigationActive && _streamIsNavProfile;
+
   double? _course(PhoneRouteRecorder recorder) {
     if (recorder.points.length < 2) return null;
     final a = recorder.points[recorder.points.length - 2];
@@ -53,6 +62,15 @@ class PhoneFixSource extends ChangeNotifier {
     _sync();
   }
 
+  /// Активное ведение по маршруту — отдельный GPS-профиль (чаще / точнее).
+  void setNavigationActive(bool active) {
+    if (_navigationActive == active) return;
+    _navigationActive = active;
+    PowerDiagnostics.log('gps_nav_profile', {'active': active});
+    // Перезапуск потока при смене профиля.
+    unawaited(_restartIfNeeded());
+  }
+
   /// Разовая точка с кнопки «я», пока поток ещё не успел дать fix.
   void seed(GeoFix fix) {
     _own = fix;
@@ -64,13 +82,43 @@ class PhoneFixSource extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _restartIfNeeded() async {
+    if (!_wanted || PhoneRouteRecorder.instance.recording) {
+      await _stop();
+      return;
+    }
+    if (_sub != null && _streamIsNavProfile == _navigationActive) return;
+    await _stop();
+    await _listen();
+  }
+
   void _sync() {
     if (!_wanted || PhoneRouteRecorder.instance.recording) {
       unawaited(_stop());
       return;
     }
-    if (_sub != null) return;
-    unawaited(_listen());
+    if (_sub != null && _streamIsNavProfile == _navigationActive) return;
+    unawaited(_restartIfNeeded());
+  }
+
+  LocationSettings _settings() {
+    if (_navigationActive) {
+      if (Platform.isAndroid) {
+        return AndroidSettings(
+          accuracy: LocationAccuracy.bestForNavigation,
+          distanceFilter: 1,
+          intervalDuration: const Duration(milliseconds: 800),
+        );
+      }
+      return const LocationSettings(
+        accuracy: LocationAccuracy.bestForNavigation,
+        distanceFilter: 1,
+      );
+    }
+    return const LocationSettings(
+      accuracy: LocationAccuracy.high,
+      distanceFilter: 5,
+    );
   }
 
   Future<void> _listen() async {
@@ -83,21 +131,31 @@ class PhoneFixSource extends ChangeNotifier {
           perm == LocationPermission.deniedForever) {
         return;
       }
-      // high + 5 м: достаточно для map-match, меньше батареи чем bestForNavigation/3 м.
+      final nav = _navigationActive;
       PowerDiagnostics.noteGpsListenStart();
+      PowerDiagnostics.log('gps_listen_profile', {
+        'nav': nav,
+        'accuracy': nav ? 'bestForNavigation' : 'high',
+        'distanceFilterM': nav ? 1 : 5,
+      });
+      _streamIsNavProfile = nav;
       _sub = Geolocator.getPositionStream(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          distanceFilter: 5,
-        ),
+        locationSettings: _settings(),
       ).listen((pos) {
-        if (pos.accuracy > 50) return;
+        // Навигация терпит чуть хуже accuracy; idle — жёстче.
+        final maxAcc = _navigationActive ? 80.0 : 50.0;
+        if (pos.accuracy > maxAcc) {
+          PowerDiagnostics.noteGpsRejected('accuracy');
+          return;
+        }
+        final age = DateTime.now().toUtc().difference(pos.timestamp.toUtc());
+        if (age > const Duration(seconds: 8)) {
+          PowerDiagnostics.noteGpsRejected('stale');
+          return;
+        }
         final speed = pos.speed < 0 ? 0.0 : pos.speed;
-        // Курс GPS на месте/ползком ненадёжен (часто 0 «заглушка») —
-        // без него map-match не штрафует сегменты «против шерсти».
         final heading = pos.heading;
-        final course =
-            (heading >= 0 && speed >= 1.2) ? heading : null;
+        final course = (heading >= 0 && speed >= 1.2) ? heading : null;
         _own = GeoFix(
           lat: pos.latitude,
           lon: pos.longitude,
@@ -107,7 +165,10 @@ class PhoneFixSource extends ChangeNotifier {
           speedMps: speed,
           courseDeg: course,
         );
-        PowerDiagnostics.noteGpsFix();
+        PowerDiagnostics.noteGpsFix(
+          accuracyM: pos.accuracy,
+          ageMs: age.inMilliseconds,
+        );
         notifyListeners();
       }, onError: (_) {});
     } catch (_) {
@@ -119,6 +180,7 @@ class PhoneFixSource extends ChangeNotifier {
     final had = _sub != null;
     await _sub?.cancel();
     _sub = null;
+    _streamIsNavProfile = false;
     if (had) PowerDiagnostics.noteGpsListenStop();
   }
 }

@@ -26,6 +26,7 @@ class MapNavDialog extends StatelessWidget {
     this.onSelectRoute,
     this.suggestions = const [],
     this.onPickSuggestion,
+    this.onDismissSearch,
     this.routeConfirmed = false,
     this.armedRouteIndex,
     this.divergenceWarning,
@@ -50,6 +51,9 @@ class MapNavDialog extends StatelessWidget {
   final ValueChanged<int>? onSelectRoute;
   final List<String> suggestions;
   final ValueChanged<String>? onPickSuggestion;
+
+  /// Закрыть список найденных объектов без выбора (не стоп маршрута).
+  final VoidCallback? onDismissSearch;
 
   /// Маршрут подтверждён — навигация активна; альты остаются в списке.
   final bool routeConfirmed;
@@ -309,14 +313,30 @@ class MapNavDialog extends StatelessWidget {
     final suggestionHeader = suggestions.isEmpty
         ? const SizedBox.shrink()
         : Padding(
-            padding: const EdgeInsets.only(top: 10, bottom: 8),
-            child: Text(
-              'Куда именно? · ${suggestions.length}',
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w600,
-                fontSize: 13.5,
-                color: HubTheme.textOf(context),
-              ),
+            padding: const EdgeInsets.only(top: 6, bottom: 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Куда именно? · ${suggestions.length}',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13.5,
+                      color: HubTheme.textOf(context),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Закрыть список',
+                  onPressed: onDismissSearch ?? onEndRoute,
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    Icons.close_rounded,
+                    color: HubTheme.primary,
+                    size: 26,
+                  ),
+                ),
+              ],
             ),
           );
 
@@ -363,7 +383,7 @@ class MapNavDialog extends StatelessWidget {
       musicBlock,
     ];
 
-    return Material(
+    final panel = Material(
       color: HubTheme.panelOf(context),
       borderRadius: radius,
       elevation: 0,
@@ -389,6 +409,20 @@ class MapNavDialog extends StatelessWidget {
         ),
       ),
     );
+
+    // Список объектов: свайп вниз = отказ от выбора (не стоп навигации).
+    if (suggestions.isNotEmpty && onDismissSearch != null) {
+      return Dismissible(
+        key: ValueKey(
+          'search_sug_${suggestions.length}_'
+          '${suggestions.isEmpty ? 0 : suggestions.first.hashCode}',
+        ),
+        direction: DismissDirection.down,
+        onDismissed: (_) => onDismissSearch!(),
+        child: panel,
+      );
+    }
+    return panel;
   }
 
   static String _message(

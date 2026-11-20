@@ -237,17 +237,17 @@ class NavigationMotion extends ChangeNotifier {
     }
 
     // Догоняем цель на ленте + лёгкий dead-reckoning (не телепорт).
+    // Catch-up ~0.45–0.7 с: меньше отставания от фактического GPS, без телепорта.
     var next = _displayM;
     if (_targetM > _displayM + 0.02) {
       final gap = _targetM - _displayM;
-      // Плавный catch-up ~0.7–1.1 с; потолок по скорости чтобы не «выстреливать».
-      final base = math.max(_speedMps, 1.2);
-      final catchUp = (gap / 0.85).clamp(base * 0.55, base * 1.55);
+      final base = math.max(_speedMps, 1.4);
+      final catchUp = (gap / 0.55).clamp(base * 0.7, base * 2.1);
       next += catchUp * dt;
       if (next > _targetM) next = _targetM;
     } else if (!stale && _speedMps > 0.35 && !_offRoute) {
       // Между GPS — ползём вдоль ленты с текущей скоростью (короткий lead).
-      final lead = (_targetM + _speedMps * 0.28) - _displayM;
+      final lead = (_targetM + _speedMps * 0.22) - _displayM;
       if (lead > 0) {
         next += math.min(_speedMps * dt, lead);
       }

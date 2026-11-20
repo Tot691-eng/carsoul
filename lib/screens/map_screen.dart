@@ -1087,7 +1087,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         ),
       );
     }
-    if (!_phoneRouteRecordingActive && _trackData.length >= 2) {
+    // Во время навигации не рисуем телематический трек — иначе «хвост»
+    // позади стрелки путается с пройденным активным маршрутом.
+    if (!_phoneRouteRecordingActive &&
+        !_navRouteActive &&
+        _trackData.length >= 2) {
       out.add(
         CarsoulMapTrack(
           points: [
@@ -2206,8 +2210,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       );
     }
 
-    // Трек телематики — не перекрываем live-запись с телефона.
-    if (!_phoneRouteRecordingActive && _trackData.length >= 2) {
+    // Трек телематики — не перекрываем live-запись с телефона
+    // и не показываем во время навигации (хвост ≠ остаток маршрута).
+    if (!_phoneRouteRecordingActive &&
+        !_navRouteActive &&
+        _trackData.length >= 2) {
       final segs = _buildSpeedColoredTrackPolylines();
       for (var i = 0; i < segs.length; i++) {
         final seg = segs[i];
@@ -3576,6 +3583,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (!_navRouteActive || sel == null || sel.geometry.length < 2) {
       _navMotion.clear();
       _lastNavMotionTrimCell = -1;
+      _syncPhoneFixWant();
       return;
     }
     RouteTrafficColors.resetProgress();
@@ -3583,6 +3591,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       for (final p in sel.geometry) (lat: p.lat, lon: p.lon),
     ]);
     _navMotion.start();
+    _syncPhoneFixWant();
     final phone = PhoneFixSource.instance.fix;
     if (phone != null) _navMotion.onPhoneGps(phone);
     _lastNavMotionTrimCell = -1;
@@ -3783,6 +3792,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 _navTask != null ||
                 (mode != PositionMode.tracker && show3d && _follow3d)));
     PhoneFixSource.instance.setWanted(want);
+    // Активное ведение — отдельный GPS-профиль (чаще / точнее).
+    PhoneFixSource.instance.setNavigationActive(
+      widget.active && _navRouteActive,
+    );
+  }
+
+  /// Закрыть панель найденных объектов без выбора и без стопа навигации.
+  void _dismissSearchSuggestions() {
+    if (!mounted || _mapRouteSuggestions.isEmpty) return;
+    setState(() {
+      _mapRouteSuggestions = const [];
+    });
   }
 
   BackendRoutingService _routing() {
@@ -4873,7 +4894,24 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   Future<void> _handleVoiceAction(VoiceAction action) async {
     switch (action.kind) {
+      case VoiceActionKind.searchResultsDismiss:
+        if (_mapRouteSuggestions.isNotEmpty) {
+          _dismissSearchSuggestions();
+          await _speakNav(
+            '${widget.car.nickname}: список закрыла.',
+          );
+        }
+        return;
       case VoiceActionKind.navigationCancel:
+        // Мягкая отмена при открытом списке объектов — только закрыть список.
+        if (_mapRouteSuggestions.isNotEmpty &&
+            !_navRouteConfirmed) {
+          _dismissSearchSuggestions();
+          await _speakNav(
+            '${widget.car.nickname}: список закрыла.',
+          );
+          return;
+        }
         await _closeNavigationTask();
         await _speakNav(
           NavigationVoice.reply(
@@ -8397,7 +8435,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
+    return PopScope(
+      canPop: _mapRouteSuggestions.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_mapRouteSuggestions.isNotEmpty) {
+          _dismissSearchSuggestions();
+        }
+      },
+      child: LayoutBuilder(
       builder: (context, constraints) {
         final mapSettings = context.watch<MapProviderSettings>();
         // 2ГИС / OSM снова в общем доступе (растровый basemap); нативный SDK — отдельно.
@@ -8767,6 +8813,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                                   onToggleExpanded: () {},
                                   onEndRoute: () =>
                                       unawaited(_closeNavigationTask()),
+                                  onDismissSearch: _dismissSearchSuggestions,
                                   onSelectRoute: (i) =>
                                       unawaited(_onNavRouteChipTap(i)),
                                   suggestions: _mapRouteSuggestions,
@@ -8832,6 +8879,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                                       }),
                                       onEndRoute: () =>
                                           unawaited(_closeNavigationTask()),
+                                      onDismissSearch: _dismissSearchSuggestions,
                                       onSelectRoute: (i) =>
                                           unawaited(_onNavRouteChipTap(i)),
                                       suggestions: _mapRouteSuggestions,
@@ -9286,6 +9334,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           ],
         );
       },
+    ),
     );
   }
 
@@ -9936,7 +9985,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   List<Polyline> _buildSpeedColoredTrackPolylines() {
-    if (_phoneRouteRecordingActive || _trackData.length < 2) return const [];
+    if (_navRouteActive ||
+        _phoneRouteRecordingActive ||
+        _trackData.length < 2) {
+      return const [];
+    }
     final out = <Polyline>[];
 
     void flush(List<latlng.LatLng> pts, Color color, {required bool dashed}) {
