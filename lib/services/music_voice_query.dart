@@ -73,6 +73,70 @@ class MusicVoiceParse {
         (t.contains('фанат') && !t.contains('включи'));
   }
 
+  /// Привет / small-talk — разговор, не Music Handler (даже в music follow-up).
+  static bool looksLikeGeneralConversation(String text) {
+    final t = _norm(text);
+    if (t.isEmpty) return false;
+    if (t.contains('включи') ||
+        t.contains('поставь') ||
+        t.contains('запусти') ||
+        t.contains('вруби') ||
+        t.contains('послуша')) {
+      return false;
+    }
+    if (RegExp(
+      r'^(?:привет|здравств|доброе?\s+утро|добрый\s+(день|вечер)|'
+      r'хай|хелло|hello|hi|йо)\b',
+    ).hasMatch(t)) {
+      return true;
+    }
+    if (t == 'привет' ||
+        t == 'здравствуй' ||
+        t == 'здравствуйте' ||
+        t.startsWith('привет ') ||
+        t.startsWith('привет,')) {
+      return true;
+    }
+    if (RegExp(
+      r'как\s+(?:у\s+тебя\s+)?дела|что\s+нового|ты\s+как|'
+      r'как\s+жизнь|как\s+настроен|давай\s+поговорим|'
+      r'мне\s+сегодня\s+(?:тяжело|грустно|весело)|'
+      r'сегодня\s+хорошая\s+погода|я\s+сегодня\s+устал',
+    ).hasMatch(t)) {
+      return true;
+    }
+    // «я вчера слушал Rammstein» — мнение/рассказ, не команда.
+    if ((t.contains('слушал') || t.contains('слушала')) &&
+        !t.contains('включи') &&
+        !t.contains('поставь')) {
+      return true;
+    }
+    if (t.contains('какую музыку ты') ||
+        t.contains('какую музыку любишь') ||
+        (t.contains('любишь') && t.contains('музык'))) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Убрать обращение к машине и вежливость из поисковой фразы.
+  static String stripAddressAndPolite(String text) {
+    var t = _norm(text);
+    // «Птичка, …» / «слушай, …» в начале.
+    t = t.replaceFirst(
+      RegExp(
+        r'^(?:птичка|малыш|беляш|машина|слушай|эй|алло)[,!]?\s+',
+      ),
+      '',
+    );
+    t = t
+        .replaceAll(RegExp(r'\bпожалуйста\b'), ' ')
+        .replaceAll(RegExp(r'\bбудь\s+добра?\b'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return t;
+  }
+
   static MusicPreferredHint? preferredSourceHint(String text) {
     final t = _norm(text);
     if (t.contains('смени музыкальн') ||
@@ -147,8 +211,11 @@ class MusicVoiceParse {
 
   /// Follow-up в музыкальном контексте: «а теперь Metallica», «Metallica».
   static MusicVoiceQuery? parseFollowUp(String text) {
-    final t = _norm(text);
+    final t = stripAddressAndPolite(text);
     if (t.isEmpty || t.length > 80) return null;
+    if (looksLikeGeneralConversation(t) || looksLikeGeneralConversation(text)) {
+      return null;
+    }
     if (isOpinionNotPlay(t)) return null;
     if (preferredSourceHint(t) != null) return null;
     if (looksLikeNonMusicCommand(t)) return null;
@@ -177,8 +244,11 @@ class MusicVoiceParse {
   }
 
   static MusicVoiceQuery? parsePlayQuery(String text) {
-    final t = _norm(text);
+    final t = stripAddressAndPolite(text);
     if (t.isEmpty) return null;
+    if (looksLikeGeneralConversation(t) || looksLikeGeneralConversation(text)) {
+      return null;
+    }
     if (isOpinionNotPlay(t)) return null;
     if (preferredSourceHint(t) != null) return null;
     if (looksLikeNonMusicCommand(t)) return null;

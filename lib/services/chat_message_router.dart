@@ -6,6 +6,7 @@ import '../services/car_travel_ideas_service.dart';
 import '../services/place_info_service.dart';
 import '../services/service_interval_voice.dart';
 import '../navigation/navigation_voice.dart';
+import '../services/music_voice_query.dart';
 import '../services/voice_action_router.dart';
 import '../utils/chat_intent.dart';
 
@@ -148,6 +149,17 @@ class ChatMessageRouter {
         NavigationVoice.cancels(text) ||
         NavigationVoice.asksRemaining(text)) {
       return ChatMessageRoute.navigationAsk;
+    }
+
+    // Разговор / приветствие раньше музыки — иначе «Привет» уходит в Яндекс Музыку
+    // при активном music follow-up контексте.
+    if (MusicVoiceParse.looksLikeGeneralConversation(text) ||
+        looksLikeCasualGreeting(text)) {
+      if (looksLikeCasualGreeting(text) ||
+          ChatIntent.isCasualAcknowledgement(text)) {
+        return ChatMessageRoute.casualGreeting;
+      }
+      return ChatMessageRoute.aiAssistant;
     }
 
     // Музыка до openScreen/AI — иначе «включи музыку» уходит в LLM («сейчас включу»).

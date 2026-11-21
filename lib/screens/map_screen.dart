@@ -4856,9 +4856,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final raw = _mapComposerController.text.trim();
     if (raw.isEmpty) return;
     var action = VoiceActionRouter.resolve(raw);
-    // Адрес / маршрут / АЗС — никогда не follow-up музыки.
+    // Адрес / маршрут / АЗС / разговор — никогда не follow-up музыки.
     final routeFirst = NavigationVoice.looksLikeRouteRequest(raw) ||
-        NavigationVoice.cancels(raw);
+        NavigationVoice.cancels(raw) ||
+        MusicVoiceParse.looksLikeGeneralConversation(raw);
     if (!routeFirst &&
         action.kind == VoiceActionKind.none &&
         CarsoulCommandRegistry.matchOpenOrAction(raw) == null) {

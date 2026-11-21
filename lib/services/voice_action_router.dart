@@ -103,11 +103,16 @@ class VoiceActionRouter {
 
   /// Follow-up в активном музыкальном контексте («а теперь Metallica»).
   static VoiceAction? resolveMusicFollowUp(String text) {
+    // «Привет» / small-talk никогда не уходят в музыкальный поиск.
+    if (MusicVoiceParse.looksLikeGeneralConversation(text)) {
+      return null;
+    }
     if (MusicVoiceParse.isOpinionNotPlay(text)) {
       return const VoiceAction(VoiceActionKind.none);
     }
     if (NavigationVoice.looksLikeRouteRequest(text) ||
-        NavigationVoice.cancels(text)) {
+        NavigationVoice.cancels(text) ||
+        NavigationVoice.dismissesSearchResults(text)) {
       return null;
     }
     // Не перехватывать «открой ОСАГО» / разделы, пока играет музыка.
@@ -137,6 +142,9 @@ class VoiceActionRouter {
   }
 
   static VoiceAction? _resolveMusic(String t, {required String raw}) {
+    if (MusicVoiceParse.looksLikeGeneralConversation(raw)) {
+      return null;
+    }
     if (MusicVoiceParse.isOpinionNotPlay(raw)) {
       return null;
     }
