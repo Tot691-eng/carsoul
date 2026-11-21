@@ -19,6 +19,83 @@ extension _MainScreenChatHandlers on _MainScreenState {
     if (text.isEmpty || _isLoading) return;
     _lastUserSendAt = DateTime.now();
 
+    // Этап 2: уточнения / отмена / rewrite до обычного роутера.
+    final voiceName = _car.getDisplayName();
+    final voiceIntent = VoiceIntentResolver.resolve(text, carName: voiceName);
+    if (voiceIntent.kind == VoiceIntentKind.needsClarification) {
+      final prompt = voiceIntent.clarificationPrompt?.trim().isNotEmpty == true
+          ? voiceIntent.clarificationPrompt!.trim()
+          : 'Уточни, пожалуйста, $voiceName.';
+      setState(() {
+        _messages.add(ChatMessage.user(text));
+        _messages.add(
+          ChatMessage.ai(prompt, emotion: ChatMessageEmotion.care),
+        );
+        _messageController.clear();
+        _replyToMessage = null;
+        _isLoading = false;
+      });
+      _scrollToBottom();
+      _schedulePersistChat();
+      if (_voiceResponseEnabled) await _speakResponse(prompt);
+      return;
+    }
+    if (voiceIntent.kind == VoiceIntentKind.cancelledClarification) {
+      final reply = 'Хорошо, $voiceName.';
+      setState(() {
+        _messages.add(ChatMessage.user(text));
+        _messages.add(
+          ChatMessage.ai(reply, emotion: ChatMessageEmotion.care),
+        );
+        _messageController.clear();
+        _replyToMessage = null;
+        _isLoading = false;
+      });
+      _scrollToBottom();
+      _schedulePersistChat();
+      if (_voiceResponseEnabled) await _speakResponse(reply);
+      return;
+    }
+    if (voiceIntent.kind == VoiceIntentKind.action &&
+        voiceIntent.action != null &&
+        (voiceIntent.reason == 'pending_music_vague_filled' ||
+            voiceIntent.reason == 'pending_music_or_info_music')) {
+      // Bare «Rammstein» не парсится VoiceActionRouter — берём action из intent.
+      final reply = await _handleHubMusicVoiceAction(voiceIntent.action!);
+      if (!mounted) return;
+      setState(() {
+        _messages.add(ChatMessage.user(text));
+        _messages.add(
+          ChatMessage.ai(reply, emotion: ChatMessageEmotion.care),
+        );
+        _messageController.clear();
+        _replyToMessage = null;
+        _isLoading = false;
+      });
+      _scrollToBottom();
+      _schedulePersistChat();
+      if (_voiceResponseEnabled) await _speakResponse(reply);
+      return;
+    }
+    if (voiceIntent.kind == VoiceIntentKind.action &&
+        voiceIntent.action?.kind == VoiceActionKind.navigationAsk &&
+        voiceIntent.reason == 'pending_places_vague_filled') {
+      // Короткий ответ «кафе» после «найди что-нибудь» → как navigationAsk.
+      text = voiceIntent.action!.raw.trim().isNotEmpty
+          ? voiceIntent.action!.raw.trim()
+          : text;
+      _messageController.text = text;
+    }
+    if (voiceIntent.conversationRewrite != null &&
+        voiceIntent.conversationRewrite!.trim().isNotEmpty) {
+      text = voiceIntent.conversationRewrite!.trim();
+      _messageController.text = text;
+    } else if (_voiceConversationRewrite != null) {
+      text = _voiceConversationRewrite!;
+      _voiceConversationRewrite = null;
+      _messageController.text = text;
+    }
+
     _proactiveDelivery.pause(const Duration(minutes: 4));
     await ConversationIntelligence.observeUserText(carId: _car.id, text: text);
 
@@ -1715,13 +1792,17 @@ extension _MainScreenChatHandlers on _MainScreenState {
   /// Голосовое/текстовое управление музыкой телефона с главной.
   /// Источники — тот же sheet, что на карте; UI плеера общий ([MusicPlayerUi]).
   Future<String> _handleHubMusicVoice(String text) async {
-    final name = _car.getDisplayName();
     var action = VoiceActionRouter.resolve(text);
     if (!action.isMusic &&
         CarsoulCommandRegistry.matchOpenOrAction(text) == null) {
       final follow = VoiceActionRouter.resolveMusicFollowUp(text);
       if (follow != null && follow.isMusic) action = follow;
     }
+    return _handleHubMusicVoiceAction(action);
+  }
+
+  Future<String> _handleHubMusicVoiceAction(VoiceAction action) async {
+    final name = _car.getDisplayName();
     final media = NowPlayingMediaService.instance;
     await media.start();
     final access = await media.isNotificationAccessGranted();

@@ -50,6 +50,7 @@ import '../services/music_voice_actions.dart';
 import '../services/music_voice_query.dart';
 import '../services/now_playing_media_service.dart';
 import '../services/voice_action_router.dart';
+import '../services/voice_intent_resolver.dart';
 import '../widgets/music_source_sheet.dart';
 import '../services/odometer_refresh_coordinator.dart';
 import '../services/car_life_engagement_service.dart';
@@ -8582,7 +8583,50 @@ class _MainScreenState extends State<MainScreen>
     }
   }
 
+  /// Подмена текста в чат после «расскажи» в musicOrInfo (этап 2).
+  String? _voiceConversationRewrite;
+
+  /// Уточнения / отмена / продолжение pending (этап 2) до музыки и чата.
+  Future<bool> _tryHandleHubVoiceDialog(String text) async {
+    final name = _car.getDisplayName();
+    final intent = VoiceIntentResolver.resolve(text, carName: name);
+    if (intent.kind == VoiceIntentKind.needsClarification) {
+      final prompt = intent.clarificationPrompt?.trim().isNotEmpty == true
+          ? intent.clarificationPrompt!.trim()
+          : 'Уточни, пожалуйста, $name.';
+      if (mounted && _hubVoiceLoop) {
+        unawaited(_speakResponse(prompt));
+      }
+      return true;
+    }
+    if (intent.kind == VoiceIntentKind.cancelledClarification) {
+      final reply = 'Хорошо, $name.';
+      if (mounted && _hubVoiceLoop) {
+        unawaited(_speakResponse(reply));
+      }
+      return true;
+    }
+    if (intent.conversationRewrite != null &&
+        intent.conversationRewrite!.trim().isNotEmpty) {
+      _voiceConversationRewrite = intent.conversationRewrite!.trim();
+      return false;
+    }
+    // Только продолжение уточнения («Rammstein» / «музыку»), не весь music router.
+    if (intent.kind == VoiceIntentKind.action &&
+        intent.isMusicAction &&
+        intent.action != null &&
+        (intent.reason.startsWith('pending_music') ||
+            intent.reason == 'pending_music_vague_filled' ||
+            intent.reason == 'pending_music_or_info_music')) {
+      return _executeHubMusicAction(intent.action!);
+    }
+    return false;
+  }
+
   Future<bool> _tryHandleHubMusicCommand(String text) async {
+    // Сначала диалоговые уточнения (не уводить «что-нибудь» в musicOpen).
+    if (await _tryHandleHubVoiceDialog(text)) return true;
+
     // Разговор / приветствие важнее любого музыкального follow-up.
     if (MusicVoiceParse.looksLikeGeneralConversation(text)) {
       return false;
@@ -8618,6 +8662,10 @@ class _MainScreenState extends State<MainScreen>
         return false;
       }
     }
+    return _executeHubMusicAction(action);
+  }
+
+  Future<bool> _executeHubMusicAction(VoiceAction action) async {
     final media = NowPlayingMediaService.instance;
     await media.start();
     await media.refresh();

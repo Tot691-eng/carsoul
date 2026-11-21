@@ -1,62 +1,56 @@
-# CarSoul — Master Voice Intelligence & Conversation (этап 1)
+# CarSoul — Master Voice Intelligence & Conversation
 
-Дата: 2026-11-21 (Europe/Moscow)
+Дата обновления: 2026-11-21 (Europe/Moscow)
 
-## 1. Исходная проблема
+## Этап 1 — conversation-first (DONE)
 
-- «Привет» / small-talk открывали Яндекс Музыку.
-- В активном music-контексте follow-up принимал почти любую короткую фразу как исполнителя.
-- Обращение «Птичка, …» попадало в поисковую строку целиком.
-- Обычный разговор терял приоритет относительно Music Handler.
+- «Привет» / small-talk не уходят в Яндекс Музыку.
+- `MusicVoiceParse.looksLikeGeneralConversation` + guards в hub / map / `ChatMessageRouter`.
+- Обращение «Птичка» снимается из music query.
+- Сопутствующий фикс Galileo XS park-ping на telemetry.
 
-Параллельно: Galileo XS «Птичка» — парковочные пинги каждые ~3 мин сбрасывали jump-streak и не давали принять движение.
+## Этап 2 — контекст, уточнения, confidence (DONE в коде)
 
-## 2. Причина (голос)
+Без второго голосового стека. Добавлено поверх существующих роутеров:
 
-1. `_tryHandleHubMusicCommand` / `resolveMusicFollowUp` при `inMusicCtx` вызывали `parseFollowUp` без фильтра small-talk → query=`привет`.
-2. В `ChatMessageRouter` музыка стояла **выше** casual greeting.
-3. Не было явного `looksLikeGeneralConversation`.
-
-## 3–4. Архитектура
-
-Без нового голосового стека. Расширены:
-
-- `MusicVoiceParse.looksLikeGeneralConversation` / `stripAddressAndPolite`
-- `VoiceActionRouter` / hub / map / `ChatMessageRouter` — conversation-first
-
-Схема: STT → norm → (conversation | nav | music | …) → handlers. Разговор — default при низкой уверенности в action.
-
-## 5. Намерения (этап 1)
-
-| Класс | Статус |
+| Файл | Роль |
 |---|---|
-| GENERAL_CONVERSATION (привет, как дела, «слушал…») | **DONE** |
-| MUSIC_CONTROL (очистка query от обращения) | **DONE** |
-| NAV / Places / App / Vehicle / Clarification full | **PARTIAL** (существующее сохранено; deep context — следующий этап) |
+| `voice_dialog_context.dart` | Pending-уточнение в памяти (TTL 2 мин) |
+| `voice_intent_resolver.dart` | Confidence + clarification + продолжение слота |
+| hub / chat / map | Озвучка уточнения, cancel, fill pending |
 
-## 6–12. Confidence / context / clarifications
+### Поведение
 
-Этап 1: детерминированный guard (не LLM). Pending clarification / entity continuation — PARTIAL (уже есть follow-up музыки; общий Conversation Context — дальше).
+| Фраза | Результат |
+|---|---|
+| «Включи что-нибудь» | Уточнение: исполнитель / трек / жанр |
+| «Rammstein» после уточнения | `musicPlayQuery` (high) |
+| «Найди Рамштайн» | Уточнение: музыка или информация |
+| «музыку» / «расскажи» | play query / rewrite в AI |
+| «Найди что-нибудь» | Уточнение объекта на карте → «кафе» = navigationAsk |
+| «Отмена» при pending | Сброс слота |
+| «Привет» при pending | Смена темы → conversation |
+| «Включи музыку» | По-прежнему `musicOpen` (этап 1) |
 
-## 13. Русский
+### Confidence
 
-Без изменений стека STT/TTS; ответы по-прежнему через существующий Personality/LLM.
+- **high** — явные SOS/trip/cancel/play query с именем / greeting
+- **medium** — vague → clarification; bare music open
+- **low** — fallback в conversation
 
-## Тесты
+### Тесты
 
-- `test/voice_conversation_first_test.dart`
-- regression: `music_voice_query_test`, `nav_vs_music_poi_test`
-
-## XS Птичка (сопутствующий фикс)
-
-- Park ping во время jump-streak **не** сбрасывает серию и не освежает якорь.
-- Rebase: wall_age ≥180 с; при speed≥3 и wall_age≥90 — принять движение.
-- Выкатано на `carsoul-telemetry` (production).
+- `test/voice_intent_resolver_test.dart`
+- regression: `voice_conversation_first_test.dart`
 
 ## Статус
 
 | | |
 |---|---|
-| **DONE** | Conversation-first guards; music query strip; XS park-ping fix deployed |
-| **PARTIAL** | Полный контекстный диалог, clarifications, confidence tiers, docs remaining blocks |
-| **BLOCKED** | Road-test голоса на телефоне; живой прогон XS в движении после деплоя — у пользователя |
+| **DONE** | Этап 1 conversation-first; этап 2 pending/clarification/confidence; XS park-ping |
+| **PARTIAL** | Глубокий multi-turn «а вчера?» через полный entity graph; LLM-confidence |
+| **BLOCKED** | Road-test голоса на устройстве; живой прогон XS в движении — у пользователя |
+
+## APK
+
+Целевая сборка этапа 2: **2.0.325+416**.

@@ -45,6 +45,7 @@ import '../services/car_speech_service.dart';
 import '../services/car_voice_choice.dart';
 import '../services/now_playing_media_service.dart';
 import '../services/voice_action_router.dart';
+import '../services/voice_intent_resolver.dart';
 import '../widgets/map_composer_bar.dart';
 import '../services/music_player_ui.dart';
 import '../services/music_voice_actions.dart';
@@ -4855,6 +4856,33 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _submitMapComposer() async {
     final raw = _mapComposerController.text.trim();
     if (raw.isEmpty) return;
+    final carName = widget.car.nickname.trim().isNotEmpty
+        ? widget.car.nickname.trim()
+        : 'хозяин';
+    final intent = VoiceIntentResolver.resolve(raw, carName: carName);
+    if (intent.kind == VoiceIntentKind.needsClarification) {
+      _mapComposerController.clear();
+      await _speakNav(
+        intent.clarificationPrompt?.trim().isNotEmpty == true
+            ? intent.clarificationPrompt!.trim()
+            : 'Уточни, пожалуйста, $carName.',
+      );
+      return;
+    }
+    if (intent.kind == VoiceIntentKind.cancelledClarification) {
+      _mapComposerController.clear();
+      await _speakNav('Хорошо, $carName.');
+      return;
+    }
+    if (intent.kind == VoiceIntentKind.action &&
+        intent.action != null &&
+        (intent.reason == 'pending_music_vague_filled' ||
+            intent.reason == 'pending_music_or_info_music' ||
+            intent.reason == 'pending_places_vague_filled')) {
+      _mapComposerController.clear();
+      await _handleVoiceAction(intent.action!);
+      return;
+    }
     var action = VoiceActionRouter.resolve(raw);
     // Адрес / маршрут / АЗС / разговор — никогда не follow-up музыки.
     final routeFirst = NavigationVoice.looksLikeRouteRequest(raw) ||
