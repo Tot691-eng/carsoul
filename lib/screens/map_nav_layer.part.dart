@@ -1,0 +1,710 @@
+part of 'map_screen.dart';
+
+/// Слой ведения: всё, что движется каждый кадр (стрелка/машина, остаток
+/// ленты маршрута, хвост записи, камера). Обновляется через [_navLayerTick]
+/// и не перестраивает экран — только виджет карты.
+extension _MapScreenNavLayer on _MapScreenState {
+  MapProviderSettings get _mapSettingsNow =>
+      Provider.of<MapProviderSettings>(context, listen: false);
+
+  bool get _yandexReplayMarkerShown =>
+      _trackReplayActive && _trackReplayPoint != null;
+
+  /// Лента выбранного маршрута (та же геометрия, по которой едет motion).
+  RouteRibbon? _navRibbon() {
+    if (!_navRouteActive) return null;
+    final sel = _navTask?.selectedRoute;
+    if (sel == null || sel.geometry.length < 2) return null;
+    final cached = _navRibbonCache;
+    if (cached != null && identical(sel, _navRibbonPlan)) return cached;
+    final ribbon = RouteRibbon.forPlan(sel);
+    _navRibbonCache = ribbon;
+    _navRibbonPlan = sel;
+    // План сменился мимо sync: motion обязан ехать по этой же линии.
+    if ((ribbon.length - _navMotion.routeLengthMeters).abs() > 0.5) {
+      final keep = _navMotion.hasPose ? _navMotion.progressMeters : null;
+      scheduleMicrotask(() {
+        if (mounted) {
+          _syncNavMotionFromTask(
+            resumeProgressM: keep != null && keep > 1 ? keep : null,
+          );
+        }
+      });
+    }
+    return ribbon;
+  }
+
+  // ---------------------------------------------------------------------
+  // Стрелка навигатора
+
+  Future<void> _ensureNavArrowIcon() async {
+    if (_navArrowIcon != null || _navArrowIconBusy || !mounted) return;
+    _navArrowIconBusy = true;
+    try {
+      final bytes = await NavArrowPainter.renderPng(
+        pixelRatio: _mapDevicePixelRatio(),
+      );
+      if (!mounted || bytes.isEmpty) return;
+      _navArrowIcon = ym.BitmapDescriptor.fromBytes(bytes);
+      _syncNavArrowMode();
+      _pumpNav();
+    } catch (e) {
+      if (kDebugMode) debugPrint('nav arrow icon: $e');
+    } finally {
+      _navArrowIconBusy = false;
+    }
+  }
+
+  /// Стрелка вместо аватара — только 3D-ведение по маршруту на Яндексе.
+  /// Выход из 3D или конец маршрута плавно возвращает иконку машины.
+  void _syncNavArrowMode([MapProviderSettings? settings]) {
+    if (!mounted) return;
+    final s = settings ?? _mapSettingsNow;
+    _markerMorph.setArrow(
+      _usesYandex3d(s) &&
+          _navRouteActive &&
+          _navMotion.hasPose &&
+          _navArrowIcon != null &&
+          !_yandexReplayMarkerShown,
+    );
+  }
+
+  // ---------------------------------------------------------------------
+  // Объекты Яндекса
+
+  /// Подвижные объекты карты для текущего кадра.
+  List<ym.MapObject> _buildYandexNavLayer() {
+    final out = <ym.MapObject>[];
+
+    final ribbon = _navRibbon();
+    if (ribbon != null && !ribbon.isEmpty) {
+      _yxRibbonLayer.appendTo(
+        out,
+        ribbon,
+        _navMotion.hasPose ? _navMotion.progressMeters : 0,
+        colorWidth: _MapScreenState._kNavRouteSelectedWidth,
+        casingWidth: _MapScreenState._kNavRouteSelectedWidth +
+            _MapScreenState._kNavRouteCasingExtra,
+      );
+    } else {
+      _yxRibbonLayer.reset();
+    }
+
+    final rec = PhoneRouteRecorder.instance;
+    if (rec.recording && rec.pointCount >= 1) {
+      _yxRecordLayer.appendTo(
+        out,
+        session: rec.startedAt,
+        pointCount: rec.pointCount,
+        range: rec.pointsRange,
+        live: rec.livePoint,
+        color: _MapScreenState._kPhoneRecordTrackColor,
+        width: 5,
+      );
+    } else {
+      _yxRecordLayer.reset();
+    }
+
+    final markerIds = <String>{};
+    _appendYandexVehicleObjects(out, markerIds);
+    _yxIconSent.removeWhere((id, _) => !markerIds.contains(id));
+    return out;
+  }
+
+  void _appendYandexVehicleObjects(List<ym.MapObject> out, Set<String> ids) {
+    if (!_mapkitIconsReady) return;
+    final carIcon = _mapkitCarIcon;
+    final carId = widget.car.id;
+    const avatarAnchor = Offset(0.5, 0);
+
+    void add(FastPlacemark m) {
+      ids.add(m.mapId.value);
+      out.add(m);
+    }
+
+    final replay = _trackReplayActive ? _trackReplayPoint : null;
+    final guide = _navRouteActive ? _navGuidanceFix : null;
+    if (replay != null) {
+      if (carIcon != null) {
+        add(
+          _yxMarker(
+            id: 'car_location_$carId',
+            lat: replay.latitude,
+            lon: replay.longitude,
+            image: carIcon,
+            scale: _kYandexMeScale,
+            anchor: avatarAnchor,
+            zIndex: 60,
+          ),
+        );
+      }
+    } else if (guide != null) {
+      final colocated = _navPhoneCarColocated;
+      final guidePt = latlng.LatLng(guide.lat, guide.lon);
+      void onGuideTap(ym.PlacemarkMapObject _, ym.Point _) =>
+          _onCarMarkerTap(point: guidePt, carId: carId);
+      final avatar = colocated ? carIcon : (_mapkitMyLocationIcon ?? carIcon);
+      final arrow = _navArrowIcon;
+      final morph = arrow == null ? 0.0 : _markerMorph.value;
+      if (avatar != null && morph < 0.999) {
+        add(
+          _yxMarker(
+            id: colocated ? 'car_location_$carId' : 'nav_owner_guide_$carId',
+            lat: guide.lat,
+            lon: guide.lon,
+            image: avatar,
+            scale: _kYandexMeScale,
+            anchor: avatarAnchor,
+            opacity: _markerMorph.avatarOpacity,
+            zIndex: 60,
+            onTap: colocated ? onGuideTap : null,
+          ),
+        );
+      }
+      if (arrow != null && morph > 0.001) {
+        add(
+          _yxMarker(
+            id: 'nav_arrow',
+            lat: guide.lat,
+            lon: guide.lon,
+            image: arrow,
+            // Картинка уже в физических px экрана.
+            scale: 1,
+            anchor: const Offset(NavArrowPainter.anchorX, NavArrowPainter.anchorY),
+            opacity: _markerMorph.arrowOpacity,
+            direction: _navMotion.bearingDeg,
+            // Лежит на карте и вращается с ней: в наклоне видна «в объёме».
+            flat: true,
+            zIndex: 70,
+            onTap: colocated ? onGuideTap : null,
+          ),
+        );
+      }
+      final tracker = _trackerFix;
+      if (!colocated &&
+          carIcon != null &&
+          tracker != null &&
+          tracker.source == PositionSourceKind.tracker) {
+        final carPt = latlng.LatLng(tracker.lat, tracker.lon);
+        add(
+          _yxMarker(
+            id: 'car_location_$carId',
+            lat: tracker.lat,
+            lon: tracker.lon,
+            image: carIcon,
+            scale: _kYandexMeScale,
+            anchor: avatarAnchor,
+            zIndex: 58,
+            onTap: (_, _) => _onCarMarkerTap(point: carPt, carId: carId),
+          ),
+        );
+      }
+    } else {
+      final car = _carLocationPoint;
+      if (car != null && carIcon != null) {
+        add(
+          _yxMarker(
+            id: 'car_location_$carId',
+            lat: car.latitude,
+            lon: car.longitude,
+            image: carIcon,
+            scale: _kYandexMeScale,
+            anchor: avatarAnchor,
+            zIndex: 60,
+            onTap: (_, _) => _onCarMarkerTap(point: car, carId: carId),
+          ),
+        );
+      }
+    }
+
+    final me = _navTask != null ? null : _myLocationPoint;
+    final meIcon = _mapkitMyLocationIcon;
+    if (me != null && meIcon != null) {
+      add(
+        _yxMarker(
+          id: 'my_location_pin',
+          lat: me.latitude,
+          lon: me.longitude,
+          image: meIcon,
+          scale: _kYandexMeScale,
+          anchor: avatarAnchor,
+          zIndex: 59,
+          onTap: (_, _) => unawaited(_onMyLocationMarkerTap()),
+        ),
+      );
+    }
+  }
+
+  /// Метка, у которой PNG уходит в натив один раз: дальше — только поза.
+  FastPlacemark _yxMarker({
+    required String id,
+    required double lat,
+    required double lon,
+    required ym.BitmapDescriptor image,
+    required double scale,
+    required Offset anchor,
+    double opacity = 1,
+    double direction = 0,
+    double zIndex = 0,
+    bool flat = false,
+    void Function(ym.PlacemarkMapObject, ym.Point)? onTap,
+  }) {
+    final key = '${identityHashCode(image)}|$scale|${anchor.dx}|${anchor.dy}|'
+        '${flat ? 1 : 0}';
+    final sendIcon = !_yxMapLive || _yxIconSent[id] != key;
+    if (_yxMapLive) _yxIconSent[id] = key;
+    return FastPlacemark(
+      mapId: ym.MapObjectId(id),
+      point: ym.Point(latitude: lat, longitude: lon),
+      opacity: opacity.clamp(0.0, 1.0),
+      direction: direction,
+      zIndex: zIndex,
+      icon: ym.PlacemarkIcon.single(
+        ym.PlacemarkIconStyle(
+          image: image,
+          scale: scale,
+          anchor: anchor,
+          isFlat: flat,
+          rotationType: flat ? ym.RotationType.rotate : ym.RotationType.noRotation,
+        ),
+      ),
+      onTap: onTap,
+      sendIcon: sendIcon,
+    );
+  }
+
+  /// Виджет Яндекс-карты для тика слоя ведения. Если на кадре ничего не
+  /// изменилось, возвращает прежний экземпляр — плагин даже не сравнивает.
+  Widget _yandexMapForTick() {
+    final key = 'yandex_map_${widget.car.id}_'
+        'i${(_mapkitIconsReady && _mapkitCarIcon != null) ? 1 : 0}';
+    if (key != _yxMapKey) {
+      _yxMapKey = key;
+      _dropYandexMapHost();
+    }
+    final cached = _yxMapWidget;
+    // До onMapCreated плагин считает diff от стартового набора и задвоил бы
+    // объекты: изменения копим и отдаём одним обновлением после создания.
+    if (cached != null && !_yxMapLive) return cached;
+
+    final staticLayer = _yandexMapObjectsForWidget();
+    final dyn = _buildYandexNavLayer();
+    if (cached != null &&
+        identical(staticLayer, _yxStaticSent) &&
+        listEquals(dyn, _yxDynSent)) {
+      return cached;
+    }
+    _yxStaticSent = staticLayer;
+    _yxDynSent = dyn;
+    return _yxMapWidget = ym.YandexMap(
+      key: ValueKey(key),
+      // PlatformView: pan должен идти в MapKit, не в parent Listener.
+      gestureRecognizers: _MapScreenState._kYandexMapGestureRecognizers,
+      scrollGesturesEnabled: true,
+      zoomGesturesEnabled: true,
+      rotateGesturesEnabled: true,
+      tiltGesturesEnabled: true,
+      onMapCreated: (c) async {
+        _flutterMapReady = false;
+        _yandexController = c;
+        _yxMapLive = true;
+        _yxIconSent.clear();
+        _navCam.release();
+        _yxCamSent = null;
+        await _applyYandexCameraFromState();
+        if (!mounted) return;
+        _navLayerTick.value++;
+        _requestNavFrame();
+      },
+      onUserLocationAdded: _onYandexUserLocationAdded,
+      onMapTap: (ym.Point point) {
+        final i = _nearestAltRouteIndex(point.latitude, point.longitude);
+        if (i != null) {
+          unawaited(_onAltRoutePolylineTap(i));
+        }
+      },
+      onMapLongTap: (ym.Point point) {
+        _onMapLongPressAt(point.latitude, point.longitude);
+      },
+      onCameraPositionChanged: (
+        ym.CameraPosition position,
+        ym.CameraUpdateReason reason,
+        bool finished,
+      ) {
+        final byUser = reason == ym.CameraUpdateReason.gestures;
+        // Жест снимает ведение сразу, а не когда карта остановится.
+        if (byUser) _markMapCameraDetachedByUser();
+        if (!finished) return;
+        _lastMapCenter = latlng.LatLng(
+          position.target.latitude,
+          position.target.longitude,
+        );
+        // Кадры ведения не сохраняем: это десятки записей в секунду.
+        if (byUser || !_navCam.engaged) _scheduleSaveMapState();
+      },
+      mapObjects: [staticLayer, ...dyn],
+    );
+  }
+
+  /// Яндекс-карта снята с экрана (другой провайдер / Libre 3D) или
+  /// пересоздаётся: следующий показ начинается с чистого состояния.
+  void _dropYandexMapHost() {
+    _yxMapWidget = null;
+    _yxMapLive = false;
+    _yxStaticSent = null;
+    _yxDynSent = const [];
+    _yxIconSent.clear();
+    _yxCamSent = null;
+    _yxCamBusy = false;
+    _navCam.release();
+  }
+
+  // ---------------------------------------------------------------------
+  // Касания карты
+
+  void _onMapPointerDown(PointerDownEvent e) {
+    _mapPointers++;
+    if (_mapPointers == 1) {
+      _mapPointerStart = e.position;
+    } else {
+      // Второй палец — щипок/поворот: это уже управление картой.
+      _mapPointerStart = null;
+      _markMapCameraDetachedByUser();
+    }
+  }
+
+  void _onMapPointerMove(PointerMoveEvent e) {
+    final start = _mapPointerStart;
+    if (start == null) return;
+    if ((e.position - start).distance > 10) {
+      _mapPointerStart = null;
+      _markMapCameraDetachedByUser();
+    }
+  }
+
+  void _onMapPointerEnd(PointerEvent e) {
+    if (_mapPointers > 0) _mapPointers--;
+    if (_mapPointers > 0) return;
+    _mapPointerStart = null;
+    if (_yandexNavFollowActive) {
+      // Был просто тап: камера возвращается к стрелке без рывка.
+      _navCam.blendFromLast(seconds: 0.3);
+    }
+    _requestNavFrame();
+  }
+
+  // ---------------------------------------------------------------------
+  // Кадр ведения
+
+  /// Камера Яндекса сейчас привязана к стрелке (2D и 3D).
+  bool get _yandexNavFollowActive {
+    if (!mounted || !widget.active || !_yxMapLive) return false;
+    if (_yandexController == null) return false;
+    if (!_navRouteActive || !_navRouteConfirmed || !_navMotion.hasPose) {
+      return false;
+    }
+    if (_navCameraDetached || _mapCameraDetached) return false;
+    final s = _mapSettingsNow;
+    if (s.mapProvider != AppConstants.mapProviderYandex) return false;
+    if (s.show3d && !_follow3d) return false;
+    return true;
+  }
+
+  void _requestNavFrame() {
+    if (!mounted || _navFrameId != null) return;
+    _navFrameId = SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _navFrameId = null;
+      if (!mounted) return;
+      _pumpNav();
+    });
+  }
+
+  /// Запрос кадра ведения из любого источника (motion, переход стрелки,
+  /// GPS, жест). Сам кадр считается один раз — после всех анимаций кадра,
+  /// чтобы стрелка, лента и камера взяли одну и ту же позу.
+  void _pumpNav() {
+    if (!mounted) return;
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase != SchedulerPhase.transientCallbacks &&
+        phase != SchedulerPhase.midFrameMicrotasks) {
+      _requestNavFrame();
+      return;
+    }
+    if (_navPumpQueued) return;
+    _navPumpQueued = true;
+    scheduleMicrotask(() {
+      _navPumpQueued = false;
+      if (!mounted) return;
+      _runNavFrame();
+    });
+  }
+
+  void _runNavFrame() {
+    final ts = SchedulerBinding.instance.currentFrameTimeStamp;
+    final prev = _navPumpTs;
+    if (prev == ts) return;
+    _navPumpTs = ts;
+    var dt = prev == null ? 0.016 : (ts - prev).inMicroseconds / 1e6;
+    // После паузы (стоянка, свёрнутое приложение) — обычный шаг, без скачка.
+    if (dt <= 0 || dt > 0.25) dt = 0.016;
+
+    final settings = _mapSettingsNow;
+    _syncNavArrowMode(settings);
+    final onYandex = settings.mapProvider == AppConstants.mapProviderYandex;
+    if (onYandex) _driveYandexNavCamera(dt, settings);
+
+    // Libre 3D слушает motion сам. Палец на карте — объекты реже, чтобы
+    // не мешать жесту; FlutterMap — 20 Гц (перерисовка линий там дороже).
+    var more = false;
+    if (!_usesLibre3d(settings)) {
+      final minGap = onYandex
+          ? (_mapPointers > 0 ? 120000 : 0)
+          : 50000;
+      final last = _navLayerBumpTs;
+      if (minGap > 0 &&
+          last != null &&
+          ts > last &&
+          (ts - last).inMicroseconds < minGap) {
+        more = true;
+      } else {
+        _navLayerBumpTs = ts;
+        // Камера и метка — на одном шаге, иначе стрелка дрожит в кадре.
+        if (!onYandex) _followFlutterMapNav();
+        _navLayerTick.value++;
+      }
+    }
+    if (more ||
+        _yxCamPreparing ||
+        (onYandex && _navCam.animating && _yandexNavFollowActive)) {
+      _requestNavFrame();
+    }
+  }
+
+  void _driveYandexNavCamera(double dt, MapProviderSettings settings) {
+    final c = _yandexController;
+    if (c == null || !_yandexNavFollowActive) {
+      if (_navCam.engaged) _navCam.release();
+      _yxCamSent = null;
+      return;
+    }
+    // Палец на карте: не спорим с жестом (тап по метке, начало pan).
+    if (_mapPointers > 0) return;
+    if (_yxCamPreparing) return;
+    if (!_navCam.engaged) {
+      _engageYandexFollow(c);
+      return;
+    }
+    final fix = _navMotion.displayFix;
+    if (fix == null) return;
+
+    final manual = _manualCameraPose;
+    if (manual != _yxCamManualWas) {
+      _yxCamManualWas = manual;
+      _navCam.blendFromLast();
+    }
+    final show3d = settings.show3d;
+    final pose = _navCam.update(
+      dt: dt,
+      lat: fix.lat,
+      lon: fix.lon,
+      // 3D — курсом вперёд; 2D — север сверху, как было до ведения.
+      bearingDeg: manual
+          ? _manualBearingDeg
+          : (show3d ? _navMotion.cameraBearingDeg : 0.0),
+      speedMps: _navMotion.speedMps,
+      targetTilt: _yandexTiltForMode(settings),
+      anchorBelowCenterPx: _navAnchorPx,
+      flat: !show3d,
+      tiltTau: manual ? 0.12 : 0.4,
+    );
+    // Предыдущий кадр ещё в канале: не копим очередь, следующий будет свежее.
+    if (_yxCamBusy) return;
+    final sent = _yxCamSent;
+    if (sent == null || !pose.closeTo(sent)) {
+      _yxCamBusy = true;
+      _yxCamSent = pose;
+      c
+          .moveCamera(
+            ym.CameraUpdate.newCameraPosition(
+              ym.CameraPosition(
+                target: ym.Point(latitude: pose.lat, longitude: pose.lon),
+                zoom: pose.zoom,
+                azimuth: pose.azimuth,
+                tilt: pose.tilt,
+              ),
+            ),
+          )
+          .then<void>((_) {}, onError: (Object _) {})
+          .whenComplete(() => _yxCamBusy = false);
+    }
+    _calibrateYandexFollow(c, fix);
+  }
+
+  /// Вход в ведение: узнаём, где камера сейчас, и подлетаем к стрелке.
+  void _engageYandexFollow(ym.YandexMapController c) {
+    _yxCamPreparing = true;
+    c.getCameraPosition().then<void>(
+      (cam) {
+        if (!mounted || !_yandexNavFollowActive) return;
+        final fix = _navMotion.displayFix;
+        var seconds = 0.9;
+        if (fix != null) {
+          final d = RouteRibbon.haversineM(
+            cam.target.latitude,
+            cam.target.longitude,
+            fix.lat,
+            fix.lon,
+          );
+          seconds = d < 150 ? 0.7 : (d < 3000 ? 1.1 : 1.5);
+        }
+        _navCam.beginBlend(
+          NavCameraPose(
+            lat: cam.target.latitude,
+            lon: cam.target.longitude,
+            zoom: cam.zoom,
+            azimuth: cam.azimuth,
+            tilt: cam.tilt,
+          ),
+          seconds: seconds,
+        );
+      },
+      onError: (Object _) {
+        if (mounted) _navCam.engageNow();
+      },
+    ).whenComplete(() {
+      _yxCamPreparing = false;
+      _yxCamManualWas = _manualCameraPose;
+      _yxCalibAt = null;
+      if (mounted) _requestNavFrame();
+    });
+  }
+
+  /// Раз в полсекунды сверяем, где стрелка реально стоит на экране, и
+  /// подправляем вынос камеры: в наклоне формула не точна, а панели снизу
+  /// меняют высоту — стрелка должна держаться в одной точке.
+  void _calibrateYandexFollow(ym.YandexMapController c, GeoFix fix) {
+    if (_navCam.blending) return;
+    final want = _navCam.anchorPx;
+    if (want.abs() < 12) return;
+    final view = _mapViewSize;
+    if (view.height < 80) return;
+    final now = DateTime.now();
+    final last = _yxCalibAt;
+    if (last != null && now.isBefore(last)) return;
+    _yxCalibAt = now.add(const Duration(milliseconds: 500));
+    final gen = ++_yxCalibGen;
+    final dpr = _mapDevicePixelRatio();
+    c.getScreenPoint(ym.Point(latitude: fix.lat, longitude: fix.lon)).then<void>(
+      (sp) {
+        if (!mounted || gen != _yxCalibGen || sp == null) return;
+        if (!_navCam.engaged || _navCam.blending) return;
+        final dx = sp.x / dpr - view.width / 2;
+        final below = sp.y / dpr - view.height / 2;
+        // Стрелка должна быть на оси экрана; иначе замер не про эту позу.
+        if (dx.abs() > 48) return;
+        _navCam.calibrate(
+          measuredBelowCenterPx: below,
+          wantedBelowCenterPx: want,
+        );
+        if ((below - want).abs() < 3) {
+          // Сошлось — проверяем реже.
+          _yxCalibAt = DateTime.now().add(const Duration(milliseconds: 2500));
+        } else {
+          _requestNavFrame();
+        }
+      },
+      onError: (Object _) {},
+    );
+  }
+
+  // ---------------------------------------------------------------------
+  // FlutterMap (2ГИС / OSM)
+
+  /// Ведение в 2D: стрелка в центре, зум остаётся за пользователем.
+  /// Жест снимает ведение через onPositionChanged, возврат — «К машине».
+  void _followFlutterMapNav() {
+    if (!_flutterMapReady || !_navRouteActive || !_navRouteConfirmed) return;
+    if (_navCameraDetached || _mapCameraDetached) return;
+    final fix = _navMotion.displayFix;
+    if (fix == null || !_navMotion.hasPose) return;
+    try {
+      _mapController.move(
+        latlng.LatLng(fix.lat, fix.lon),
+        _mapController.camera.zoom,
+      );
+    } catch (_) {}
+  }
+
+  /// Трек идущей записи + текущая точка; пересобирается раз в новую точку.
+  List<latlng.LatLng> _phoneRecordLine() {
+    final r = PhoneRouteRecorder.instance;
+    if (!r.recording || r.pointCount < 1) {
+      _recLine = const [];
+      _recLineCount = -1;
+      return const [];
+    }
+    final live = r.livePoint;
+    final was = _recLineLive;
+    if (_recLineCount == r.pointCount &&
+        _recLineSession == r.startedAt &&
+        was?.lat == live?.lat &&
+        was?.lon == live?.lon) {
+      return _recLine;
+    }
+    final pts = r.pointsRange(0, r.pointCount);
+    final out = <latlng.LatLng>[
+      for (final p in pts) latlng.LatLng(p.lat, p.lon),
+    ];
+    if (live != null &&
+        (pts.isEmpty ||
+            (pts.last.lat - live.lat).abs() > 1e-7 ||
+            (pts.last.lon - live.lon).abs() > 1e-7)) {
+      out.add(latlng.LatLng(live.lat, live.lon));
+    }
+    _recLine = out;
+    _recLineCount = r.pointCount;
+    _recLineSession = r.startedAt;
+    _recLineLive = live;
+    return out;
+  }
+
+  /// Подвижные линии FlutterMap: запись и остаток маршрута от позы стрелки.
+  List<Polyline> _navFlutterPolylines() {
+    final out = <Polyline>[];
+    final rec = _phoneRecordLine();
+    if (rec.length >= 2) {
+      out.add(
+        Polyline(
+          points: rec,
+          color: _MapScreenState._kPhoneRecordTrackColor,
+          strokeWidth: 5,
+        ),
+      );
+    }
+    final ribbon = _navRibbon();
+    if (ribbon == null || ribbon.isEmpty) return out;
+    final m = _navMotion.hasPose ? _navMotion.progressMeters : 0.0;
+    final casing = ribbon.remainingLine(m);
+    if (casing.length >= 2) {
+      out.add(
+        Polyline(
+          points: [for (final p in casing) latlng.LatLng(p.lat, p.lon)],
+          color: RouteTrafficColors.casing,
+          strokeWidth: _MapScreenState._kNavRouteSelectedWidth +
+              _MapScreenState._kNavRouteCasingExtra,
+        ),
+      );
+    }
+    for (final seg in ribbon.remaining(m)) {
+      if (seg.points.length < 2) continue;
+      out.add(
+        Polyline(
+          points: [for (final p in seg.points) latlng.LatLng(p.lat, p.lon)],
+          color: seg.color,
+          strokeWidth: _MapScreenState._kNavRouteSelectedWidth,
+        ),
+      );
+    }
+    return out;
+  }
+}

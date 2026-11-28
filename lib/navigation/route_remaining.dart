@@ -85,9 +85,10 @@ class RouteRemaining {
           snapped: false,
         );
       }
-      // Навигация: не возвращаем весь маршрут позади автомобиля.
+      // Навигация: не возвращаем всю геометрию (это снова рисует хвост
+      // позади машины). Без snap — пусто; caller держит прошлый remaining.
       return (
-        points: List.of(geometry),
+        points: const [],
         segmentIndex: 0,
         t: 0,
         snapped: false,

@@ -19,7 +19,7 @@ void main() {
     expect(left.length, lessThan(geom.length));
   });
 
-  test('trim without rubberBand keeps geometry (no restored tail)', () {
+  test('trim without rubberBand returns empty when far (no full-route tail)', () {
     final geom = <({double lat, double lon})>[
       (lat: 55.7500, lon: 37.6000),
       (lat: 55.7520, lon: 37.6000),
@@ -31,8 +31,7 @@ void main() {
       maxSnapM: 90,
       rubberBand: false,
     );
-    expect(left.length, geom.length);
-    expect(left.first.lon, closeTo(37.6000, 1e-6));
+    expect(left, isEmpty);
   });
 
   test('trim with rubberBand prepends vehicle when far', () {

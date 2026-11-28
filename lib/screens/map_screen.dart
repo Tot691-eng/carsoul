@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:geolocator/geolocator.dart';
@@ -23,6 +24,10 @@ import '../navigation/drive_camera.dart';
 import '../navigation/map_camera_bridge.dart';
 import '../navigation/map_nav_dialog.dart';
 import '../navigation/destination_history_store.dart';
+import '../navigation/nav_arrow_painter.dart';
+import '../navigation/nav_follow_camera.dart';
+import '../navigation/nav_marker_morph.dart';
+import '../navigation/active_route_session.dart';
 import '../navigation/navigation_motion.dart';
 import '../navigation/navigation_progress.dart';
 import '../navigation/navigation_task.dart';
@@ -30,12 +35,15 @@ import '../navigation/navigation_voice.dart';
 import '../navigation/phone_fix_source.dart';
 import '../navigation/route_from_pending_store.dart';
 import '../navigation/route_plan.dart';
+import '../navigation/route_ribbon.dart';
 import '../services/carsoul_command_registry.dart';
 import '../navigation/route_traffic_colors.dart';
 import '../navigation/traffic_overlay_model.dart';
 import '../navigation/vehicle_position.dart';
 import '../navigation/vehicle_position_settings.dart';
+import '../navigation/yandex_fast_objects.dart';
 import '../navigation/yandex_map_camera.dart';
+import '../navigation/yandex_nav_layer.dart';
 import '../widgets/camera_control_orb.dart';
 import '../widgets/map_compass_button.dart';
 import '../widgets/map_zoom_controls.dart';
@@ -105,6 +113,7 @@ part 'map_community.part.dart';
 part 'map_telemetry.part.dart';
 part 'map_sos.part.dart';
 part 'map_routes.part.dart';
+part 'map_nav_layer.part.dart';
 
 /// Единый стиль карты для Яндекс / 2ГИС / OSM
 const double _kMapDefaultLat = 55.751244;
@@ -352,9 +361,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   static const double _kNavRouteSelectedWidth = 6.5;
   static const double _kNavRouteAltWidth = 4.5;
   static const double _kNavRouteCasingExtra = 2.5;
-  /// 3D: тонкая лента + лёгкая белая рубашка (как 2D, чуть крупнее на перспективе).
-  static const double _kNavRouteSelectedWidth3d = 7.5;
-  static const double _kNavRouteCasingWidth3d = 10.5;
+  /// Libre 3D: альтернативы (выбранную ленту рисует сам CarsoulLibreMap).
   static const double _kNavRouteAltWidth3d = 5.5;
 
   bool _mapToolsExpanded = false;
@@ -399,9 +406,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   final SpeechToText _mapSpeech = SpeechToText();
   final GuidanceHold _guidanceHold = GuidanceHold();
   final NavigationMotion _navMotion = NavigationMotion();
-  int _lastNavMotionTrimCell = -1;
-  DateTime? _lastNavUiAt;
-  Timer? _navUiTrailingTimer;
   /// Живой остаток (кеш маршрута + progress) — не замороженный plan.eta.
   double? _navRemainingDistanceM;
   int? _navRemainingEtaS;
@@ -425,66 +429,82 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   List<ym.MapObject>? _yandexMapObjectsCache;
   String? _yandexMapObjectsCacheKey;
 
+  /// Тик слоя ведения: перестраивает только карту (стрелка, остаток ленты,
+  /// хвост записи), а не весь экран.
+  final ValueNotifier<int> _navLayerTick = ValueNotifier<int>(0);
+  final YandexRibbonLayer _yxRibbonLayer = YandexRibbonLayer();
+  final YandexRecordTrackLayer _yxRecordLayer = YandexRecordTrackLayer();
+  final NavFollowCamera _navCam = NavFollowCamera();
+  final NavMarkerMorph _markerMorph = NavMarkerMorph();
+  ym.BitmapDescriptor? _navArrowIcon;
+  bool _navArrowIconBusy = false;
+
+  /// Лента выбранного маршрута: одна геометрия для стрелки, обрезки и линии.
+  RouteRibbon? _navRibbonCache;
+  RoutePlan? _navRibbonPlan;
+
+  /// Неподвижный слой Яндекса (места, SOS, треки, альтернативы) одним объектом.
+  FastCollection? _yxStaticLayer;
+  bool _yxStaticCheck = true;
+  FastCollection? _yxStaticSent;
+  List<ym.MapObject> _yxDynSent = const [];
+  ym.YandexMap? _yxMapWidget;
+  String? _yxMapKey;
+
+  /// Нативная карта создана: до этого плагин считает diff от стартового набора.
+  bool _yxMapLive = false;
+
+  /// Иконки меток, уже лежащие в нативе (id → ключ): дальше шлём только позу.
+  final Map<String, Object?> _yxIconSent = {};
+
+  bool _yxCamBusy = false;
+  bool _yxCamPreparing = false;
+  bool _yxCamManualWas = false;
+  NavCameraPose? _yxCamSent;
+
+  /// Не раньше этого момента — следующий замер позиции стрелки на экране.
+  DateTime? _yxCalibAt;
+  int _yxCalibGen = 0;
+
+  /// Линия идущей записи для FlutterMap (пересборка раз в новую точку).
+  List<latlng.LatLng> _recLine = const [];
+  int _recLineCount = -1;
+  DateTime? _recLineSession;
+  GeoPoint? _recLineLive;
+
+  /// Точка экрана для стрелки при ведении, px ниже центра карты.
+  double _navAnchorPx = 120;
+  Size _mapViewSize = Size.zero;
+  int? _navFrameId;
+  Duration? _navPumpTs;
+  Duration? _navLayerBumpTs;
+  bool _navPumpQueued = false;
+  DateTime? _navStatsAt;
+  Offset? _mapPointerStart;
+  int _mapPointers = 0;
+
   bool _sameMapPoint(latlng.LatLng? a, latlng.LatLng b, {double maxMeters = 4}) {
     if (a == null) return false;
     return _haversineKmLatLng(a, b) * 1000.0 <= maxMeters;
   }
 
+  /// Подпись неподвижного слоя. Поза машины/стрелки, остаток ленты и трек
+  /// записи сюда не входят — они в слое ведения и не сбрасывают этот кеш.
   String _yandexMapObjectsCacheSignature() {
-    final p = _carLocationPoint;
-    final r = _trackReplayPoint;
-    final guide = _navGuidanceFix;
-    // Маркер: ~1.1 м (1e5); лента: ячейка routeTrim из motion — без скачка каждые 11 м.
-    final markerCell = guide == null
-        ? 'x'
-        : '${(guide.lat * 1e5).round()}_${(guide.lon * 1e5).round()}_'
-            '${((guide.courseDeg ?? 0) / 8).round()}';
-    final routeCell = _navRouteActive
-        ? '${_navMotion.routeTrimCell}'
-        : 'nr';
     return 'c${widget.car.id}_'
-        'p${p?.latitude.toStringAsFixed(5)}_${p?.longitude.toStringAsFixed(5)}_'
-        'r${_trackReplayActive ? 1 : 0}_'
-        '${r?.latitude.toStringAsFixed(5)}_${r?.longitude.toStringAsFixed(5)}_'
+        'r${_yandexReplayMarkerShown ? 1 : 0}_'
         'i${(_mapkitIconsReady && _mapkitCarIcon != null) ? 1 : 0}_'
         't${_trackData.length}_'
         's${_savedPlaces.length}_'
         'pc${_parkCase?.lat.toStringAsFixed(5)}_${_parkCase?.lon.toStringAsFixed(5)}_'
         'w${_walkToCarPoints.length}_'
-        'me${_myLocationPoint?.latitude.toStringAsFixed(5)}_${_myLocationPoint?.longitude.toStringAsFixed(5)}_'
         'co${_communityLayerVisible ? _filteredCommunityPoints.length : 0}_'
         'sr${SavedRouteMapPreview.instance.points.length}_'
-        'pr${PhoneRouteRecorder.instance.recording ? PhoneRouteRecorder.instance.pointCount : 0}_'
+        'pr${PhoneRouteRecorder.instance.recording ? 1 : 0}_'
         'sos${_activeSosAlerts.map((a) => '${a.id}:${a.latitude.toStringAsFixed(4)},${a.longitude.toStringAsFixed(4)}').join('|')}_'
         'nav${_navTask?.phase.name}_${_navTask?.selectedRouteIndex}_'
         '${_navTask?.routes.length ?? 0}_'
-        '${_navTask?.selectedRoute?.geometry.length ?? 0}_'
-        'mk${markerCell}_'
-        'rt${routeCell}_'
-        'co${_navPhoneCarColocated ? 1 : 0}_'
-        'tf${RouteTrafficColors.fingerprint(_navTask?.selectedRoute)}';
-  }
-
-  /// Цветная лента: fraction из motion + pin на displayFix (без хвоста позади).
-  List<({List<({double lat, double lon})> points, Color color})>
-      _navColoredSegments(RoutePlan plan) {
-    final fix = _navGuidanceFix;
-    final hasMotion = _navRouteActive && _navMotion.hasPose;
-    // Pin всегда при активной навигации — иначе хвост остаётся позади стрелки.
-    final pin = _navRouteActive && fix != null;
-    return RouteTrafficColors.coloredSegments(
-      plan,
-      trimFraction: hasMotion ? _navMotion.progressFraction : null,
-      trimProgressM: hasMotion ? _navMotion.progressMeters : null,
-      trimRouteLengthM: hasMotion ? _navMotion.routeLengthMeters : null,
-      pinStartLat: pin ? fix.lat : null,
-      pinStartLon: pin ? fix.lon : null,
-      trimLat: (!hasMotion && fix != null) ? fix.lat : null,
-      trimLon: (!hasMotion && fix != null) ? fix.lon : null,
-      softBlends: true,
-      smoothIterations: 1,
-      blendSteps: 12,
-    );
+        '${_navTask?.selectedRoute?.geometry.length ?? 0}';
   }
 
   /// Телефон и машина примерно вместе — можно вести «машинкой» по ленте.
@@ -516,15 +536,27 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     return out;
   }
 
-  List<ym.MapObject> _yandexMapObjectsForWidget() {
-    final sig = _yandexMapObjectsCacheSignature();
-    if (_yandexMapObjectsCache != null && _yandexMapObjectsCacheKey == sig) {
-      return _yandexMapObjectsCache!;
+  /// Неподвижный слой карты. Подпись сверяется только после сборки экрана
+  /// ([_yxStaticCheck]); на кадрах ведения отдаётся тот же экземпляр.
+  FastCollection _yandexMapObjectsForWidget() {
+    final hit = _yxStaticLayer;
+    if (hit != null && _yandexMapObjectsCache != null) {
+      if (!_yxStaticCheck) return hit;
+      if (_yandexMapObjectsCacheKey == _yandexMapObjectsCacheSignature()) {
+        _yxStaticCheck = false;
+        return hit;
+      }
     }
-    final built = _dedupeYandexMapObjects(_buildYandexMapObjects());
-    _yandexMapObjectsCacheKey = sig;
+    final built = fastMapObjects(
+      _dedupeYandexMapObjects(_buildYandexMapObjects()),
+    );
+    _yandexMapObjectsCacheKey = _yandexMapObjectsCacheSignature();
     _yandexMapObjectsCache = built;
-    return built;
+    _yxStaticCheck = false;
+    return _yxStaticLayer = FastCollection(
+      mapId: const ym.MapObjectId('cs_static_layer'),
+      mapObjects: built,
+    );
   }
 
   void _invalidateYandexMapObjectsCache() {
@@ -892,9 +924,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
 
     PhoneRouteRecorder.instance.addListener(_onPhoneRouteRecorderUpdate);
+    PhoneRouteRecorder.instance.liveFix.addListener(_onRecorderLiveFix);
     PhoneFixSource.instance.addListener(_onNavigationFix);
-    VehiclePositionSettings.instance.addListener(_onNavigationFix);
+    VehiclePositionSettings.instance.addListener(_onPositionSettingsChanged);
     _navMotion.addListener(_onNavMotionTick);
+    _markerMorph.addListener(_onMarkerMorphTick);
     unawaited(_loadNavigationChrome());
     unawaited(_loadDestinationHistory());
     unawaited(_initNavSpeech());
@@ -912,21 +946,30 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   static const Color _kSavedRoutePreviewColor = Color(0xFF6A1B9A);
 
   int _phoneRecordFollowPoints = -1;
+  bool _phoneRecordWasRecording = false;
 
   void _onPhoneRouteRecorderUpdate() {
     if (!mounted) return;
     final r = PhoneRouteRecorder.instance;
+    final flipped = r.recording != _phoneRecordWasRecording;
+    _phoneRecordWasRecording = r.recording;
     if (r.recording) {
       _ensurePhoneRecordUiTimer();
       // Только elapsed-label — без полного rebuild (таймер UI ниже).
-      if (r.pointCount == _phoneRecordFollowPoints) return;
+      if (!flipped && r.pointCount == _phoneRecordFollowPoints) return;
       _phoneRecordFollowPoints = r.pointCount;
-      if (r.points.isNotEmpty) {
-        final last = r.points.last;
-        final fix = latlng.LatLng(last.lat, last.lon);
+      final live = r.livePoint;
+      if (live != null) {
+        final fix = latlng.LatLng(live.lat, live.lon);
         _myLocationPoint = fix;
         _carLocationPoint = fix;
         unawaited(_followPhoneRouteRecordingCamera());
+      }
+      // Новая точка трека меняет только слой карты — экран не перестраиваем
+      // (Libre получает трек параметром виджета, ему нужен rebuild).
+      if (!flipped && !_usesLibre3d(context.read<MapProviderSettings>())) {
+        _navLayerTick.value++;
+        return;
       }
     } else if (r.parkedAt != null) {
       _phoneRecordFollowPoints = -1;
@@ -973,6 +1016,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (_trackReplayActive || _trackReplayPlaying) return;
     // Пользователь увёл карту — не тащим камеру за записью.
     if (_mapCameraDetached) return;
+    // Идёт ведение: камера у навигатора, запись пишется фоном.
+    if (_navRouteActive && _navRouteConfirmed) return;
     final pts = _phoneRecordMapPoints();
     if (pts.isEmpty) return;
     final now = DateTime.now();
@@ -1120,48 +1165,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           ),
         );
       }
-      final sel = task.selectedRoute;
-      // Выбранный маршрут рисует CarsoulLibreMap live-лентой (синхрон со стрелкой).
-      // Здесь только альтернативы / фоновые треки.
-      if (sel != null &&
-          sel.geometry.length >= 2 &&
-          !_navMotion.hasPose) {
-        final segments = RouteTrafficColors.coloredSegments(
-          sel,
-          softBlends: true,
-          smoothIterations: 1,
-          blendSteps: 12,
-        );
-        final casingPts = <({double lat, double lon})>[];
-        for (final seg in segments) {
-          for (final p in seg.points) {
-            if (casingPts.isEmpty ||
-                (casingPts.last.lat - p.lat).abs() > 1e-9 ||
-                (casingPts.last.lon - p.lon).abs() > 1e-9) {
-              casingPts.add(p);
-            }
-          }
-        }
-        if (casingPts.length >= 2) {
-          out.add(
-            CarsoulMapTrack(
-              points: casingPts,
-              color: RouteTrafficColors.casing,
-              width: _kNavRouteCasingWidth3d,
-            ),
-          );
-        }
-        for (final seg in segments) {
-          if (seg.points.length < 2) continue;
-          out.add(
-            CarsoulMapTrack(
-              points: seg.points,
-              color: seg.color,
-              width: _kNavRouteSelectedWidth3d,
-            ),
-          );
-        }
-      }
+      // Выбранный маршрут целиком рисует CarsoulLibreMap (лента, которую
+      // «съедает» стрелка) — здесь только альтернативы и фоновые треки.
     }
     return out;
   }
@@ -1216,6 +1221,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     // Иконки генерируем на лету (без ассетов), чтобы MapKit был самодостаточным.
     try {
       final dpr = _mapDevicePixelRatio();
+      // Стрелка 3D-ведения: готовим заранее, чтобы переход был без паузы.
+      unawaited(_ensureNavArrowIcon());
       // Маркер авто: те же размеры/шрифт/обводка, что и во FlutterMap (2ГИС/OSM).
       final avatarBytes =
           (_carAvatarPhotoPath != null && _carAvatarPhotoPath!.isNotEmpty)
@@ -1987,111 +1994,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   List<ym.MapObject> _buildYandexMapObjects() {
     final objects = <ym.MapObject>[];
 
-    // Replay / навигация / обычный маркер авто.
-    // На маршруте: по ленте всегда владелец (телефон); машинка — только если рядом.
-    final replay = _trackReplayActive ? _trackReplayPoint : null;
-    final guide = _navRouteActive ? _navGuidanceFix : null;
-    final colocated = !_navRouteActive || _navPhoneCarColocated;
-    if (replay != null && _mapkitIconsReady && _mapkitCarIcon != null) {
-      objects.add(
-        ym.PlacemarkMapObject(
-          mapId: ym.MapObjectId('car_location_${widget.car.id}'),
-          point: ym.Point(latitude: replay.latitude, longitude: replay.longitude),
-          opacity: 1,
-          direction: 0,
-          icon: ym.PlacemarkIcon.single(
-            ym.PlacemarkIconStyle(
-              image: _mapkitCarIcon!,
-              scale: _kYandexMeScale,
-              anchor: const Offset(0.5, 0),
-            ),
-          ),
-        ),
-      );
-    } else if (guide != null && _mapkitIconsReady) {
-      final dir = guide.courseDeg ?? 0.0;
-      final guideIcon = colocated
-          ? _mapkitCarIcon
-          : (_mapkitMyLocationIcon ?? _mapkitCarIcon);
-      if (guideIcon != null) {
-        objects.add(
-          ym.PlacemarkMapObject(
-            mapId: ym.MapObjectId(
-              colocated
-                  ? 'car_location_${widget.car.id}'
-                  : 'nav_owner_guide_${widget.car.id}',
-            ),
-            point: ym.Point(latitude: guide.lat, longitude: guide.lon),
-            opacity: 1,
-            direction: dir,
-            icon: ym.PlacemarkIcon.single(
-              ym.PlacemarkIconStyle(
-                image: guideIcon,
-                scale: _kYandexMeScale,
-                anchor: const Offset(0.5, 0.5),
-              ),
-            ),
-            onTap: (_, __) {
-              if (colocated) {
-                _onCarMarkerTap(
-                  point: latlng.LatLng(guide.lat, guide.lon),
-                  carId: widget.car.id,
-                );
-              }
-            },
-          ),
-        );
-      }
-      // Машина далеко — отдельная метка на последней точке трекера (не на ленте).
-      if (!colocated &&
-          _trackerFix != null &&
-          _mapkitCarIcon != null &&
-          _trackerFix!.source == PositionSourceKind.tracker) {
-        final tf = _trackerFix!;
-        objects.add(
-          ym.PlacemarkMapObject(
-            mapId: ym.MapObjectId('car_location_${widget.car.id}'),
-            point: ym.Point(latitude: tf.lat, longitude: tf.lon),
-            opacity: 0.95,
-            direction: 0,
-            icon: ym.PlacemarkIcon.single(
-              ym.PlacemarkIconStyle(
-                image: _mapkitCarIcon!,
-                scale: _kYandexMeScale * 0.9,
-                anchor: const Offset(0.5, 0),
-              ),
-            ),
-            onTap: (_, __) => _onCarMarkerTap(
-              point: latlng.LatLng(tf.lat, tf.lon),
-              carId: widget.car.id,
-            ),
-          ),
-        );
-      }
-    } else if (_carLocationPoint != null &&
-        _mapkitIconsReady &&
-        _mapkitCarIcon != null) {
-      final p = _carLocationPoint!;
-      objects.add(
-        ym.PlacemarkMapObject(
-          mapId: ym.MapObjectId('car_location_${widget.car.id}'),
-          point: ym.Point(latitude: p.latitude, longitude: p.longitude),
-          opacity: 1,
-          direction: 0,
-          icon: ym.PlacemarkIcon.single(
-            ym.PlacemarkIconStyle(
-              image: _mapkitCarIcon!,
-              scale: _kYandexMeScale,
-              anchor: const Offset(0.5, 0),
-            ),
-          ),
-          onTap: (_, __) =>
-              _onCarMarkerTap(point: p, carId: widget.car.id),
-        ),
-      );
-    }
-
-    if (replay == null && _mapkitIconsReady) {
+    // Машина, стрелка, «я», replay-маркер, остаток маршрута и трек записи —
+    // в слое ведения (map_nav_layer.part.dart): их движение этот слой не трогает.
+    if (!_yandexReplayMarkerShown && _mapkitIconsReady) {
       for (final entry in _overlayCarPoints.entries) {
         if (entry.key == widget.car.id) continue;
         if (!_overlayCarIds.contains(entry.key)) continue;
@@ -2114,28 +2019,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           ),
         );
       }
-    }
-
-    // Любая навигационная сессия — только стрелка, без сырого «я».
-    final me = _navTask != null ? null : _myLocationPoint;
-    if (me != null && _mapkitIconsReady && _mapkitMyLocationIcon != null) {
-      objects.add(
-        ym.PlacemarkMapObject(
-          mapId: const ym.MapObjectId('my_location_pin'),
-          point: ym.Point(latitude: me.latitude, longitude: me.longitude),
-          opacity: 1,
-          icon: ym.PlacemarkIcon.single(
-            ym.PlacemarkIconStyle(
-              image: _mapkitMyLocationIcon!,
-              scale: _kYandexMeScale,
-              anchor: const Offset(0.5, 0),
-            ),
-          ),
-          onTap: (_, __) {
-            unawaited(_onMyLocationMarkerTap());
-          },
-        ),
-      );
     }
 
     final park = _parkCase;
@@ -2270,22 +2153,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
     }
 
-    final phonePts = _phoneRecordMapPoints();
-    if (phonePts.length >= 2) {
-      objects.add(
-        ym.PolylineMapObject(
-          mapId: const ym.MapObjectId('phone_record_track'),
-          polyline: ym.Polyline(
-            points: phonePts
-                .map((e) => ym.Point(latitude: e.latitude, longitude: e.longitude))
-                .toList(),
-          ),
-          strokeWidth: 5,
-          strokeColor: _kPhoneRecordTrackColor,
-        ),
-      );
-    }
-
     final savedRoutePts = _savedRoutePreviewMapPoints();
     if (savedRoutePts.length >= 2) {
       objects.add(
@@ -2391,62 +2258,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       return;
     }
 
-    final selected = task.selectedRoute;
-    if (selected != null && selected.geometry.length >= 2) {
-      // 2D: fraction motion + pin displayFix — без хвоста позади стрелки.
-      final segments = _navColoredSegments(selected);
-      final casingPts = <ym.Point>[];
-      for (final seg in segments) {
-        for (final p in seg.points) {
-          final pt = ym.Point(latitude: p.lat, longitude: p.lon);
-          if (casingPts.isEmpty ||
-              (casingPts.last.latitude - pt.latitude).abs() > 1e-9 ||
-              (casingPts.last.longitude - pt.longitude).abs() > 1e-9) {
-            casingPts.add(pt);
-          }
-        }
-      }
-      if (casingPts.length >= 2) {
-        objects.add(
-          ym.PolylineMapObject(
-            mapId: const ym.MapObjectId('nav_route_case'),
-            polyline: ym.Polyline(points: casingPts),
-            strokeWidth: _kNavRouteSelectedWidth + _kNavRouteCasingExtra,
-            strokeColor: RouteTrafficColors.casing,
-            zIndex: 40,
-            turnRadius: 10,
-            arcApproximationStep: 12,
-          ),
-        );
-      }
-      for (var i = 0; i < segments.length; i++) {
-        final seg = segments[i];
-        if (seg.points.length < 2) continue;
-        final pts = [
-          for (final p in seg.points)
-            ym.Point(latitude: p.lat, longitude: p.lon),
-        ];
-        final short = RouteTrafficColors.approxLengthM(seg.points) < 35;
-        objects.add(
-          ym.PolylineMapObject(
-            mapId: ym.MapObjectId('nav_route_selected_$i'),
-            polyline: ym.Polyline(points: pts),
-            strokeWidth: _kNavRouteSelectedWidth,
-            strokeColor: seg.color,
-            outlineColor: const Color(0x00FFFFFF),
-            outlineWidth: 0,
-            gradientLength: i == 0 ? 0 : (short ? 18 : 36),
-            zIndex: 50 + i * 0.01,
-            turnRadius: short ? 0 : 8,
-            arcApproximationStep: 12,
-            isInnerOutlineEnabled: false,
-          ),
-        );
-      }
-    }
-
-    // Альты после выбранного — не встают в цепочку gradientLength.
-    // Тап по линии переключает активный маршрут (список альтов сохраняется).
+    // Выбранный маршрут рисует слой ведения: лента «съедается» под стрелкой.
+    // Здесь только альтернативы; тап по линии переключает активный маршрут.
     for (var i = 0; i < task.routes.length; i++) {
       if (i == task.selectedRouteIndex) continue;
       final geom = task.routes[i].geometry;
@@ -2779,6 +2592,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   /// Follow-камера Yandex 3D (навигация / авто) без смены движка.
   Future<void> _updateYandexDriveCamera({bool animate = false}) async {
     if (!mounted) return;
+    // Подтверждённое ведение: камеру каждый кадр двигает слой ведения,
+    // он же плавно подлетает к стрелке — разовый move здесь только мешал бы.
+    if (_yandexNavFollowActive) {
+      _requestNavFrame();
+      return;
+    }
     final settings = context.read<MapProviderSettings>();
     if (!_usesYandex3d(settings)) return;
     if (!_follow3d || _navCameraDetached || _mapCameraDetached) return;
@@ -2887,6 +2706,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _syncPhoneFixWant();
       return;
     }
+    if (_yandexNavFollowActive) {
+      // Ведение держит камеру на стрелке: фоновые переезды (телеметрия,
+      // запись) её не уводят.
+      if (!force) {
+        _syncPhoneFixWant();
+        return;
+      }
+      // Явное действие («я», место, чужая машина): отпускаем камеру, иначе
+      // следующий кадр ведения вернул бы её; назад — кнопкой «К машине».
+      _navCam.release();
+      if (mounted) setState(() => _navCameraDetached = true);
+    }
     final currentMapProvider = settings.mapProvider;
     if (currentMapProvider == AppConstants.mapProviderYandex) {
       final c = _yandexController;
@@ -2960,6 +2791,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       return;
     }
     if (settings.mapProvider == AppConstants.mapProviderYandex) {
+      if (_yandexNavFollowActive && _navCam.engaged) {
+        // Ведение само держит зум: кнопки сдвигают его поправку, камера доедет.
+        _navCam.zoomBias = (_navCam.zoomBias + delta).clamp(-4.0, 3.0);
+        _requestNavFrame();
+        return;
+      }
       final c = _yandexController;
       if (c == null) return;
       try {
@@ -3009,6 +2846,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       return;
     }
     if (settings.mapProvider == AppConstants.mapProviderYandex) {
+      if (_yandexNavFollowActive) {
+        // Ведение применит ручной курс/наклон в своём кадре (стрелка на месте).
+        _requestNavFrame();
+        return;
+      }
       final c = _yandexController;
       if (c == null) return;
       try {
@@ -3042,6 +2884,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _mapCameraDetached = false;
       _follow3dEpoch++;
     });
+    _navCam.zoomBias = 0;
     if (_usesLibre3d(settings)) {
       await _cameraBridge.resetDrivePose?.call();
       return;
@@ -3071,6 +2914,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   Future<void> _resetYandexNorth() async {
     if (!mounted) return;
+    if (_yandexNavFollowActive) {
+      // При ведении «север» — это ручной курс 0: камера плавно доворачивает
+      // и дальше держит стрелку; сброс позы вернёт курс по маршруту.
+      setState(() {
+        _manualCameraPose = true;
+        _manualBearingDeg = 0;
+      });
+      _requestNavFrame();
+      return;
+    }
     setState(() => _manualBearingDeg = 0);
     final c = _yandexController;
     if (c == null) return;
@@ -3094,6 +2947,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _focusCameraOnCar(double lat, double lon) async {
+    // На маршруте машина рядом с телефоном и есть стрелка ведения:
+    // «к машине» = вернуть камеру на ведение.
+    if (mounted &&
+        _navRouteActive &&
+        _navRouteConfirmed &&
+        _navPhoneCarColocated) {
+      await _focusCameraOnNavGuidance(snapFollow: true);
+      return;
+    }
     if (mounted) {
       setState(() {
         _mapCameraDetached = false;
@@ -3267,7 +3129,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           _carLocationPoint = point;
           _rememberPointTime(widget.car.id, data['timestamp']);
         });
-        _invalidateYandexMapObjectsCache();
+        // Метка машины — в слое ведения: неподвижный слой не пересобираем.
       } else {
         setState(() {
           _rememberPointTime(widget.car.id, data['timestamp']);
@@ -3394,7 +3256,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (_navRouteActive && phone != null) {
       _navMotion.onPhoneGps(phone);
       _maybeJoinFixedOriginRoute();
-      // Libre 3D слушает motion сам; Yandex 3D — в _applyNavTrimUi / follow tick.
+      // Дальше — кадры motion: слой ведения и камера (экран не перестраиваем).
       return;
     }
     _maybeJoinFixedOriginRoute();
@@ -3404,6 +3266,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         !_mapCameraDetached &&
         !_navCameraDetached) {
       unawaited(_updateYandexDriveCamera());
+    }
+    // Фикс телефона нужен экрану только в Libre 3D (поза идёт параметром
+    // виджета); Яндекс и 2D от него не зависят — rebuild на каждый фикс лишний.
+    if (!_usesLibre3d(settings)) {
+      if (_navTask != null) _navLayerTick.value++;
+      return;
     }
     // Запись: UI уже обновляет recorder-listener — не дублируем setState.
     if (PhoneRouteRecorder.instance.recording) return;
@@ -3429,10 +3297,33 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     setState(() {});
   }
 
+  /// Смена режима позиции/озвучки — редкое событие, экран обновляем целиком.
+  void _onPositionSettingsChanged() {
+    if (!mounted) return;
+    _syncPhoneFixWant();
+    if (!widget.active) return;
+    setState(() {});
+  }
+
+  /// Сглаженный фикс идущей записи (~1 Гц): двигаем метки и хвост трека
+  /// через слой карты, без rebuild экрана.
+  void _onRecorderLiveFix() {
+    if (!mounted || !widget.active) return;
+    final r = PhoneRouteRecorder.instance;
+    final live = r.livePoint;
+    if (live == null) return;
+    final fix = latlng.LatLng(live.lat, live.lon);
+    _myLocationPoint = fix;
+    _carLocationPoint = fix;
+    _navLayerTick.value++;
+  }
+
   Future<void> _loadNavigationChrome() async {
     final prefs = await SharedPreferences.getInstance();
     await VehiclePositionSettings.instance.load(prefs);
-    final task = await NavigationTaskStore.load(prefs);
+    final session = ActiveRouteSession.instance;
+    final restoredSession = await session.restore(prefs);
+    final task = session.task ?? await NavigationTaskStore.load(prefs);
     final tracker = _trackerFromPrefs(prefs) ?? _savedMapCarFix(prefs);
     final pendingFrom = await RouteFromPendingStore.load(prefs);
     RouteLatLon? restoredFrom = pendingFrom;
@@ -3445,6 +3336,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() {
       _navTask = task;
+      if (restoredSession && session.confirmed) {
+        _navRouteConfirmed = true;
+      }
       _trackerFix = tracker;
       _navChromeReady = true;
       if (restoredFrom != null) {
@@ -3456,7 +3350,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (task != null &&
         task.phase == NavigationTaskPhase.ready &&
         task.selectedRoute != null) {
-      _syncNavMotionFromTask();
+      _syncNavMotionFromTask(
+        resumeProgressM: restoredSession ? session.progressMeters : null,
+      );
     }
     // Чат положил waiting(text) без координат — запускаем геокодер.
     if (task != null &&
@@ -3579,28 +3475,55 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         t.selectedRoute != null;
   }
 
-  void _syncNavMotionFromTask() {
+  void _syncNavMotionFromTask({double? resumeProgressM}) {
     final sel = _navTask?.selectedRoute;
     if (!_navRouteActive || sel == null || sel.geometry.length < 2) {
       _navMotion.clear();
-      _lastNavMotionTrimCell = -1;
+      _navRibbonCache = null;
+      _navRibbonPlan = null;
       _syncPhoneFixWant();
+      _syncNavArrowMode();
+      _pumpNav();
       return;
     }
     RouteTrafficColors.resetProgress();
-    _navMotion.setRoute([
-      for (final p in sel.geometry) (lat: p.lat, lon: p.lon),
-    ]);
+    // Стрелка едет по той же сглаженной линии, что нарисована на карте:
+    // остаток ленты начинается ровно в её позе, без хвоста и забегания.
+    final ribbon = RouteRibbon.forPlan(sel);
+    _navRibbonCache = ribbon;
+    _navRibbonPlan = sel;
+    final session = ActiveRouteSession.instance;
+    final resume = resumeProgressM ??
+        (session.hasReadyRoute &&
+                session.task?.destinationLat == _navTask?.destinationLat &&
+                session.task?.destinationLon == _navTask?.destinationLon
+            ? session.progressMeters
+            : null);
+    _navMotion.setRoute(
+      ribbon.isEmpty
+          ? [for (final p in sel.geometry) (lat: p.lat, lon: p.lon)]
+          : ribbon.points,
+      resumeProgressM: resume != null && resume > 1 ? resume : null,
+    );
+    session.adoptTask(
+      _navTask!,
+      confirmed: _navRouteConfirmed,
+      resetProgress: resume == null || resume <= 1,
+    );
+    if (resume != null && resume > 1) {
+      session.updateProgress(resume);
+    }
     _navMotion.start();
     _syncPhoneFixWant();
     final phone = PhoneFixSource.instance.fix;
     if (phone != null) _navMotion.onPhoneGps(phone);
-    _lastNavMotionTrimCell = -1;
-    _lastNavRouteTrimCell = -1;
-    _lastNavMarkerUiCell = -1;
+    _navStatsAt = null;
     _refreshNavRemainingStats();
     // Системный слой «я» не конкурирует со стрелкой навигации.
     unawaited(_releaseForegroundGps());
+    unawaited(_ensureNavArrowIcon());
+    _syncNavArrowMode();
+    _pumpNav();
   }
 
   void _refreshNavRemainingStats() {
@@ -3625,76 +3548,38 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _navRemainingEtaS = eta;
   }
 
-  int _lastNavRouteTrimCell = -1;
-  int _lastNavMarkerUiCell = -1;
+  /// Кадр перехода «аватар ↔ стрелка» — тоже кадр слоя ведения.
+  void _onMarkerMorphTick() => _pumpNav();
 
+  /// Кадр motion. Экран (setState) трогаем только когда меняется корзина
+  /// ETA/остатка; стрелку, ленту и камеру двигает слой ведения — [_pumpNav].
   void _onNavMotionTick() {
     if (!mounted || !widget.active || !_navRouteActive) return;
-    _maybeJoinFixedOriginRoute();
-    _maybeAutoReroute();
-    _refreshNavRemainingStats();
-    final markerCell = _navMotion.trimCell;
-    final routeCell = _navMotion.routeTrimCell;
-    final markerChanged = markerCell != _lastNavMarkerUiCell;
-    final routeChanged = routeCell != _lastNavRouteTrimCell;
-    final etaBucket = ((_navRemainingEtaS ?? 0) / 15).floor(); // ~15 с
-    final distBucket = ((_navRemainingDistanceM ?? 0) / 50).floor(); // ~50 м
-    final statsChanged =
-        etaBucket != _navEtaUiBucket || distBucket != _navDistUiBucket;
-    if (!markerChanged && !routeChanged) {
-      if (!statsChanged) return;
-      _navEtaUiBucket = etaBucket;
-      _navDistUiBucket = distBucket;
-      setState(() {});
-      return;
-    }
-    // Маркер чаще (~1.5 м), лента реже (~8 м) — плавность без flood mapObjects.
+    // Сход с маршрута и ETA достаточно проверять 4 раза в секунду.
     final now = DateTime.now();
-    final last = _lastNavUiAt;
-    final minGap = routeChanged
-        ? const Duration(milliseconds: 48)
-        : const Duration(milliseconds: 70);
-    if (last != null && now.difference(last) < minGap) {
-      _navUiTrailingTimer?.cancel();
-      _navUiTrailingTimer = Timer(minGap, () {
-        if (!mounted || !widget.active || !_navRouteActive) return;
-        _applyNavTrimUi(forceRoute: routeChanged);
-      });
-      return;
+    final last = _navStatsAt;
+    if (last == null ||
+        now.difference(last) >= const Duration(milliseconds: 250)) {
+      _navStatsAt = now;
+      _maybeJoinFixedOriginRoute();
+      _maybeAutoReroute();
+      _refreshNavRemainingStats();
+      if (_navMotion.hasPose) {
+        ActiveRouteSession.instance.updateProgress(_navMotion.progressMeters);
+      }
+      final dist = _navRemainingDistanceM ?? 0;
+      final etaBucket = ((_navRemainingEtaS ?? 0) / 15).floor(); // ~15 с
+      // ~50 м; на последнем километре — 10 м, как в навигаторе.
+      final distBucket =
+          dist >= 1000 ? (dist / 50).floor() : -1 - (dist / 10).floor();
+      if (etaBucket != _navEtaUiBucket || distBucket != _navDistUiBucket) {
+        _navEtaUiBucket = etaBucket;
+        _navDistUiBucket = distBucket;
+        setState(() {});
+      }
     }
-    _applyNavTrimUi(forceRoute: routeChanged);
-  }
-
-  void _applyNavTrimUi({bool forceRoute = false}) {
-    _lastNavMotionTrimCell = _navMotion.trimCell;
-    _lastNavMarkerUiCell = _navMotion.trimCell;
-    if (forceRoute ||
-        _navMotion.routeTrimCell != _lastNavRouteTrimCell) {
-      _lastNavRouteTrimCell = _navMotion.routeTrimCell;
-    }
-    _lastNavUiAt = DateTime.now();
-    _refreshNavRemainingStats();
-    _navEtaUiBucket = ((_navRemainingEtaS ?? 0) / 15).floor();
-    _navDistUiBucket = ((_navRemainingDistanceM ?? 0) / 50).floor();
-    final settings = context.read<MapProviderSettings>();
-    final onYandex = settings.mapProvider == AppConstants.mapProviderYandex;
-    final userPanning = _mapCameraDetached || _navCameraDetached;
-    // Пока пользователь крутит/двигает карту — не трогаем mapObjects и не
-    // восстанавливаем CameraPosition: иначе pan «залипает», остаётся только rotate.
-    if (userPanning && onYandex && !_usesLibre3d(settings)) {
-      setState(() {});
-      return;
-    }
-    setState(() {
-      _invalidateYandexMapObjectsCache();
-    });
-    // Yandex 3D follow: двигаем камеру по trim без смены движка / сброса маршрута.
-    if (_usesYandex3d(settings) &&
-        _follow3d &&
-        !_navCameraDetached &&
-        !_mapCameraDetached) {
-      unawaited(_updateYandexDriveCamera());
-    }
+    _syncNavArrowMode();
+    _pumpNav();
   }
 
   /// «К машине» в композере — только при активном маршруте, если камера ушла с ведения.
@@ -3859,6 +3744,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _persistNavTask(NavigationTask task) async {
     final prefs = await SharedPreferences.getInstance();
     await NavigationTaskStore.save(prefs, task);
+    final session = ActiveRouteSession.instance;
+    if (task.phase == NavigationTaskPhase.ready &&
+        (task.selectedRoute?.geometry.length ?? 0) >= 2) {
+      session.adoptTask(task, confirmed: _navRouteConfirmed);
+      if (_navMotion.hasPose) {
+        session.updateProgress(_navMotion.progressMeters);
+      }
+      await session.persist(prefs);
+    }
   }
 
   void _beginRouteFromHere(double lat, double lon) {
@@ -4000,21 +3894,137 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     await _runBackendRouting(task);
   }
 
+  /// Мягкое обновление: не очищаем геометрию на время запроса.
   Future<void> _rebuildCurrentNavRoute() async {
     final task = _navTask;
     if (task == null || !task.hasDestination) return;
+    final keepRoutes = task.routes;
+    final keepIndex = task.selectedRouteIndex;
+    final keepProgress = _navMotion.progressMeters;
     RouteLatLon? from;
     if (_navAwaitingPhoneJoin &&
         task.originLat != null &&
         task.originLon != null) {
       from = RouteLatLon(lat: task.originLat!, lon: task.originLon!);
+    } else {
+      from = _resolveRouteOrigin();
     }
-    await _startBackendRouteTo(
-      lat: task.destinationLat!,
-      lon: task.destinationLon!,
-      label: task.destinationLabel ?? task.title,
-      originOverride: from,
+    if (from == null) {
+      ActiveRouteSession.instance.note('ROUTE_UPDATE_FAILED');
+      return;
+    }
+    ActiveRouteSession.instance.note('ROUTE_UPDATE_STARTED');
+    final building = task.copyWith(
+      phase: keepRoutes.isNotEmpty
+          ? NavigationTaskPhase.ready
+          : NavigationTaskPhase.building,
+      clearError: true,
+      originLat: from.lat,
+      originLon: from.lon,
     );
+    if (!mounted) return;
+    setState(() {
+      _navTask = building;
+      _invalidateYandexMapObjectsCache();
+    });
+    try {
+      final response = await _routing().fetchRoute(
+        origin: from,
+        destination: RouteLatLon(
+          lat: task.destinationLat!,
+          lon: task.destinationLon!,
+        ),
+        alternatives: true,
+      );
+      if (!mounted) return;
+      final current = _navTask;
+      if (current == null ||
+          current.destinationLat != task.destinationLat ||
+          current.destinationLon != task.destinationLon) {
+        return;
+      }
+      if (response.routes.isEmpty ||
+          response.routes.first.geometry.length < 2) {
+        ActiveRouteSession.instance.note('ROUTE_GEOMETRY_EMPTY');
+        // Оставляем прежний маршрут.
+        final restored = current.copyWith(
+          phase: NavigationTaskPhase.ready,
+          routerReady: keepRoutes.isNotEmpty,
+          routes: keepRoutes.isNotEmpty ? keepRoutes : current.routes,
+          selectedRouteIndex: keepIndex,
+        );
+        setState(() {
+          _navTask = restored;
+          _invalidateYandexMapObjectsCache();
+        });
+        return;
+      }
+      final ready = current.copyWith(
+        phase: NavigationTaskPhase.ready,
+        routerReady: true,
+        clearError: true,
+        originLat: from.lat,
+        originLon: from.lon,
+        routes: response.routes,
+        selectedRouteIndex: 0,
+        points: [
+          for (final p in response.routes.first.geometry)
+            (lat: p.lat, lon: p.lon),
+        ],
+      );
+      setState(() {
+        _navTask = ready;
+        _invalidateYandexMapObjectsCache();
+      });
+      RouteTrafficColors.resetProgress();
+      _syncNavMotionFromTask(resumeProgressM: null);
+      await _persistNavTask(ready);
+      ActiveRouteSession.instance.note('ROUTE_REPLACED');
+    } on RoutingException catch (e) {
+      if (e.code == 'CANCELLED') return;
+      if (!mounted) return;
+      ActiveRouteSession.instance.note('ROUTE_UPDATE_FAILED');
+      final current = _navTask;
+      if (current == null) return;
+      // Не затираем геометрию при сетевой ошибке.
+      final restored = current.copyWith(
+        phase: keepRoutes.isNotEmpty
+            ? NavigationTaskPhase.ready
+            : NavigationTaskPhase.error,
+        routerReady: keepRoutes.isNotEmpty,
+        routes: keepRoutes.isNotEmpty ? keepRoutes : current.routes,
+        selectedRouteIndex: keepIndex,
+        errorMessage: keepRoutes.isEmpty ? e.message : null,
+        clearError: keepRoutes.isNotEmpty,
+      );
+      setState(() {
+        _navTask = restored;
+        _invalidateYandexMapObjectsCache();
+      });
+      if (keepRoutes.isNotEmpty && keepProgress > 1) {
+        _syncNavMotionFromTask(resumeProgressM: keepProgress);
+      }
+      await _persistNavTask(restored);
+    } catch (_) {
+      if (!mounted) return;
+      ActiveRouteSession.instance.note('ROUTE_UPDATE_FAILED');
+      final current = _navTask;
+      if (current == null || keepRoutes.isEmpty) return;
+      final restored = current.copyWith(
+        phase: NavigationTaskPhase.ready,
+        routerReady: true,
+        routes: keepRoutes,
+        selectedRouteIndex: keepIndex,
+        clearError: true,
+      );
+      setState(() {
+        _navTask = restored;
+        _invalidateYandexMapObjectsCache();
+      });
+      if (keepProgress > 1) {
+        _syncNavMotionFromTask(resumeProgressM: keepProgress);
+      }
+    }
   }
 
   /// Устойчивый off-route → новый запрос до того же назначения без сброса сессии.
@@ -4289,12 +4299,17 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       origin = _resolveRouteOrigin();
     }
     if (origin == null) {
+      final keep = base.routes;
       final failed = base.copyWith(
-        phase: NavigationTaskPhase.error,
-        routerReady: false,
-        routes: const [],
-        errorMessage:
-            'Нет GPS телефона. Включите геолокацию — маршрут строится от телефона, не от трекера.',
+        phase: keep.isNotEmpty
+            ? NavigationTaskPhase.ready
+            : NavigationTaskPhase.error,
+        routerReady: keep.isNotEmpty,
+        routes: keep,
+        errorMessage: keep.isEmpty
+            ? 'Нет GPS телефона. Включите геолокацию — маршрут строится от телефона, не от трекера.'
+            : null,
+        clearError: keep.isNotEmpty,
       );
       if (!mounted) return;
       setState(() {
@@ -4321,6 +4336,25 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (current == null ||
           current.destinationLat != base.destinationLat ||
           current.destinationLon != base.destinationLon) {
+        return;
+      }
+      if (response.routes.isEmpty ||
+          response.routes.first.geometry.length < 2) {
+        ActiveRouteSession.instance.note('ROUTE_GEOMETRY_EMPTY');
+        final keep = current.routes.isNotEmpty ? current.routes : base.routes;
+        if (keep.isNotEmpty) {
+          final kept = current.copyWith(
+            phase: NavigationTaskPhase.ready,
+            routerReady: true,
+            routes: keep,
+            clearError: true,
+          );
+          setState(() {
+            _navTask = kept;
+            _invalidateYandexMapObjectsCache();
+          });
+          await _persistNavTask(kept);
+        }
         return;
       }
       final ready = current.copyWith(
@@ -4374,11 +4408,19 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           current.destinationLon != base.destinationLon) {
         return;
       }
+      // Если уже был валидный маршрут — не стираем его сетевой ошибкой.
+      final keep = current.routes.isNotEmpty ? current.routes : base.routes;
       final failed = current.copyWith(
-        phase: NavigationTaskPhase.error,
-        routerReady: false,
-        routes: const [],
-        errorMessage: e.message,
+        phase: keep.isNotEmpty
+            ? NavigationTaskPhase.ready
+            : NavigationTaskPhase.error,
+        routerReady: keep.isNotEmpty,
+        routes: keep,
+        errorMessage: keep.isEmpty ? e.message : null,
+        clearError: keep.isNotEmpty,
+      );
+      ActiveRouteSession.instance.note(
+        keep.isNotEmpty ? 'ROUTE_UPDATE_FAILED' : 'ROUTE_GEOMETRY_EMPTY',
       );
       setState(() {
         _navTask = failed;
@@ -4389,12 +4431,17 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       final current = _navTask;
       if (current == null) return;
+      final keep = current.routes.isNotEmpty ? current.routes : base.routes;
       final failed = current.copyWith(
-        phase: NavigationTaskPhase.error,
-        routerReady: false,
-        routes: const [],
-        errorMessage: 'Не удалось построить маршрут.',
+        phase: keep.isNotEmpty
+            ? NavigationTaskPhase.ready
+            : NavigationTaskPhase.error,
+        routerReady: keep.isNotEmpty,
+        routes: keep,
+        errorMessage: keep.isEmpty ? 'Не удалось построить маршрут.' : null,
+        clearError: keep.isNotEmpty,
       );
+      ActiveRouteSession.instance.note('ROUTE_UPDATE_FAILED');
       setState(() {
         _navTask = failed;
         _invalidateYandexMapObjectsCache();
@@ -4482,6 +4529,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _navRouteArmedIndex = null;
       _navRouteArmedAt = null;
       _navCameraDetached = false;
+      _mapCameraDetached = false;
       _navDialogExpanded = true;
       // Сразу включаем chase-cam до animate — иначе fit/idle срывает follow.
       if (context.read<MapProviderSettings>().show3d) {
@@ -4491,8 +4539,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     });
     final confirmed = _navTask;
     if (confirmed != null) {
+      ActiveRouteSession.instance.adoptTask(confirmed, confirmed: true);
+      unawaited(_persistNavTask(confirmed));
       unawaited(_rememberDestinationFromTask(confirmed));
     }
+    // Камера начинает подлёт к стрелке сразу, не дожидаясь конца озвучки.
+    _pumpNav();
     final selected = _navTask?.selectedRoute;
     if (selected != null) {
       await _speakNav(
@@ -4581,7 +4633,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       });
     }
     _syncPhoneFixWant();
-    if (_usesYandex3d(settings)) {
+    if (_usesYandex3d(settings) || _yandexNavFollowActive) {
       await _updateYandexDriveCamera(animate: true);
       return;
     }
@@ -4656,10 +4708,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _routingService?.cancelPending();
     final prefs = await SharedPreferences.getInstance();
     await NavigationTaskStore.clear(prefs);
+    ActiveRouteSession.instance.clear();
+    await ActiveRouteSession.instance.persist(prefs);
     if (!mounted) return;
     RouteTrafficColors.resetProgress();
     _navMotion.clear();
-    _lastNavMotionTrimCell = -1;
+    _navRibbonCache = null;
+    _navRibbonPlan = null;
     _navRemainingDistanceM = null;
     _navRemainingEtaS = null;
     _navEtaUiBucket = -1;
@@ -4675,6 +4730,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _invalidateYandexMapObjectsCache();
     });
     _syncPhoneFixWant();
+    // Стрелка плавно возвращается в иконку машины; камеру ведения отпускаем.
+    _navCam.release();
+    _syncNavArrowMode();
+    _pumpNav();
   }
 
   Future<void> _cyclePositionMode() async {
@@ -4770,13 +4829,22 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _phoneRecordUiTimer?.cancel();
     _saveMapStateDebounce?.cancel();
     _navFixUiTimer?.cancel();
-    _navUiTrailingTimer?.cancel();
+    final navFrame = _navFrameId;
+    if (navFrame != null) {
+      SchedulerBinding.instance.cancelFrameCallbackWithId(navFrame);
+      _navFrameId = null;
+    }
     _navMotion.removeListener(_onNavMotionTick);
     _navMotion.dispose();
+    _markerMorph.removeListener(_onMarkerMorphTick);
+    _markerMorph.dispose();
+    _navLayerTick.dispose();
     _cameraBridge.clear();
     PhoneRouteRecorder.instance.removeListener(_onPhoneRouteRecorderUpdate);
+    PhoneRouteRecorder.instance.liveFix.removeListener(_onRecorderLiveFix);
     PhoneFixSource.instance.removeListener(_onNavigationFix);
-    VehiclePositionSettings.instance.removeListener(_onNavigationFix);
+    VehiclePositionSettings.instance
+        .removeListener(_onPositionSettingsChanged);
     PhoneFixSource.instance.setWanted(false);
     SavedRouteMapPreview.instance.removeListener(_onSavedRouteMapPreviewUpdate);
     NowPlayingMediaService.instance.removeListener(_onNowPlayingChanged);
@@ -5762,10 +5830,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final point = _trackReplayLerp(_trackReplaySeg, _trackReplaySegT);
     _syncTrackReplayProgressFromSeg();
 
+    // Маркер replay — в слое ведения; неподвижные объекты не пересобираем.
     setState(() {
       _trackReplayPoint = point;
     });
-    _invalidateYandexMapObjectsCache();
 
     final lastCam = _trackReplayLastCameraFollow;
     if (lastCam == null || now.difference(lastCam).inMilliseconds >= 900) {
@@ -8191,8 +8259,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         _syncPhoneFixWant();
         // Яндекс: тот же PlatformView — только плавный tilt, без сброса GPS/маршрута.
         if (onYandex) {
-          unawaited(_animateYandexTiltMode(enter3d: next));
+          if (_yandexNavFollowActive) {
+            // Ведение само плавно меняет наклон, курс и зум вокруг стрелки.
+            _requestNavFrame();
+          } else {
+            unawaited(_animateYandexTiltMode(enter3d: next));
+          }
         }
+        _syncNavArrowMode();
       },
       child: Text(
         '3D',
@@ -8483,6 +8557,25 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         final fabBottom = _mapFabBottom(context);
         // Высота пилюли композера (sys inset уже в fabBottom).
         const composerReserve = 64.0;
+        // Экран пересобрался — неподвижный слой карты сверяем один раз;
+        // кадры ведения между сборками его не трогают.
+        _yxStaticCheck = true;
+        _mapViewSize = constraints.biggest;
+        // Стрелка ведения стоит над нижними панелями: в 3D — в нижней трети,
+        // в 2D — чуть ниже середины свободной части карты.
+        _navAnchorPx = NavFollowCamera.anchorBelowCenter(
+          viewHeight: constraints.maxHeight,
+          bottomChrome: fabBottom +
+              composerReserve +
+              _navInfoReserveHeight(constraints.maxHeight),
+          fromBottomFraction: mapSettings.show3d ? 0.27 : 0.45,
+        );
+        _syncNavArrowMode(mapSettings);
+        if (currentMapProvider != AppConstants.mapProviderYandex ||
+            _usesLibre3d(mapSettings)) {
+          // Яндекс-карта не на экране: её следующий показ — с чистого листа.
+          _yxMapKey = null;
+        }
         final mapFabReserve = fabBottom +
             composerReserve +
             (_mapToolsExpanded ? _mapFabColumnHeight + _kMapPlacesPanelGap : 8);
@@ -8568,55 +8661,19 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       onLeave: () => mapSettings.setShow3d(false),
                     )
                   : currentMapProvider == AppConstants.mapProviderYandex
-                  ? ym.YandexMap(
-                      key: ValueKey(
-                        'yandex_map_${widget.car.id}_'
-                        'i${(_mapkitIconsReady && _mapkitCarIcon != null) ? 1 : 0}',
+                  ? Listener(
+                      // Касание видно сразу (жесты уходят в MapKit как раньше):
+                      // ведение отпускает камеру до первого кадра pan.
+                      onPointerDown: _onMapPointerDown,
+                      onPointerMove: _onMapPointerMove,
+                      onPointerUp: _onMapPointerEnd,
+                      onPointerCancel: _onMapPointerEnd,
+                      // Карта перестраивается по тику слоя ведения, а не
+                      // вместе с экраном: стрелка и лента идут без setState.
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: _navLayerTick,
+                        builder: (_, _, _) => _yandexMapForTick(),
                       ),
-                      // PlatformView: pan должен идти в MapKit, не в parent Listener.
-                      gestureRecognizers: _kYandexMapGestureRecognizers,
-                      scrollGesturesEnabled: true,
-                      zoomGesturesEnabled: true,
-                      rotateGesturesEnabled: true,
-                      tiltGesturesEnabled: true,
-                      onMapCreated: (c) async {
-                        _flutterMapReady = false;
-                        _yandexController = c;
-                        await _applyYandexCameraFromState();
-                      },
-                      onUserLocationAdded: _onYandexUserLocationAdded,
-                      onMapTap: (ym.Point point) {
-                        final i = _nearestAltRouteIndex(
-                          point.latitude,
-                          point.longitude,
-                        );
-                        if (i != null) {
-                          unawaited(_onAltRoutePolylineTap(i));
-                        }
-                      },
-                      onMapLongTap: (ym.Point point) {
-                        _onMapLongPressAt(
-                          point.latitude,
-                          point.longitude,
-                        );
-                      },
-                      onCameraPositionChanged:
-                          (
-                            ym.CameraPosition position,
-                            ym.CameraUpdateReason reason,
-                            bool finished,
-                          ) {
-                            if (!finished) return;
-                            _lastMapCenter = latlng.LatLng(
-                              position.target.latitude,
-                              position.target.longitude,
-                            );
-                            if (reason == ym.CameraUpdateReason.gestures) {
-                              _markMapCameraDetachedByUser();
-                            }
-                            _scheduleSaveMapState();
-                          },
-                      mapObjects: _yandexMapObjectsForWidget(),
                     )
                   : FlutterMap(
                       mapController: _mapController,
@@ -8669,12 +8726,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                                   segments: const [14.0, 10.0],
                                 ),
                               ),
-                            if (_phoneRecordMapPoints().length >= 2)
-                              Polyline(
-                                points: _phoneRecordMapPoints(),
-                                color: _kPhoneRecordTrackColor,
-                                strokeWidth: 5,
-                              ),
                             if (_savedRoutePreviewMapPoints().length >= 2)
                               Polyline(
                                 points: _savedRoutePreviewMapPoints(),
@@ -8684,8 +8735,23 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                             ..._backendNavFlutterPolylines(),
                           ],
                         ),
+                        // Подвижное (запись, остаток маршрута) — отдельным
+                        // слоем по тику: остальные линии не перерисовываются.
+                        ValueListenableBuilder<int>(
+                          valueListenable: _navLayerTick,
+                          builder: (_, _, _) =>
+                              PolylineLayer(polylines: _navFlutterPolylines()),
+                        ),
                         MarkerLayer(
                           markers: _buildFlutterMapMarkers(constraints.maxWidth),
+                        ),
+                        ValueListenableBuilder<int>(
+                          valueListenable: _navLayerTick,
+                          builder: (_, _, _) => MarkerLayer(
+                            markers: _buildFlutterMapVehicleMarkers(
+                              constraints.maxWidth,
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -9974,42 +10040,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         ),
       );
     }
-    final selected = task.selectedRoute;
-    if (selected != null && selected.geometry.length >= 2) {
-      final segments = _navColoredSegments(selected);
-      final casingPts = <latlng.LatLng>[];
-      for (final seg in segments) {
-        for (final p in seg.points) {
-          final pt = latlng.LatLng(p.lat, p.lon);
-          if (casingPts.isEmpty ||
-              (casingPts.last.latitude - pt.latitude).abs() > 1e-9 ||
-              (casingPts.last.longitude - pt.longitude).abs() > 1e-9) {
-            casingPts.add(pt);
-          }
-        }
-      }
-      if (casingPts.length >= 2) {
-        out.add(
-          Polyline(
-            points: casingPts,
-            color: RouteTrafficColors.casing,
-            strokeWidth: _kNavRouteSelectedWidth + _kNavRouteCasingExtra,
-          ),
-        );
-      }
-      for (final seg in segments) {
-        if (seg.points.length < 2) continue;
-        out.add(
-          Polyline(
-            points: [
-              for (final p in seg.points) latlng.LatLng(p.lat, p.lon),
-            ],
-            color: seg.color,
-            strokeWidth: _kNavRouteSelectedWidth,
-          ),
-        );
-      }
-    }
+    // Выбранный маршрут — в подвижном слое (_navFlutterPolylines).
     return out;
   }
 
@@ -10085,7 +10116,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     return out;
   }
 
-  List<Marker> _buildFlutterMapMarkers(double maxWidth) {
+  /// Подвижные метки (машина/стрелка/«я») — отдельный слой по тику ведения.
+  List<Marker> _buildFlutterMapVehicleMarkers(double maxWidth) {
     final layout = BoxConstraints(maxWidth: maxWidth);
     final markers = <Marker>[];
 
@@ -10123,10 +10155,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 : null,
             child: colocated
                 ? _buildFlutterMapCarMarkerChild(layout)
-                : Icon(
-                    Icons.navigation_rounded,
-                    color: Theme.of(context).colorScheme.primary,
-                    size: 36,
+                : Transform.rotate(
+                    // Стрелка смотрит по курсу движения.
+                    angle: _navMotion.bearingDeg * math.pi / 180.0,
+                    child: Icon(
+                      Icons.navigation_rounded,
+                      color: Theme.of(context).colorScheme.primary,
+                      size: 36,
+                    ),
                   ),
           ),
         ),
@@ -10169,6 +10205,29 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       );
     }
 
+    final me = _navTask != null ? null : _myLocationPoint;
+    if (me != null) {
+      markers.add(
+        Marker(
+          key: const ValueKey('my_location'),
+          point: me,
+          alignment: Alignment.topCenter,
+          width: 180,
+          height: 72,
+          child: GestureDetector(
+            onTap: () => unawaited(_onMyLocationMarkerTap()),
+            child: _buildFlutterMapMyLocationMarkerChild(layout),
+          ),
+        ),
+      );
+    }
+    return markers;
+  }
+
+  List<Marker> _buildFlutterMapMarkers(double maxWidth) {
+    final markers = <Marker>[];
+    final replay = _trackReplayActive ? _trackReplayPoint : null;
+
     if (replay == null) {
       for (final entry in _overlayCarPoints.entries) {
         if (entry.key == widget.car.id) continue;
@@ -10188,23 +10247,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           ),
         );
       }
-    }
-
-    final me = _navTask != null ? null : _myLocationPoint;
-    if (me != null) {
-      markers.add(
-        Marker(
-          key: const ValueKey('my_location'),
-          point: me,
-          alignment: Alignment.topCenter,
-          width: 180,
-          height: 72,
-          child: GestureDetector(
-            onTap: () => unawaited(_onMyLocationMarkerTap()),
-            child: _buildFlutterMapMyLocationMarkerChild(layout),
-          ),
-        ),
-      );
     }
 
     final parkCase = _parkCase;

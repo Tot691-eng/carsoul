@@ -21,7 +21,6 @@ class NavigationMotion extends ChangeNotifier {
   double _routeLen = 0;
 
   double _displayM = 0;
-  double _targetM = 0;
   double _speedMps = 0;
   double _bearing = 0;
   DateTime? _lastGpsAt;
@@ -42,8 +41,48 @@ class NavigationMotion extends ChangeNotifier {
   GeoFix? _rawGpsFix;
   int? _frameCallbackId;
 
+  /// Оценка «где машина сейчас»: match последнего фикса + пробег после него.
+  double _predM = 0;
+  double _predV = 0;
+  double _accel = 0;
+  double _lastMatchM = 0;
+
+  /// Скорость самого визуала (догоняет [_predM] без рывков).
+  double _dispSpeed = 0;
+
+  /// Секунды (по кадрам) с последнего фикса — не зависит от часов телефона.
+  double _sinceGpsS = 0;
+  bool _settled = true;
+
+  /// Курс камеры: сглажен сильнее стрелки и смотрит дальше по ленте.
+  double _camBearing = 0;
+
+  /// Смещение визуала от ленты, м (сход с маршрута / плавный возврат).
+  double _offN = 0;
+  double _offE = 0;
+  bool _free = false;
+  double _freeLat = 0;
+  double _freeLon = 0;
+  double _freeVN = 0;
+  double _freeVE = 0;
+
+  /// Поза до смены маршрута — чтобы стрелка не прыгала при перестроении.
+  ({double lat, double lon})? _carry;
+
+  /// Без фикса дольше — считаем GPS потерянным и плавно тормозим визуал.
+  static const double staleSeconds = 3.0;
+
   /// Визуальная поза на ленте (не сырой GPS).
   GeoFix? get displayFix => _displayFix;
+
+  /// Курс для камеры ведения (градусы, 0 — север).
+  double get cameraBearingDeg => _camBearing;
+
+  /// Курс стрелки (градусы, 0 — север).
+  double get bearingDeg => _bearing;
+
+  /// Оценка текущей скорости машины, м/с.
+  double get speedMps => _offRoute ? _speedMps : _predV;
 
   /// Последний фактический GPS — для отклонения / reroute, не для маркера.
   GeoFix? get rawGpsFix => _rawGpsFix;
@@ -63,36 +102,61 @@ class NavigationMotion extends ChangeNotifier {
     return (_displayM / _routeLen).clamp(0.0, 1.0);
   }
 
-  void setRoute(List<({double lat, double lon})> geometry) {
+  /// [resumeProgressM] — восстановить прогресс после recreate/кэша
+  /// (не начинать ленту с нуля и не показывать пройденный хвост).
+  void setRoute(
+    List<({double lat, double lon})> geometry, {
+    double? resumeProgressM,
+  }) {
+    final prev = _displayFix;
+    _carry = (_hasPose && prev != null) ? (lat: prev.lat, lon: prev.lon) : null;
     _route = List.of(geometry);
     _rebuildCum();
-    _displayM = 0;
-    _targetM = 0;
-    _speedMps = 0;
-    _offRoute = false;
-    _hasPose = false;
-    _displayFix = null;
-    _rawGpsFix = null;
-    _trimCell = -1;
-    _lastGpsAt = null;
+    _resetKinematics();
+    if (resumeProgressM != null &&
+        resumeProgressM.isFinite &&
+        resumeProgressM > 0 &&
+        _routeLen > 1) {
+      final m = resumeProgressM.clamp(0.0, _routeLen);
+      _displayM = m;
+      _predM = m;
+      _lastMatchM = m;
+      _hasPose = true;
+      _publishPose(at: DateTime.now().toUtc());
+      return;
+    }
     notifyListeners();
   }
 
   void clear() {
     stop();
+    _carry = null;
     _route = const [];
     _cum = const [];
     _routeLen = 0;
+    _resetKinematics();
+    notifyListeners();
+  }
+
+  void _resetKinematics() {
     _displayM = 0;
-    _targetM = 0;
     _speedMps = 0;
+    _predM = 0;
+    _predV = 0;
+    _accel = 0;
+    _lastMatchM = 0;
+    _dispSpeed = 0;
+    _sinceGpsS = 0;
+    _settled = true;
+    _offN = 0;
+    _offE = 0;
+    _free = false;
     _offRoute = false;
     _hasPose = false;
     _displayFix = null;
     _rawGpsFix = null;
     _trimCell = -1;
     _lastGpsAt = null;
-    notifyListeners();
   }
 
   void start() {
@@ -119,18 +183,25 @@ class NavigationMotion extends ChangeNotifier {
     if (!_running) return;
     if (_frameCallbackId != null) return;
     PowerDiagnostics.noteMotionWake();
+    // Новая серия кадров: пауза простоя не должна попасть в dt.
+    _lastFrame = Duration.zero;
     _scheduleFrame();
   }
 
-  bool get _needsAnimation {
-    if (!_running || !_hasPose) return false;
-    if (_targetM > _displayM + 0.05) return true;
-    if (_speedMps > 0.25 && !_offRoute) return true;
-    return false;
-  }
+  bool get _needsAnimation => _running && _hasPose && !_settled;
 
   /// Сырой GPS телефона (единственный вход координат при активной навигации).
   void onPhoneGps(GeoFix phone) {
+    // Тот же фикс повторно (таймер записи, смена настроек) — не новый замер:
+    // иначе сбросилось бы счисление пути между фиксами.
+    final prevRaw = _rawGpsFix;
+    if (_hasPose &&
+        prevRaw != null &&
+        !phone.at.isAfter(prevRaw.at) &&
+        phone.lat == prevRaw.lat &&
+        phone.lon == prevRaw.lon) {
+      return;
+    }
     _rawGpsFix = phone;
     if (_route.length < 2) {
       // Без маршрута визуал = GPS (интерполировать некуда).
@@ -143,10 +214,10 @@ class NavigationMotion extends ChangeNotifier {
       return;
     }
 
-    final gpsSpeed0 = (phone.speedMps ?? 0).clamp(0.0, 55.0);
+    final gpsSpeed = (phone.speedMps ?? 0).clamp(0.0, 55.0);
     // Курс GPS надёжен только на ходу — иначе не фильтруем сегменты.
     final courseForMatch =
-        (phone.courseDeg != null && gpsSpeed0 >= 1.0) ? phone.courseDeg : null;
+        (phone.courseDeg != null && gpsSpeed >= 1.0) ? phone.courseDeg : null;
     final match = _match(
       lat: phone.lat,
       lon: phone.lon,
@@ -155,47 +226,162 @@ class NavigationMotion extends ChangeNotifier {
     );
     final prevGpsAt = _lastGpsAt;
     _lastGpsAt = phone.at;
-    final gpsSpeed = gpsSpeed0;
+    _sinceGpsS = 0;
+    _settled = false;
 
     if (!match.ok) {
       _offRoute = true;
-      // Не прыгаем к сырой точке — держим last on-route display.
-      if (gpsSpeed < 0.6) _speedMps = 0;
-      notifyListeners();
+      _speedMps = gpsSpeed < 0.6 ? 0 : gpsSpeed;
+      _predV = 0;
+      _accel = 0;
+      _dispSpeed = 0;
+      _enterFree(phone, gpsSpeed);
+      if (!_hasPose) {
+        // Первая поза вне ленты: стрелка там, где телефон, лента целая.
+        _snapFreeOffset();
+        _bearing = courseForMatch ?? _chordBearing(0, 8);
+        _camBearing = _bearing;
+        _publishPose(at: phone.at);
+      } else {
+        notifyListeners();
+      }
+      if (_needsAnimation) _wakeFrames();
       return;
     }
 
+    final wasOff = _offRoute;
     _offRoute = false;
+    _free = false;
+
+    final dt = prevGpsAt == null
+        ? 0.0
+        : phone.at.difference(prevGpsAt).inMicroseconds / 1e6;
+    var v = gpsSpeed;
+    if (_hasPose && !wasOff && dt > 0.15 && dt < 8) {
+      // Доплер точнее; разность match'ей — подстраховка, когда скорости нет.
+      final along = ((match.progressM - _lastMatchM) / dt).clamp(0.0, 55.0);
+      v = phone.speedMps == null ? along : gpsSpeed * 0.75 + along * 0.25;
+      final a = ((v - _speedMps) / dt).clamp(-5.0, 3.5);
+      _accel = _accel * 0.4 + a * 0.6;
+    } else {
+      _accel = 0;
+    }
+    _lastMatchM = match.progressM;
+
+    if (!_hasPose || wasOff) {
+      // Старт или возврат на ленту: визуал остаётся на месте,
+      // смещение от ленты плавно гаснет кадрами — без прыжка.
+      final from = _hasPose ? _displayFix : null;
+      final keep = from != null ? (lat: from.lat, lon: from.lon) : _carry;
+      _carry = null;
+      _displayM = match.progressM;
+      _predM = _displayM;
+      _speedMps = v;
+      _predV = v;
+      _dispSpeed = v;
+      _offN = 0;
+      _offE = 0;
+      if (keep != null) _setOffsetFrom(keep.lat, keep.lon, maxMeters: 150);
+      if (!_hasPose) {
+        _bearing = _chordBearing(_displayM, 8);
+        _camBearing = _chordBearing(_displayM, 45);
+      }
+      _publishPose(at: phone.at);
+      if (_needsAnimation) _wakeFrames();
+      return;
+    }
+
     // Монотонный прогресс: не откатываем цель назад из‑за шума GPS.
     final floor = (_displayM - 6).clamp(0.0, _routeLen);
-    _targetM = math.max(floor, match.progressM);
-
-    // Остановка / дрейф: не разгоняем display.
-    if (gpsSpeed < 0.45 && (_targetM - _displayM).abs() < 4) {
+    final target = math.max(floor, match.progressM);
+    if (gpsSpeed < 0.45 && (target - _displayM).abs() < 4) {
+      // Стоянка / дрейф: визуал не ползёт за шумом.
       _speedMps = 0;
-      _targetM = math.max(_displayM, math.min(_targetM, _displayM + 1.5));
+      _accel = 0;
+      _predV = 0;
+      _predM = _displayM;
     } else {
-      final dt = prevGpsAt == null
-          ? 0.0
-          : phone.at.difference(prevGpsAt).inMilliseconds / 1000.0;
-      final gap = (_targetM - _displayM).clamp(0.0, 80.0);
-      if (dt > 0.15 && dt < 8) {
-        final along = (gap / dt).clamp(0.0, 45.0);
-        _speedMps = (gpsSpeed * 0.6 + along * 0.4).clamp(0.0, 50.0);
-      } else {
-        _speedMps = gpsSpeed;
-      }
+      _speedMps = v;
+      _predV = v;
+      // Фикс приходит с задержкой — чуть упреждаем по скорости.
+      final meas = math.min(target + v * _fixLatencyS, _routeLen);
+      // Скорость (доплер) точнее координаты: фикс правит прогноз наполовину,
+      // иначе шум GPS вдоль дороги дёргал бы скорость стрелки.
+      final gap = meas - _predM;
+      _predM = gap.abs() > 25 ? meas : _predM + gap * 0.5;
     }
+    notifyListeners();
+    if (_needsAnimation) _wakeFrames();
+  }
 
-    if (!_hasPose) {
-      _displayM = _targetM;
-      _publishPose(at: phone.at, snapBearing: match.bearingDeg);
-    } else {
-      // Heading с ленты приоритетнее шумного GPS course.
-      _bearing = _blendBearing(_bearing, match.bearingDeg, 0.28);
-      notifyListeners();
-      if (_needsAnimation) _wakeFrames();
+  /// Типичная задержка фикса телефона (приём + фильтр), с.
+  static const double _fixLatencyS = 0.15;
+  static const double _metersPerDeg = 111320.0;
+
+  /// Свободная поза вне ленты; дальний «телепорт» не принимаем.
+  void _enterFree(GeoFix phone, double speed) {
+    final cur = _displayFix;
+    if (_hasPose &&
+        cur != null &&
+        _haversineM(cur.lat, cur.lon, phone.lat, phone.lon) > 300) {
+      _free = false;
+      return;
     }
+    _free = true;
+    _freeLat = phone.lat;
+    _freeLon = phone.lon;
+    final c = phone.courseDeg;
+    if (speed >= 1.0 && c != null) {
+      final rad = c * math.pi / 180.0;
+      _freeVN = speed * math.cos(rad);
+      _freeVE = speed * math.sin(rad);
+    } else {
+      _freeVN = 0;
+      _freeVE = 0;
+    }
+  }
+
+  ({double n, double e}) _freeTarget() {
+    final p = _pointAt(_displayM);
+    final cosLat = math.cos(p.lat * math.pi / 180.0).clamp(0.2, 1.0);
+    final ext = math.min(_sinceGpsS, 1.5);
+    return (
+      n: (_freeLat - p.lat) * _metersPerDeg + _freeVN * ext,
+      e: (_freeLon - p.lon) * _metersPerDeg * cosLat + _freeVE * ext,
+    );
+  }
+
+  void _snapFreeOffset() {
+    if (!_free) return;
+    final t = _freeTarget();
+    _offN = t.n;
+    _offE = t.e;
+  }
+
+  /// Смещение так, чтобы визуал остался в ([lat], [lon]) при новой позе ленты.
+  void _setOffsetFrom(double lat, double lon, {required double maxMeters}) {
+    final p = _pointAt(_displayM);
+    final cosLat = math.cos(p.lat * math.pi / 180.0).clamp(0.2, 1.0);
+    final n = (lat - p.lat) * _metersPerDeg;
+    final e = (lon - p.lon) * _metersPerDeg * cosLat;
+    if (n * n + e * e > maxMeters * maxMeters) return;
+    _offN = n;
+    _offE = e;
+  }
+
+  /// Курс хорды ленты от [m] на [look] метров вперёд (у финиша — назад).
+  double _chordBearing(double m, double look) {
+    if (_route.length < 2 || _routeLen <= 0) return _bearing;
+    var a = m.clamp(0.0, _routeLen);
+    var b = a + look;
+    if (b > _routeLen) {
+      b = _routeLen;
+      a = math.max(0.0, b - look);
+    }
+    if (b - a < 0.5) return _bearing;
+    final pa = _pointAt(a);
+    final pb = _pointAt(b);
+    return DriveCamera.bearingDeg(pa.lat, pa.lon, pb.lat, pb.lon);
   }
 
   void _scheduleFrame() {
@@ -216,73 +402,141 @@ class NavigationMotion extends ChangeNotifier {
   }
 
   void _onFrame(Duration elapsed) {
-    if (!_hasPose && _displayFix == null) {
+    if (!_hasPose) {
       _lastFrame = elapsed;
       return;
     }
-    final dtMs = _lastFrame == Duration.zero
-        ? 16
-        : (elapsed - _lastFrame).inMilliseconds;
+    final dtUs = _lastFrame == Duration.zero
+        ? 16000
+        : (elapsed - _lastFrame).inMicroseconds;
     _lastFrame = elapsed;
-    if (dtMs <= 0 || dtMs > 250) return;
-    final dt = dtMs / 1000.0;
-
-    final gpsAt = _lastGpsAt;
-    final stale = gpsAt == null ||
-        DateTime.now().toUtc().difference(gpsAt) > const Duration(seconds: 4);
-
-    if (stale && _speedMps < 0.8) {
-      _speedMps = 0;
+    if (dtUs <= 0) return;
+    if (dtUs > 250000) {
+      // Фриз/пауза: не прыгаем на весь пропущенный интервал.
+      _sinceGpsS += 0.25;
       return;
     }
+    final dt = dtUs / 1e6;
+    _sinceGpsS += dt;
+    final stale = _sinceGpsS > staleSeconds;
+    var changed = false;
 
-    // Догоняем цель на ленте + лёгкий dead-reckoning (не телепорт).
-    // Catch-up ~0.45–0.7 с: меньше отставания от фактического GPS, без телепорта.
-    var next = _displayM;
-    if (_targetM > _displayM + 0.02) {
-      final gap = _targetM - _displayM;
-      final base = math.max(_speedMps, 1.4);
-      final catchUp = (gap / 0.55).clamp(base * 0.7, base * 2.1);
-      next += catchUp * dt;
-      if (next > _targetM) next = _targetM;
-    } else if (!stale && _speedMps > 0.35 && !_offRoute) {
-      // Между GPS — ползём вдоль ленты с текущей скоростью (короткий lead).
-      final lead = (_targetM + _speedMps * 0.22) - _displayM;
-      if (lead > 0) {
-        next += math.min(_speedMps * dt, lead);
+    if (_route.length >= 2 && !_offRoute) {
+      // Счисление пути между фиксами: машина едет с оценённой скоростью,
+      // визуал мягко сводит ошибку к нулю — без «догнал и встал».
+      if (stale) {
+        _predV = math.max(0.0, _predV - 2.0 * dt);
+      } else if (_sinceGpsS <= 1.2 && _accel != 0) {
+        _predV = (_predV + _accel * dt).clamp(0.0, 60.0);
+      }
+      _predM = math.min(_predM + _predV * dt, _routeLen);
+      final err = _predM - _displayM;
+      if (err > 150) {
+        // GPS вернулся далеко впереди (тоннель) — ехать туда нечестно.
+        _displayM = _predM;
+        _dispSpeed = _predV;
+        changed = true;
+      } else {
+        var want = _predV + err / 0.8;
+        final cap = _predV * 2 + 6;
+        if (want > cap) want = cap;
+        if (want < 0) want = 0;
+        if (_predV < 0.3 && err.abs() < 0.3) want = 0;
+        // Ускорение визуала ограничено; чем больше отставание, тем резче.
+        final aMax = (4.0 + err.abs() * 0.8) * dt;
+        _dispSpeed += (want - _dispSpeed).clamp(-aMax * 1.5, aMax);
+        if (want == 0 && _dispSpeed < 0.03) _dispSpeed = 0;
+        if (_dispSpeed > 0) {
+          final next = math.min(_displayM + _dispSpeed * dt, _routeLen);
+          if (next > _displayM) {
+            _displayM = next;
+            changed = true;
+          }
+        }
+      }
+    } else {
+      _dispSpeed = 0;
+    }
+
+    // Смещение от ленты: вне маршрута тянемся к GPS, на маршруте — к нулю.
+    if (_free || !_offRoute) {
+      var tgtN = 0.0;
+      var tgtE = 0.0;
+      if (_free) {
+        final t = _freeTarget();
+        tgtN = t.n;
+        tgtE = t.e;
+      }
+      final dN = tgtN - _offN;
+      final dE = tgtE - _offE;
+      if (dN.abs() + dE.abs() > 0.03) {
+        final k = 1 - math.exp(-dt / (_free ? 0.35 : 0.3));
+        _offN += dN * k;
+        _offE += dE * k;
+        changed = true;
+      } else if (dN != 0 || dE != 0) {
+        _offN = tgtN;
+        _offE = tgtE;
+        changed = true;
       }
     }
 
-    if (stale) {
-      // Без свежего GPS не уезжаем далеко вперёд от цели.
-      next = math.min(next, _targetM + 1.0);
-      _speedMps = math.max(0, _speedMps - 3.0 * dt);
+    // Курс: стрелка — короткая хорда ленты, камера — дальняя и плавнее.
+    var markerTo = _bearing;
+    var camTo = _camBearing;
+    if (_free) {
+      // Вне ленты — по GPS; на малой скорости курс шумит, не крутим.
+      if (_freeVN * _freeVN + _freeVE * _freeVE >= 2.25) {
+        markerTo =
+            (math.atan2(_freeVE, _freeVN) * 180.0 / math.pi + 360.0) % 360.0;
+        camTo = markerTo;
+      }
+    } else if (!_offRoute && _route.length >= 2) {
+      final v = math.min(_predV, 30.0);
+      markerTo = _chordBearing(_displayM, 5.0 + v * 0.3);
+      camTo = _chordBearing(_displayM, 35.0 + v * 2.0);
+    }
+    final db = _bearingDelta(_bearing, markerTo);
+    if (db.abs() > 0.05) {
+      _bearing = (_bearing + db * (1 - math.exp(-dt / 0.14)) + 360.0) % 360.0;
+      changed = true;
+    }
+    final dc = _bearingDelta(_camBearing, camTo);
+    if (dc.abs() > 0.05) {
+      _camBearing =
+          (_camBearing + dc * (1 - math.exp(-dt / 0.55)) + 360.0) % 360.0;
+      changed = true;
     }
 
-    next = next.clamp(0.0, _routeLen);
-    if ((next - _displayM).abs() < 0.015 && _speedMps < 0.12) return;
-
-    _displayM = next;
-    final along = _pointAt(_displayM);
-    _bearing = _blendBearing(_bearing, along.bearing, 0.18);
-    _publishPose(at: DateTime.now().toUtc(), snapBearing: along.bearing);
+    if (!changed) {
+      // Анимировать нечего — кадры не крутим до следующего фикса.
+      _settled = _predV < 0.05 || _offRoute || _displayM >= _routeLen - 0.01;
+      return;
+    }
+    _settled = false;
+    _publishPose(at: DateTime.now().toUtc());
   }
 
-  void _publishPose({required DateTime at, required double snapBearing}) {
+  void _publishPose({required DateTime at}) {
     final p = _pointAt(_displayM);
-    _bearing = snapBearing;
+    var lat = p.lat;
+    var lon = p.lon;
+    if (_offN != 0 || _offE != 0) {
+      final cosLat = math.cos(lat * math.pi / 180.0).clamp(0.2, 1.0);
+      lat += _offN / _metersPerDeg;
+      lon += _offE / (_metersPerDeg * cosLat);
+    }
     _hasPose = true;
     _displayFix = GeoFix(
-      lat: p.lat,
-      lon: p.lon,
+      lat: lat,
+      lon: lon,
       at: at,
       source: PositionSourceKind.phone,
       accuracyM: 5,
-      speedMps: _speedMps,
+      speedMps: speedMps,
       courseDeg: _bearing,
     );
-    final cell = (_displayM / trimCellMeters).floor();
-    _trimCell = cell;
+    _trimCell = (_displayM / trimCellMeters).floor();
     notifyListeners();
   }
 
@@ -306,10 +560,7 @@ class NavigationMotion extends ChangeNotifier {
     final out = <({double lat, double lon})>[
       (lat: along.lat, lon: along.lon),
     ];
-    var i = 0;
-    while (i < _cum.length - 1 && _cum[i + 1] < _displayM) {
-      i++;
-    }
+    final i = _segAt(_displayM);
     for (var j = i + 1; j < _route.length; j++) {
       final p = _route[j];
       final prev = out.last;
@@ -330,7 +581,23 @@ class NavigationMotion extends ChangeNotifier {
     return DateTime.now().toUtc().difference(at) > const Duration(seconds: 4);
   }
 
-  bool get isPredicted => gpsStale && _speedMps >= 0.8 && !_offRoute;
+  bool get isPredicted => gpsStale && _predV >= 0.8 && !_offRoute;
+
+  /// Индекс сегмента, содержащего метр [m] (бинарный поиск по [_cum]).
+  int _segAt(double m) {
+    if (_cum.length < 2) return 0;
+    var lo = 0;
+    var hi = _cum.length - 2;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (_cum[mid + 1] < m) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
 
   void _rebuildCum() {
     if (_route.length < 2) {
@@ -362,10 +629,7 @@ class NavigationMotion extends ChangeNotifier {
       return (lat: p.lat, lon: p.lon, bearing: _bearing);
     }
     final m = meters.clamp(0.0, _routeLen);
-    var i = 0;
-    while (i < _cum.length - 1 && _cum[i + 1] < m) {
-      i++;
-    }
+    final i = _segAt(m);
     if (i >= _route.length - 1) {
       final a = _route[_route.length - 2];
       final b = _route.last;
@@ -399,10 +663,39 @@ class NavigationMotion extends ChangeNotifier {
 
     // Ищем вперёд от текущего прогресса (−30 м), не скачем назад по параллели.
     final searchFromM = (_displayM - 30).clamp(0.0, _routeLen);
-    var startIdx = 0;
-    while (startIdx < _cum.length - 1 && _cum[startIdx + 1] < searchFromM) {
-      startIdx++;
-    }
+    // Сначала окно рядом с позой: петля/параллельный участок дальше по
+    // маршруту не должен «перетянуть» стрелку вперёд.
+    final ahead = math.max(_predM, _displayM) +
+        math.max(150.0, _speedMps * 10 + 80);
+    final near = _matchRange(
+      lat: lat,
+      lon: lon,
+      courseDeg: courseDeg,
+      maxSnap: maxSnap,
+      fromM: searchFromM,
+      toM: ahead,
+    );
+    if (near.ok || ahead >= _routeLen) return near;
+    final far = _matchRange(
+      lat: lat,
+      lon: lon,
+      courseDeg: courseDeg,
+      maxSnap: maxSnap,
+      fromM: searchFromM,
+      toM: _routeLen,
+    );
+    return far.ok ? far : near;
+  }
+
+  ({bool ok, double progressM, double bearingDeg, double distM}) _matchRange({
+    required double lat,
+    required double lon,
+    required double? courseDeg,
+    required double maxSnap,
+    required double fromM,
+    required double toM,
+  }) {
+    final startIdx = _segAt(fromM);
 
     var bestDist = double.infinity;
     var bestProgress = _displayM;
@@ -410,9 +703,12 @@ class NavigationMotion extends ChangeNotifier {
     var bestAligned = false;
 
     for (var i = startIdx; i < _route.length - 1; i++) {
+      if (_cum[i] > toM) break;
       final a = _route[i];
       final b = _route[i + 1];
       final hit = _project(lat, lon, a.lat, a.lon, b.lat, b.lon);
+      // Заведомо далёкий сегмент — без тригонометрии курса.
+      if (hit.distM > maxSnap + 18 && hit.distM >= bestDist) continue;
       final routeBr = DriveCamera.bearingDeg(a.lat, a.lon, b.lat, b.lon);
       var aligned = true;
       if (courseDeg != null) {
@@ -496,10 +792,6 @@ class NavigationMotion extends ChangeNotifier {
     if (d > 180) d -= 360;
     if (d < -180) d += 360;
     return d;
-  }
-
-  static double _blendBearing(double from, double to, double t) {
-    return (from + _bearingDelta(from, to) * t.clamp(0.0, 1.0) + 360) % 360;
   }
 
   @override
