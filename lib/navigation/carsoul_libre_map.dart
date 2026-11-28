@@ -10,8 +10,11 @@ import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 import 'carsoul_map_style.dart';
 import 'drive_camera.dart';
 import 'map_camera_bridge.dart';
+import 'nav_arrow_painter.dart';
+import 'nav_follow_camera.dart';
 import 'navigation_motion.dart';
 import 'route_plan.dart';
+import 'route_ribbon.dart';
 import 'route_traffic_colors.dart';
 import 'vehicle_position.dart';
 
@@ -106,7 +109,21 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
   ml.Symbol? _arrow;
   ml.Symbol? _phone;
   final List<ml.Line> _trackLines = [];
-  final List<ml.Line> _navRibbonLines = [];
+
+  /// Лента маршрута кусками (индекс куска → линия): на кадр меняется только
+  /// «голова» под стрелкой, съеденные куски удаляются.
+  RouteRibbon? _ribbonDrawn;
+  final Map<int, ml.Line> _ribbonCasing = {};
+  final Map<int, ml.Line> _ribbonColor = {};
+
+  /// Камера ведения идёт за стрелкой каждый кадр motion.
+  bool _navFollowOn = false;
+  bool _navCamBusy = false;
+  NavCameraPose? _navBlendFrom;
+  DateTime? _navBlendAt;
+  int _pointers = 0;
+  Offset? _pointerStart;
+  DateTime? _lastPointerDownAt;
   bool _styleReady = false;
   bool _tilesFailed = false;
   bool _moving = false;
@@ -115,7 +132,9 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
   bool _markersAgain = false;
   bool _paintingTracks = false;
   bool _paintingNavRibbon = false;
-  bool _navRibbonAgain = false;
+  /// Пока идёт async updateLine — копим самый свежий прогресс/pin.
+  double? _pendingRibbonM;
+  RibbonPoint? _pendingRibbonPin;
   double _lastRibbonProgressM = -1;
   bool _followQueued = false;
   bool _followSnapQueued = false;
@@ -336,33 +355,232 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     _dispLon = fix.lon;
     _tgtLat = fix.lat;
     _tgtLon = fix.lon;
-    if (fix.courseDeg != null) {
-      _dispBearing = fix.courseDeg;
-      _tgtBearing = fix.courseDeg;
-      _bearing = fix.courseDeg!;
-    }
-    _requestMarkers(elapsed: _lastTick);
-    // Лента «съедается» на том же тике, что и стрелка.
+    final bearing = motion.bearingDeg;
+    _dispBearing = bearing;
+    _tgtBearing = bearing;
+    _bearing = bearing;
+    // Стрелка, лента и камера — от одной позы на каждом кадре motion:
+    // вызовы сами выстраиваются в очередь и не копятся.
+    unawaited(_markers());
     unawaited(_syncNavRibbonLive());
-    if (widget.follow &&
-        !_locallyDetached &&
-        !_moving &&
-        !_gestureActive &&
-        (_lastTick - _lastFollowPush) >= _followMinInterval) {
-      _lastFollowPush = _lastTick;
-      unawaited(_follow());
+    _followNavTick(motion, fix);
+  }
+
+  /// Камера ведения без анимаций «вдогонку»: поза считается на кадр.
+  void _followNavTick(NavigationMotion motion, GeoFix fix) {
+    final c = _controller;
+    if (c == null || !_styleReady || !widget.mapActive) return;
+    if (!widget.follow ||
+        _locallyDetached ||
+        _gestureActive ||
+        _moving ||
+        _pointers > 0) {
+      _navFollowOn = false;
+      return;
     }
+    if (_navCamBusy) return;
+    final cam = c.cameraPosition;
+    final bearing = widget.manualBearingDeg ?? motion.cameraBearingDeg;
+    // Зум и наклон — как выставил пользователь или последний «К машине».
+    final tilt = widget.manualTiltDeg ?? cam?.tilt ?? DriveCamera.tiltDeg;
+    final zoom = _userZoom ??
+        cam?.zoom ??
+        DriveCamera.zoomForKmh(motion.speedMps * 3.6);
+    final ahead = DriveCamera.aheadMeters(
+      zoom: zoom,
+      lat: fix.lat,
+      viewHeight: MediaQuery.sizeOf(context).height,
+    );
+    final look = DriveCamera.lookAhead(
+      lat: fix.lat,
+      lon: fix.lon,
+      bearingDeg: bearing,
+      meters: ahead,
+    );
+    var pose = NavCameraPose(
+      lat: look.lat,
+      lon: look.lon,
+      zoom: zoom,
+      azimuth: (bearing % 360 + 360) % 360,
+      tilt: tilt,
+    );
+    final now = DateTime.now();
+    if (!_navFollowOn) {
+      _navFollowOn = true;
+      // Перехват камеры (после подлёта, тапа) — доводим до стрелки без рывка.
+      _navBlendFrom = cam == null
+          ? null
+          : NavCameraPose(
+              lat: cam.target.latitude,
+              lon: cam.target.longitude,
+              zoom: cam.zoom,
+              azimuth: cam.bearing,
+              tilt: cam.tilt,
+            );
+      _navBlendAt = now;
+    }
+    final from = _navBlendFrom;
+    final since = _navBlendAt;
+    if (from != null && since != null) {
+      final u = now.difference(since).inMicroseconds / 450000.0;
+      if (u >= 1) {
+        _navBlendFrom = null;
+      } else {
+        pose = NavFollowCamera.blendPose(from, pose, u);
+      }
+    }
+    _expectedLook = ml.LatLng(pose.lat, pose.lon);
+    _navCamBusy = true;
+    c
+        .moveCamera(
+          ml.CameraUpdate.newCameraPosition(
+            ml.CameraPosition(
+              target: ml.LatLng(pose.lat, pose.lon),
+              zoom: pose.zoom,
+              bearing: pose.azimuth,
+              tilt: pose.tilt,
+            ),
+          ),
+        )
+        .then<void>((_) {}, onError: (Object _) {})
+        .whenComplete(() => _navCamBusy = false);
+  }
+
+  void _onPointerDown(PointerDownEvent e) {
+    final now = DateTime.now();
+    final last = _lastPointerDownAt;
+    _lastPointerDownAt = now;
+    _pointers++;
+    final doubleTap = last != null &&
+        now.difference(last) < const Duration(milliseconds: 350);
+    // Второй палец или двойной тап — это зум/поворот, не случайное касание.
+    if (_pointers > 1 || doubleTap) {
+      _pointerStart = null;
+      _userTookCamera();
+      return;
+    }
+    _pointerStart = e.position;
+  }
+
+  void _onPointerMove(PointerMoveEvent e) {
+    final start = _pointerStart;
+    if (start == null) return;
+    if ((e.position - start).distance > 10) {
+      _pointerStart = null;
+      _userTookCamera();
+    }
+  }
+
+  void _onPointerEnd(PointerEvent e) {
+    if (_pointers > 0) _pointers--;
+    if (_pointers == 0) _pointerStart = null;
+  }
+
+  /// Пользователь взялся за карту: ведение отпускает камеру сразу,
+  /// не дожидаясь, пока жест «перетянет» покадровое следование.
+  void _userTookCamera() {
+    if (widget.follow && !_locallyDetached) _detachFollow();
+  }
+
+  void _forgetNavRibbon() {
+    _ribbonDrawn = null;
+    _ribbonCasing.clear();
+    _ribbonColor.clear();
+    _lastRibbonProgressM = -1;
+    _pendingRibbonM = null;
+    _pendingRibbonPin = null;
   }
 
   Future<void> _clearNavRibbon() async {
     final c = _controller;
-    for (final line in _navRibbonLines) {
-      try {
-        if (c != null) await c.removeLine(line);
-      } catch (_) {}
+    final lines = [..._ribbonCasing.values, ..._ribbonColor.values];
+    _forgetNavRibbon();
+    if (c == null || lines.isEmpty) return;
+    try {
+      await c.removeLines(lines);
+    } catch (_) {}
+  }
+
+  static List<ml.LatLng> _ribbonLatLngs(List<RibbonPoint> pts) => [
+        for (final p in pts) ml.LatLng(p.lat, p.lon),
+      ];
+
+  static String _hexOf(Color color) {
+    final v = color.toARGB32() & 0xFFFFFF;
+    return '#${v.toRadixString(16).padLeft(6, '0')}';
+  }
+
+  /// Рисует куски ленты от прогресса [m]: сначала подложка, потом цвет.
+  Future<void> _addRibbonChunks(
+    ml.MapLibreMapController c,
+    RouteRibbon ribbon,
+    double m, {
+    RibbonPoint? pin,
+  }) async {
+    // Те же ширины, что были у 3D-ленты.
+    const casingW = 10.5;
+    const routeW = 7.5;
+    final options = <ml.LineOptions>[];
+    final slots = <(bool casing, int index)>[];
+    void collect(List<RouteRibbonChunk> chunks, {required bool casing}) {
+      final first = RouteRibbon.firstChunkAt(chunks, m);
+      for (var i = first; i < chunks.length; i++) {
+        final pts = i == first
+            ? ribbon.headPoints(chunks[i], m, pin: pin)
+            : chunks[i].points;
+        if (pts.length < 2) continue;
+        options.add(
+          ml.LineOptions(
+            geometry: _ribbonLatLngs(pts),
+            lineColor: _hexOf(
+              casing ? RouteTrafficColors.casing : chunks[i].color,
+            ),
+            lineWidth: casing ? casingW : routeW,
+            lineOpacity: 0.98,
+            lineJoin: 'bevel',
+            lineBlur: 1.15,
+          ),
+        );
+        slots.add((casing, i));
+      }
     }
-    _navRibbonLines.clear();
-    _lastRibbonProgressM = -1;
+
+    collect(ribbon.casingChunks, casing: true);
+    collect(ribbon.colorChunks, casing: false);
+    if (options.isEmpty) return;
+    final lines = await c.addLines(options);
+    for (var i = 0; i < lines.length && i < slots.length; i++) {
+      final slot = slots[i];
+      (slot.$1 ? _ribbonCasing : _ribbonColor)[slot.$2] = lines[i];
+    }
+  }
+
+  /// Убирает съеденные куски и подрезает «голову» под стрелку.
+  /// false — нужного куска уже нет (прогресс ушёл назад): перерисовать всё.
+  Future<bool> _eatRibbon(
+    ml.MapLibreMapController c,
+    RouteRibbon ribbon,
+    List<RouteRibbonChunk> chunks,
+    Map<int, ml.Line> lines,
+    double m, {
+    RibbonPoint? pin,
+  }) async {
+    final first = RouteRibbon.firstChunkAt(chunks, m);
+    final eaten = [
+      for (final e in lines.entries)
+        if (e.key < first) e.value,
+    ];
+    if (eaten.isNotEmpty) {
+      lines.removeWhere((i, _) => i < first);
+      await c.removeLines(eaten);
+    }
+    if (first >= chunks.length) return true;
+    final head = lines[first];
+    if (head == null) return false;
+    final pts = ribbon.headPoints(chunks[first], m, pin: pin);
+    if (pts.length < 2) return true;
+    await c.updateLine(head, ml.LineOptions(geometry: _ribbonLatLngs(pts)));
+    return true;
   }
 
   Future<void> _syncNavRibbonLive({bool force = false}) async {
@@ -373,116 +591,61 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
       await _clearNavRibbon();
       return;
     }
-    if (!motion.hasPose) return;
     final fix = motion.displayFix;
-    if (fix == null) return;
-    final progress = motion.progressMeters;
-    // Не чаще ~0.4 м — иначе flood updateLine.
-    if (!force &&
-        _lastRibbonProgressM >= 0 &&
-        (progress - _lastRibbonProgressM).abs() < 0.4 &&
-        _navRibbonLines.isNotEmpty) {
-      return;
-    }
-    if (_paintingNavRibbon) {
-      _navRibbonAgain = true;
-      return;
-    }
+    final m = motion.hasPose ? motion.progressMeters : 0.0;
+    final pin = fix == null ? null : (lat: fix.lat, lon: fix.lon);
+    // Не теряем кадры: пока идёт await updateLine — копим последний прогресс.
+    _pendingRibbonM = m;
+    _pendingRibbonPin = pin;
+    if (_paintingNavRibbon) return;
     _paintingNavRibbon = true;
     try {
-      do {
-        _navRibbonAgain = false;
-        // fraction motion + pin displayFix: лента без хвоста, старт у стрелки.
-        final segments = RouteTrafficColors.coloredSegments(
-          plan,
-          trimFraction: motion.progressFraction,
-          pinStartLat: fix.lat,
-          pinStartLon: fix.lon,
-          softBlends: true,
-          smoothIterations: 1,
-          blendSteps: 12,
-        );
-        final tracks = <CarsoulMapTrack>[];
-        final casingPts = <({double lat, double lon})>[];
-        for (final seg in segments) {
-          for (final p in seg.points) {
-            if (casingPts.isEmpty ||
-                (casingPts.last.lat - p.lat).abs() > 1e-9 ||
-                (casingPts.last.lon - p.lon).abs() > 1e-9) {
-              casingPts.add(p);
-            }
-          }
+      while (mounted && _pendingRibbonM != null) {
+        final applyM = _pendingRibbonM!;
+        final applyPin = _pendingRibbonPin;
+        _pendingRibbonM = null;
+        _pendingRibbonPin = null;
+        final ribbon = RouteRibbon.forPlan(plan);
+        if (!identical(ribbon, _ribbonDrawn)) {
+          await _clearNavRibbon();
+          if (ribbon.isEmpty) break;
+          await _addRibbonChunks(c, ribbon, applyM, pin: applyPin);
+          _ribbonDrawn = ribbon;
+          _lastRibbonProgressM = applyM;
+          continue;
         }
-        // Те же ширины, что у статического 3D-трека.
-        const casingW = 10.5;
-        const routeW = 7.5;
-        if (casingPts.length >= 2) {
-          tracks.add(
-            CarsoulMapTrack(
-              points: casingPts,
-              color: RouteTrafficColors.casing,
-              width: casingW,
-            ),
-          );
+        if (!force && (applyM - _lastRibbonProgressM).abs() < 0.01) continue;
+        final ok = await _eatRibbon(
+              c,
+              ribbon,
+              ribbon.casingChunks,
+              _ribbonCasing,
+              applyM,
+              pin: applyPin,
+            ) &&
+            await _eatRibbon(
+              c,
+              ribbon,
+              ribbon.colorChunks,
+              _ribbonColor,
+              applyM,
+              pin: applyPin,
+            );
+        if (ok) {
+          _lastRibbonProgressM = applyM;
+        } else {
+          await _clearNavRibbon();
+          _pendingRibbonM = applyM;
+          _pendingRibbonPin = applyPin;
         }
-        for (final seg in segments) {
-          if (seg.points.length < 2) continue;
-          tracks.add(
-            CarsoulMapTrack(
-              points: seg.points,
-              color: seg.color,
-              width: routeW,
-            ),
-          );
-        }
-        var updatedInPlace = false;
-        if (_navRibbonLines.length == tracks.length && tracks.isNotEmpty) {
-          updatedInPlace = true;
-          for (var i = 0; i < tracks.length; i++) {
-            try {
-              await c.updateLine(
-                _navRibbonLines[i],
-                ml.LineOptions(
-                  geometry: tracks[i]._latLngs,
-                  lineColor: tracks[i]._hex,
-                  lineWidth: tracks[i].width,
-                ),
-              );
-            } catch (_) {
-              updatedInPlace = false;
-              break;
-            }
-          }
-        }
-        if (!updatedInPlace) {
-          for (final line in _navRibbonLines) {
-            try {
-              await c.removeLine(line);
-            } catch (_) {}
-          }
-          _navRibbonLines.clear();
-          for (final track in tracks) {
-            try {
-              final line = await c.addLine(
-                ml.LineOptions(
-                  geometry: track._latLngs,
-                  lineColor: track._hex,
-                  lineWidth: track.width,
-                  lineOpacity: 0.98,
-                  lineJoin: 'bevel',
-                  lineBlur: 1.15,
-                ),
-              );
-              _navRibbonLines.add(line);
-            } catch (_) {}
-          }
-        }
-        _lastRibbonProgressM = progress;
-      } while (_navRibbonAgain);
+      }
     } catch (_) {
-      _navRibbonLines.clear();
+      _forgetNavRibbon();
     } finally {
       _paintingNavRibbon = false;
+      if (_pendingRibbonM != null && mounted) {
+        unawaited(_syncNavRibbonLive(force: true));
+      }
     }
   }
 
@@ -587,18 +750,9 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     final dtMs = (elapsed - _lastTick).inMilliseconds;
     _lastTick = elapsed;
     if (dtMs <= 0 || dtMs > 250) return;
-    // Во время навигации поза идёт из NavigationMotion — ticker только follow.
-    if (widget.navigationMotion?.hasPose == true) {
-      if (widget.follow &&
-          !_locallyDetached &&
-          !_moving &&
-          !_gestureActive &&
-          (elapsed - _lastFollowPush) >= _followMinInterval) {
-        _lastFollowPush = elapsed;
-        unawaited(_follow());
-      }
-      return;
-    }
+    // Во время навигации поза, лента и камера идут из кадров NavigationMotion
+    // (_onNavMotion): второй источник движения дал бы рывки.
+    if (widget.navigationMotion?.hasPose == true) return;
     final tgtLat = _tgtLat;
     final tgtLon = _tgtLon;
     if (tgtLat == null || tgtLon == null) return;
@@ -666,9 +820,8 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     _arrow = null;
     _phone = null;
     _trackLines.clear();
-    _navRibbonLines.clear();
+    _forgetNavRibbon();
     _tracksSig = '';
-    _lastRibbonProgressM = -1;
     _captureTarget(snap: true);
     await _paintImages();
     await _syncTracks(fit: !widget.follow);
@@ -830,6 +983,8 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
 
   void _detachFollow() {
     _gestureActive = true;
+    _navFollowOn = false;
+    _navBlendFrom = null;
     _followQueued = false;
     _followSnapQueued = false;
     final z = _controller?.cameraPosition?.zoom;
@@ -845,6 +1000,9 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     if (c == null || guide == null || !widget.follow) return;
     if (_locallyDetached && !snap) return;
     if (_gestureActive && !snap) return;
+    final navPose = widget.navigationMotion?.hasPose == true;
+    // На маршруте камеру ведёт _followNavTick; здесь только «К машине».
+    if (navPose && !snap) return;
     if (snap) _locallyDetached = false;
     if (_moving) {
       _followQueued = true;
@@ -903,7 +1061,15 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
         tilt: tilt,
       );
       final update = ml.CameraUpdate.newCameraPosition(camera);
-      if (snap) {
+      if (snap && navPose) {
+        // На маршруте — плавный подлёт к стрелке; дальше её подхватит
+        // покадровое ведение.
+        _navFollowOn = false;
+        await c.animateCamera(
+          update,
+          duration: const Duration(milliseconds: 650),
+        );
+      } else if (snap) {
         await c.moveCamera(update);
       } else {
         // Короче, чем шаг GPS — камера догоняет без рывка после паузы.
@@ -1013,33 +1179,10 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     }
   }
 
-  /// Стрелка навигатором вверх: её крутит курс относительно поворота карты.
-  static Future<Uint8List> _arrowPng() async {
-    const size = 160.0;
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder);
-    final path = Path()
-      ..moveTo(size * 0.50, size * 0.06)
-      ..lineTo(size * 0.88, size * 0.76)
-      ..lineTo(size * 0.50, size * 0.58)
-      ..lineTo(size * 0.12, size * 0.76)
-      ..close();
-    canvas.drawPath(
-      path.shift(const Offset(0, 6)),
-      Paint()..color = const Color(0x55000000),
-    );
-    canvas.drawPath(path, Paint()..color = const Color(0xFFFFFFFF));
-    canvas.save();
-    canvas.clipPath(path);
-    canvas.drawPath(
-      path.shift(const Offset(0, 7)),
-      Paint()..color = const Color(0xFF1A56DB),
-    );
-    canvas.restore();
-    final image = await recorder.endRecording().toImage(size.toInt(), size.toInt());
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    return data!.buffer.asUint8List();
-  }
+  /// Объёмная стрелка носом вверх: её крутит курс относительно севера карты.
+  /// Размер в px — как у прежней стрелки (подобран под iconSize 1.15).
+  static Future<Uint8List> _arrowPng() =>
+      NavArrowPainter.renderPng(pixelRatio: 2.95);
 
   @override
   Widget build(BuildContext context) {
@@ -1047,7 +1190,14 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        ml.MapLibreMap(
+        // Касания видны сразу (жесты уходят в карту как раньше): ведение
+        // отпускает камеру до первого кадра pan.
+        Listener(
+          onPointerDown: _onPointerDown,
+          onPointerMove: _onPointerMove,
+          onPointerUp: _onPointerEnd,
+          onPointerCancel: _onPointerEnd,
+          child: ml.MapLibreMap(
           styleString: _style,
           initialCameraPosition: ml.CameraPosition(
             target: ml.LatLng(guide?.lat ?? 55.751244, guide?.lon ?? 37.618423),
@@ -1073,6 +1223,14 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
           },
           onCameraMove: (pos) {
             if (!_styleReady) return;
+            // Покадровое ведение и подлёт двигают камеру сами: пока на карте
+            // нет пальца, это не жест (касание ловит Listener ниже).
+            if (_pointers == 0 &&
+                (_navFollowOn || _moving) &&
+                widget.follow &&
+                !_locallyDetached) {
+              return;
+            }
             // Даже во время нашей анимации: сильный увод камеры = жест пользователя.
             if ((_programmaticDepth > 0 || _moving || _programmatic) &&
                 widget.follow &&
@@ -1100,6 +1258,15 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
           },
           onCameraIdle: () {
             if (!_styleReady) return;
+            if (_pointers == 0 &&
+                _navFollowOn &&
+                widget.follow &&
+                !_locallyDetached) {
+              // Конец очередного кадра ведения — не событие для жестов.
+              _programmaticDepth = 0;
+              _programmatic = false;
+              return;
+            }
             unawaited(_markers());
             if (_programmaticDepth > 0 || _programmatic) {
               _programmaticDepth = 0;
@@ -1120,6 +1287,7 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
               if (z != null) _userZoom = z;
             }
           },
+          ),
         ),
         Positioned(
           left: 12,

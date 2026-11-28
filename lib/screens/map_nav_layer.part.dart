@@ -78,6 +78,7 @@ extension _MapScreenNavLayer on _MapScreenState {
 
     final ribbon = _navRibbon();
     if (ribbon != null && !ribbon.isEmpty) {
+      final fix = _navMotion.displayFix;
       _yxRibbonLayer.appendTo(
         out,
         ribbon,
@@ -85,6 +86,9 @@ extension _MapScreenNavLayer on _MapScreenState {
         colorWidth: _MapScreenState._kNavRouteSelectedWidth,
         casingWidth: _MapScreenState._kNavRouteSelectedWidth +
             _MapScreenState._kNavRouteCasingExtra,
+        // Та же поза, что у стрелки — лента не «догоняет» кадром позже.
+        pinLat: fix?.lat,
+        pinLon: fix?.lon,
       );
     } else {
       _yxRibbonLayer.reset();
@@ -684,7 +688,9 @@ extension _MapScreenNavLayer on _MapScreenState {
     final ribbon = _navRibbon();
     if (ribbon == null || ribbon.isEmpty) return out;
     final m = _navMotion.hasPose ? _navMotion.progressMeters : 0.0;
-    final casing = ribbon.remainingLine(m);
+    final fix = _navMotion.displayFix;
+    final pin = fix == null ? null : (lat: fix.lat, lon: fix.lon);
+    final casing = ribbon.remainingLine(m, pin: pin);
     if (casing.length >= 2) {
       out.add(
         Polyline(
@@ -695,7 +701,7 @@ extension _MapScreenNavLayer on _MapScreenState {
         ),
       );
     }
-    for (final seg in ribbon.remaining(m)) {
+    for (final seg in ribbon.remaining(m, pin: pin)) {
       if (seg.points.length < 2) continue;
       out.add(
         Polyline(

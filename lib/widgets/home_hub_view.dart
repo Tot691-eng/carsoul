@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/car_document.dart';
 import '../providers/map_provider_settings.dart';
 import '../services/avatar_manager.dart';
+import '../services/car_feed_service.dart';
 import '../services/car_soul_presence.dart';
 import '../services/car_voice_wave.dart';
 import '../services/document_scan_service.dart';
@@ -51,9 +52,11 @@ class HomeHubView extends StatelessWidget {
     required this.carName,
     required this.moodKey,
     required this.moodLabel,
-    required this.messageText,
-    required this.feelingText,
+    required this.feedPosts,
+    required this.onFeedPostTap,
+    this.onFeedPostShown,
     required this.alertText,
+    this.alertTintsScene = true,
     required this.speedKmh,
     required this.voltageV,
     required this.ignitionOn,
@@ -74,7 +77,7 @@ class HomeHubView extends StatelessWidget {
     required this.onGarage,
     required this.chatOpen,
     required this.onStartStop,
-    this.extraTexts = const <String>[],
+    this.onOpenMemory,
     this.onAlertTap,
     this.showCloseDay = false,
     this.onCloseDay,
@@ -102,12 +105,17 @@ class HomeHubView extends StatelessWidget {
   final String carName;
   final String moodKey;
   final String moodLabel;
-  final String messageText;
-  /// Пояснение настроения (из достижений) — чередуется с [messageText].
-  final String feelingText;
-  /// Доп. короткие факты (итог дня, документы, событие) — тоже в ротации.
-  final List<String> extraTexts;
+  /// Лента «мира автомобиля»: посты — это сообщения чата и живые строки
+  /// состояния. Листается сама и свайпом.
+  final List<HubFeedPost> feedPosts;
+  final ValueChanged<HubFeedPost> onFeedPostTap;
+  /// Пост стал виден: для счётчика показов.
+  final ValueChanged<HubFeedPost>? onFeedPostShown;
+  /// Пункт «Наша память» в меню «+».
+  final VoidCallback? onOpenMemory;
   final String? alertText;
+  /// false — предупреждение есть (погода), но фон сцены не окрашиваем.
+  final bool alertTintsScene;
   /// Тап по аларму в строке телематики (карта при буксировке / чат).
   final VoidCallback? onAlertTap;
   /// Вечернее окно и день ещё не закрыт — показать кнопку «Закрыть день».
@@ -188,7 +196,11 @@ class HomeHubView extends StatelessWidget {
     final mood = moodLabel.isEmpty ? 'Спокойна' : moodLabel;
 
     return ColoredBox(
-      color: _sceneColor(context, moodKey: moodKey, hasAlarm: hasAlarm),
+      color: _sceneColor(
+        context,
+        moodKey: moodKey,
+        hasAlarm: hasAlarm && alertTintsScene,
+      ),
       child: Column(
         children: [
           // Верх скроллится; сообщение всегда у кнопок секций.
@@ -284,15 +296,14 @@ class HomeHubView extends StatelessWidget {
                   label: moodLabel.isEmpty ? name : moodLabel,
                   child: KeyedSubtree(
                   key: tourChatKey,
-                    child: _MessageCard(
+                    child: _HubFeedCard(
                     label: name,
                     moodKey: moodKey.isEmpty ? 'calm' : moodKey,
                     carId: carId > 0 ? carId : null,
-                    chatText: messageText,
-                    feelingText: feelingText,
-                    extraTexts: extraTexts,
-                    alertText: hasAlarm ? alarm : '',
-                    onTap: onOpenChat,
+                    posts: feedPosts,
+                    onTapPost: onFeedPostTap,
+                    onShown: onFeedPostShown,
+                    onOpenChat: onOpenChat,
                     showCloseDay: showCloseDay && onCloseDay != null,
                     onCloseDay: onCloseDay,
                   ),
@@ -321,6 +332,7 @@ class HomeHubView extends StatelessWidget {
                 onHistory: onOpenHistory,
                 onTripHistory: onOpenTripHistory,
                 onAchievements: onOpenAchievements,
+                onMemory: onOpenMemory,
                 onSave: onEconomySave,
                 mapKey: tourMapKey,
                 serviceKey: tourServiceKey,
@@ -435,16 +447,6 @@ class HubBottomDock extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
-                child: _CapsuleAction(
-                  icon: Icons.folder_outlined,
-                  label: 'Всё под рукой',
-                  onTap: onDocuments,
-                ),
-              ),
-              const SizedBox(width: 8),
-              _StartStopButton(chatOpen: chatOpen, onTap: onStartStop),
-              const SizedBox(width: 8),
-              Expanded(
                 child: ValueListenableBuilder<int>(
                   valueListenable: MyGarageActivityService.badgeCount,
                   builder: (context, garageBadge, _) {
@@ -459,6 +461,16 @@ class HubBottomDock extends StatelessWidget {
                       ),
                     );
                   },
+                ),
+              ),
+              const SizedBox(width: 8),
+              _StartStopButton(chatOpen: chatOpen, onTap: onStartStop),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _CapsuleAction(
+                  icon: Icons.folder_outlined,
+                  label: 'Всё под рукой',
+                  onTap: onDocuments,
                 ),
               ),
             ],
@@ -767,16 +779,17 @@ class _Metric extends StatelessWidget {
   }
 }
 
-class _MessageCard extends StatefulWidget {
-  const _MessageCard({
+/// Лента «мира автомобиля» на главном экране: один пост машины за раз.
+/// Листается сама и свайпом; тап открывает пост в общем чате.
+class _HubFeedCard extends StatefulWidget {
+  const _HubFeedCard({
     required this.label,
     required this.moodKey,
     required this.carId,
-    required this.chatText,
-    required this.feelingText,
-    required this.onTap,
-    this.extraTexts = const <String>[],
-    this.alertText = '',
+    required this.posts,
+    required this.onTapPost,
+    required this.onOpenChat,
+    this.onShown,
     this.showCloseDay = false,
     this.onCloseDay,
   });
@@ -784,131 +797,165 @@ class _MessageCard extends StatefulWidget {
   final String label;
   final String moodKey;
   final int? carId;
-  final String chatText;
-  final String feelingText;
-  final List<String> extraTexts;
-  final String alertText;
-  final VoidCallback onTap;
+  final List<HubFeedPost> posts;
+  final ValueChanged<HubFeedPost> onTapPost;
+  final VoidCallback onOpenChat;
+  final ValueChanged<HubFeedPost>? onShown;
   final bool showCloseDay;
   final VoidCallback? onCloseDay;
 
   @override
-  State<_MessageCard> createState() => _MessageCardState();
+  State<_HubFeedCard> createState() => _HubFeedCardState();
 }
 
-class _MessageCardState extends State<_MessageCard> {
-  /// Критика → последнее сообщение чата → настроение → факты.
-  /// Ротация реже, когда на экране живой ответ из диалога.
-  static const _rotateIdle = Duration(minutes: 1);
-  static const _rotateAfterChat = Duration(minutes: 4);
-  Timer? _timer;
+class _HubFeedCardState extends State<_HubFeedCard>
+    with SingleTickerProviderStateMixin {
+  /// После касания лента ждёт и не листается сама.
+  static const _pauseAfterTouch = Duration(seconds: 12);
+
+  late final AnimationController _progress;
+  Timer? _resumeTimer;
   int _index = 0;
-  DateTime? _preferChatUntil;
+  int _dir = 1;
+  String _reportedId = '';
+  bool _touching = false;
+
+  List<HubFeedPost> get _posts => widget.posts;
+
+  HubFeedPost? get _current {
+    if (_posts.isEmpty) return null;
+    return _posts[_index < _posts.length ? _index : 0];
+  }
 
   @override
   void initState() {
     super.initState();
-    _armTimer();
+    _progress = AnimationController(vsync: this)
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.completed) _go(1);
+      });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _startCurrent();
+    });
   }
 
   @override
-  void didUpdateWidget(covariant _MessageCard oldWidget) {
+  void didUpdateWidget(covariant _HubFeedCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final chatChanged =
-        oldWidget.chatText.trim() != widget.chatText.trim() &&
-            widget.chatText.trim().isNotEmpty;
-    final alertChanged =
-        oldWidget.alertText.trim() != widget.alertText.trim() &&
-            widget.alertText.trim().isNotEmpty;
-    if (oldWidget.feelingText != widget.feelingText ||
-        chatChanged ||
-        alertChanged ||
-        oldWidget.alertText != widget.alertText ||
-        oldWidget.chatText != widget.chatText ||
-        !_sameList(oldWidget.extraTexts, widget.extraTexts)) {
-      if (alertChanged) {
-        _index = 0;
-        _preferChatUntil = null;
-      } else if (chatChanged) {
-        _preferChatUntil = DateTime.now().add(_rotateAfterChat);
-        final texts = _texts;
-        final chat = widget.chatText.trim();
-        final i = texts.indexWhere((t) => t == chat);
-        if (i >= 0) _index = i;
-      }
-      _armTimer();
+    final old = oldWidget.posts;
+    if (_sameFeed(old, _posts)) return;
+    final shownId = old.isEmpty
+        ? ''
+        : old[_index < old.length ? _index : 0].id;
+    final oldTop = old.isEmpty ? '' : old.first.id;
+    final newTop = _posts.isEmpty ? '' : _posts.first.id;
+    var next = 0;
+    if (newTop == oldTop || newTop.isEmpty) {
+      // Сверху ничего нового — остаёмся на том же посте.
+      next = _posts.indexWhere((p) => p.id == shownId);
+      if (next < 0) next = _index < _posts.length ? _index : 0;
+    }
+    final before = shownId;
+    _index = next;
+    final nowId = _current?.id ?? '';
+    if (nowId != before) {
+      _dir = 1;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _startCurrent();
+      });
+    } else if (_posts.length < 2) {
+      _progress.stop();
+      _progress.value = 0;
+    } else if (!_progress.isAnimating && !_touching && _resumeTimer == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _startCurrent();
+      });
     }
   }
 
-  static bool _sameList(List<String> a, List<String> b) {
+  static bool _sameFeed(List<HubFeedPost> a, List<HubFeedPost> b) {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
+      if (a[i].id != b[i].id || a[i].text != b[i].text) return false;
     }
     return true;
   }
 
-  /// Уникальные непустые тексты в порядке приоритета.
-  List<String> get _texts {
-    final out = <String>[];
-    void add(String s) {
-      final t = s.trim();
-      if (t.isNotEmpty && !out.contains(t)) out.add(t);
-    }
-    add(widget.alertText);
-    // Живой диалог выше «общего настроения» — иначе сутками висит feeling.
-    add(widget.chatText);
-    add(widget.feelingText);
-    for (final e in widget.extraTexts) {
-      add(e);
-    }
-    return out;
+  bool get _autoAllowed {
+    final p = _current;
+    if (p == null || _posts.length < 2) return false;
+    return p.showFor > Duration.zero;
   }
 
-  void _armTimer() {
-    _timer?.cancel();
-    final texts = _texts;
-    if (_index >= texts.length) _index = 0;
-    if (texts.length < 2) return;
-    final preferChat = _preferChatUntil != null &&
-        DateTime.now().isBefore(_preferChatUntil!);
-    final every = preferChat ? _rotateAfterChat : _rotateIdle;
-    _timer = Timer.periodic(every, (_) {
-      if (!mounted) return;
-      final n = _texts.length;
-      if (n < 2) return;
-      // Пока держим свежий ответ чата — не уходим на feeling.
-      final until = _preferChatUntil;
-      if (until != null && DateTime.now().isBefore(until)) {
-        final chat = widget.chatText.trim();
-        if (chat.isNotEmpty) {
-          final i = _texts.indexWhere((t) => t == chat);
-          if (i >= 0 && _index != i) {
-            setState(() => _index = i);
-          }
-          return;
-        }
-      }
-      setState(() => _index = (_index + 1) % n);
+  /// Запустить отсчёт текущего поста и сообщить, что он показан.
+  void _startCurrent() {
+    final p = _current;
+    _progress.stop();
+    if (p == null) return;
+    if (p.id != _reportedId) {
+      _reportedId = p.id;
+      widget.onShown?.call(p);
+    }
+    if (!_autoAllowed) {
+      _progress.value = 0;
+      return;
+    }
+    _progress.duration = p.showFor;
+    if (_touching || _resumeTimer != null) {
+      _progress.value = 0;
+    } else {
+      _progress.forward(from: 0);
+    }
+  }
+
+  void _go(int delta) {
+    final n = _posts.length;
+    if (n < 2 || !mounted) return;
+    setState(() {
+      _dir = delta >= 0 ? 1 : -1;
+      _index = (_index + delta) % n;
+      if (_index < 0) _index += n;
+    });
+    _reportedId = '';
+    _startCurrent();
+  }
+
+  void _onPointerDown(PointerDownEvent _) {
+    _touching = true;
+    _resumeTimer?.cancel();
+    _resumeTimer = null;
+    _progress.stop();
+  }
+
+  void _onPointerEnd() {
+    _touching = false;
+    _resumeTimer?.cancel();
+    _resumeTimer = Timer(_pauseAfterTouch, () {
+      _resumeTimer = null;
+      if (!mounted || !_autoAllowed) return;
+      _progress.duration = _current!.showFor;
+      _progress.forward();
     });
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _resumeTimer?.cancel();
+    _progress.dispose();
     super.dispose();
-  }
-
-  String get _displayText {
-    final texts = _texts;
-    if (texts.isEmpty) return '';
-    return texts[_index < texts.length ? _index : 0];
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final text = _displayText;
+    final post = _current;
+    final text = post?.text ?? '';
+    final header = post?.header ?? '';
+    // Имя машины + живая рубрика («Как прошёл день»), без КАПСА.
+    final title = header.isEmpty ? widget.label : '$header';
+    final critical = post?.critical ?? false;
+    final many = _posts.length > 1;
+    final switchKey = ValueKey<String>('${post?.id}|$text');
     return Material(
       color: HubTheme.panelOf(context),
       borderRadius: HubTheme.panelRadius,
@@ -919,7 +966,7 @@ class _MessageCardState extends State<_MessageCard> {
           boxShadow: HubTheme.softShadowOf(context),
           color: HubTheme.panelOf(context),
         ),
-          child: Padding(
+        child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
           child: LayoutBuilder(
             builder: (context, constraints) {
@@ -927,71 +974,165 @@ class _MessageCardState extends State<_MessageCard> {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  InkWell(
-                    onTap: widget.onTap,
-                    borderRadius: BorderRadius.circular(10),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _ChatStyleAvatarCircle(
-                          moodKey: widget.moodKey,
-                          carId: widget.carId,
-                          size: narrow ? 40 : 46,
-                        ),
-                        SizedBox(width: narrow ? 8 : 10),
-                        Expanded(
-                          child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          widget.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleSmall?.copyWith(
-                            color: HubTheme.primary,
-                            fontWeight: FontWeight.w600,
-                            fontSize: narrow ? 14 : 15,
+                  Listener(
+                    onPointerDown: _onPointerDown,
+                    onPointerUp: (_) => _onPointerEnd(),
+                    onPointerCancel: (_) => _onPointerEnd(),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        final p = _current;
+                        if (p == null) {
+                          widget.onOpenChat();
+                        } else {
+                          widget.onTapPost(p);
+                        }
+                      },
+                      onHorizontalDragEnd: (d) {
+                        final v = d.primaryVelocity ?? 0;
+                        if (v < -120) {
+                          _go(1);
+                        } else if (v > 120) {
+                          _go(-1);
+                        }
+                      },
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _ChatStyleAvatarCircle(
+                            moodKey: widget.moodKey,
+                            carId: widget.carId,
+                            size: narrow ? 40 : 46,
                           ),
-                        ),
-                        const SizedBox(height: 6),
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 520),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeInCubic,
-                          layoutBuilder: (currentChild, previousChildren) {
-                            return Stack(
-                              alignment: Alignment.topLeft,
-                              children: <Widget>[
-                                ...previousChildren,
-                                if (currentChild != null) currentChild,
+                          SizedBox(width: narrow ? 8 : 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Row(
+                                  children: [
+                                    if (critical) ...[
+                                      const Icon(
+                                        Icons.priority_high_rounded,
+                                        size: 16,
+                                        color: HubTheme.primary,
+                                      ),
+                                      const SizedBox(width: 2),
+                                    ],
+                                    Expanded(
+                                      child: AnimatedSwitcher(
+                                        duration:
+                                            const Duration(milliseconds: 260),
+                                        layoutBuilder: (current, previous) =>
+                                            Stack(
+                                          alignment: Alignment.centerLeft,
+                                          children: [
+                                            ...previous,
+                                            if (current != null) current,
+                                          ],
+                                        ),
+                                        child: Text(
+                                          title,
+                                          key: ValueKey<String>(title),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.titleSmall
+                                              ?.copyWith(
+                                            color: HubTheme.primary,
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: narrow ? 13.5 : 14.5,
+                                            letterSpacing:
+                                                header.isEmpty ? 0 : 0.2,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                ClipRect(
+                                  child: AnimatedSize(
+                                    duration:
+                                        const Duration(milliseconds: 220),
+                                    curve: Curves.easeOutCubic,
+                                    alignment: Alignment.topLeft,
+                                    child: AnimatedSwitcher(
+                                      duration:
+                                          const Duration(milliseconds: 380),
+                                      switchInCurve: Curves.easeOutCubic,
+                                      switchOutCurve: Curves.easeInCubic,
+                                      layoutBuilder: (current, previous) {
+                                        return Stack(
+                                          alignment: Alignment.topLeft,
+                                          children: <Widget>[
+                                            ...previous,
+                                            if (current != null) current,
+                                          ],
+                                        );
+                                      },
+                                      transitionBuilder: (child, anim) {
+                                        // Новый пост въезжает со стороны
+                                        // свайпа, старый уходит в другую.
+                                        final incoming =
+                                            child.key == switchKey;
+                                        final dx =
+                                            (incoming ? _dir : -_dir) * 0.18;
+                                        return FadeTransition(
+                                          opacity: anim,
+                                          child: SlideTransition(
+                                            position: Tween<Offset>(
+                                              begin: Offset(dx, 0),
+                                              end: Offset.zero,
+                                            ).animate(anim),
+                                            child: child,
+                                          ),
+                                        );
+                                      },
+                                      child: Column(
+                                        key: switchKey,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            text,
+                                            maxLines: 4,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodyMedium
+                                                ?.copyWith(
+                                              height: 1.35,
+                                              fontSize: narrow ? 13 : 14.5,
+                                              color: HubTheme.textOf(context),
+                                            ),
+                                          ),
+                                          if (post?.hasSketch == true) ...[
+                                            const SizedBox(height: 8),
+                                            _FeedTripSketch(
+                                              points: post!.sketchPoints,
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ],
-                            );
-                          },
-                          transitionBuilder: (child, anim) {
-                            return FadeTransition(
-                              opacity: anim,
-                              child: child,
-                            );
-                          },
-                          child: Text(
-                            text,
-                            key: ValueKey(text),
-                            maxLines: 4,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              height: 1.35,
-                              fontSize: narrow ? 13 : 14.5,
-                              color: HubTheme.textOf(context),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
+                  if (many) ...[
+                    const SizedBox(height: 10),
+                    _FeedProgressBar(
+                      count: _posts.length,
+                      index: _index < _posts.length ? _index : 0,
+                      progress: _progress,
+                      waits: !_autoAllowed,
+                    ),
+                  ],
                   if (widget.showCloseDay && widget.onCloseDay != null) ...[
                     const SizedBox(height: 8),
                     Align(
@@ -1038,6 +1179,154 @@ class _MessageCardState extends State<_MessageCard> {
   }
 }
 
+/// Миниатюра трека поездки в посте «Как прошёл день».
+class _FeedTripSketch extends StatelessWidget {
+  const _FeedTripSketch({required this.points});
+
+  final List<({double lat, double lon})> points;
+
+  @override
+  Widget build(BuildContext context) {
+    if (points.length < 2) return const SizedBox.shrink();
+    return SizedBox(
+      height: 56,
+      width: double.infinity,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: HubTheme.primary.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: CustomPaint(
+            painter: _FeedTripSketchPainter(points),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FeedTripSketchPainter extends CustomPainter {
+  _FeedTripSketchPainter(this.points);
+
+  final List<({double lat, double lon})> points;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (points.length < 2 || size.width <= 0 || size.height <= 0) return;
+    var minLat = points.first.lat;
+    var maxLat = points.first.lat;
+    var minLon = points.first.lon;
+    var maxLon = points.first.lon;
+    for (final p in points) {
+      if (p.lat < minLat) minLat = p.lat;
+      if (p.lat > maxLat) maxLat = p.lat;
+      if (p.lon < minLon) minLon = p.lon;
+      if (p.lon > maxLon) maxLon = p.lon;
+    }
+    var latSpan = (maxLat - minLat).abs();
+    var lonSpan = (maxLon - minLon).abs();
+    if (latSpan < 1e-6) latSpan = 1e-6;
+    if (lonSpan < 1e-6) lonSpan = 1e-6;
+    const pad = 2.0;
+    Offset map(int i) {
+      final p = points[i];
+      final x = pad + (p.lon - minLon) / lonSpan * (size.width - pad * 2);
+      final y = pad + (maxLat - p.lat) / latSpan * (size.height - pad * 2);
+      return Offset(x, y);
+    }
+
+    final path = Path()..moveTo(map(0).dx, map(0).dy);
+    for (var i = 1; i < points.length; i++) {
+      final o = map(i);
+      path.lineTo(o.dx, o.dy);
+    }
+    final stroke = Paint()
+      ..color = HubTheme.primary
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(path, stroke);
+    final start = map(0);
+    final end = map(points.length - 1);
+    canvas.drawCircle(start, 3.2, Paint()..color = HubTheme.primary);
+    canvas.drawCircle(
+      end,
+      3.2,
+      Paint()..color = HubTheme.primary.withValues(alpha: 0.55),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _FeedTripSketchPainter oldDelegate) =>
+      oldDelegate.points != points;
+}
+
+/// Полоска ленты: сколько постов и сколько осталось до следующего.
+class _FeedProgressBar extends StatelessWidget {
+  const _FeedProgressBar({
+    required this.count,
+    required this.index,
+    required this.progress,
+    required this.waits,
+  });
+
+  final int count;
+  final int index;
+  final Animation<double> progress;
+  /// Пост не листается сам (важное сообщение): сегмент залит целиком.
+  final bool waits;
+
+  @override
+  Widget build(BuildContext context) {
+    final track = HubTheme.mutedTextOf(context).withValues(alpha: 0.20);
+    const fill = HubTheme.primary;
+    return Semantics(
+      label: 'Пост ${index + 1} из $count',
+      child: SizedBox(
+        height: 3,
+        child: Row(
+          children: [
+            for (var i = 0; i < count; i++) ...[
+              if (i > 0) const SizedBox(width: 4),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(2),
+                  child: i == index
+                      ? AnimatedBuilder(
+                          animation: progress,
+                          builder: (context, _) {
+                            final v = waits ? 1.0 : progress.value;
+                            return Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                ColoredBox(color: track),
+                                FractionallySizedBox(
+                                  alignment: Alignment.centerLeft,
+                                  widthFactor: v.clamp(0.0, 1.0),
+                                  child: const ColoredBox(color: fill),
+                                ),
+                              ],
+                            );
+                          },
+                        )
+                      : ColoredBox(
+                          color: i < index
+                              ? fill.withValues(alpha: 0.45)
+                              : track,
+                        ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Меню «+»: существующие разделы, сверху «Сканировать».
 void _openHubPlusMenu(
   BuildContext context, {
@@ -1047,6 +1336,7 @@ void _openHubPlusMenu(
   required VoidCallback onHistory,
   required VoidCallback onTripHistory,
   required VoidCallback onAchievements,
+  VoidCallback? onMemory,
   required VoidCallback onSave,
   GlobalKey? mapKey,
   GlobalKey? serviceKey,
@@ -1104,6 +1394,12 @@ void _openHubPlusMenu(
               label: 'Достижения',
               onTap: onAchievements,
             ),
+            if (onMemory != null)
+              row(
+                icon: Icons.auto_stories_outlined,
+                label: 'Наша память',
+                onTap: onMemory,
+              ),
             row(
               key: historyKey,
               icon: Icons.history_outlined,

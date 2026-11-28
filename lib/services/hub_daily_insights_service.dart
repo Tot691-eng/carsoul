@@ -10,6 +10,7 @@ import 'car_day_close_service.dart';
 import 'car_documents_store.dart';
 import 'car_routine_engagement_service.dart';
 import 'plausible_drive_forecast.dart';
+import 'saved_routes_store.dart';
 import 'service_interval_store.dart';
 import 'virtual_odometer_service.dart';
 import '../utils/service_component_matcher.dart';
@@ -27,11 +28,12 @@ class HubInsights {
     this.morningText,
     this.careText,
     this.sceneLine,
+    this.daySketch = const [],
     this.askTodayKm = false,
     this.showCloseDay = false,
   });
 
-  /// «Сегодня 42 км · 180 ₽» — если есть хоть что‑то за день.
+  /// Живое описание дня («Как прошёл день: …»).
   final String? summaryText;
 
   /// «ОСАГО заканчивается через 7 дн.» — за 14/7/1 день до срока.
@@ -55,8 +57,11 @@ class HubInsights {
   /// Память отношений: мягкая реакция на neglect / overdue.
   final String? careText;
 
-  /// Крупная строка сцены: «42 км сегодня», если пробег дня уже известен.
+  /// Крупная строка сцены, если пробег дня уже известен.
   final String? sceneLine;
+
+  /// Мини-трек сегодняшней поездки для карточки ленты.
+  final List<({double lat, double lon})> daySketch;
 
   /// Вечер без трекера и без километров за день — спросить число.
   final bool askTodayKm;
@@ -103,13 +108,12 @@ class HubDailyInsightsService {
       final km = snap.todayKm ?? 0;
       final rub = snap.spendRub;
       if (km > 0 || rub > 0) {
-        final bits = <String>[];
-        if (km > 0) bits.add('$km км');
-        if (rub > 0) bits.add('${_rub(rub)} ₽');
-        summary = 'Сегодня: ${bits.join(' · ')}.';
+        summary = _humanDaySummary(snap);
       }
       serviceRaw = (snap.serviceHint ?? '').trim();
-      if ((serviceRaw ?? '').isNotEmpty) progress = serviceRaw;
+      if ((serviceRaw ?? '').isNotEmpty) {
+        progress = _softenServiceLine(serviceRaw!);
+      }
     } catch (_) {}
 
     // ₽/км — живой «счётчик владения», если сервисной подсказки нет.
@@ -119,10 +123,12 @@ class HubDailyInsightsService {
     } catch (_) {}
     if ((progress ?? '').isEmpty && quick != null) {
       if ((quick.rubPerKm ?? '').isNotEmpty) {
-        progress = 'Стоимость км: ${quick.rubPerKm} ₽'
+        progress =
+            'Километр обходится примерно в ${quick.rubPerKm} ₽'
             '${(quick.basisCost ?? '').isNotEmpty ? ' (${quick.basisCost})' : ''}.';
       } else if ((quick.litersPer100 ?? '').isNotEmpty) {
-        progress = 'Средний расход: ${quick.litersPer100} л/100 км.';
+        progress =
+            'В среднем жгу около ${quick.litersPer100} л на сотню.';
       }
     }
 
@@ -132,7 +138,15 @@ class HubDailyInsightsService {
       final plausible = await PlausibleForecast.load(car: car, prefs: prefs);
       if ((plausible.line ?? '').isNotEmpty) forecast = plausible.line;
       todayKm = plausible.sceneKm ?? 0;
-      if (todayKm >= 1) sceneLine = '$todayKm км сегодня';
+      if (todayKm >= 1) {
+        sceneLine = todayKm < 5
+            ? 'Сегодня почти не ездили — около $todayKm км.'
+            : todayKm < 30
+                ? 'Сегодня проехали около $todayKm км — спокойный день.'
+                : todayKm < 80
+                    ? 'Сегодня уже около $todayKm км по дорогам.'
+                    : 'Сегодня длинный путь: около $todayKm км.';
+      }
     } catch (_) {}
     // Если строгий прогноз молчит — мягкая сервисная оценка, тоже с порогами.
     if ((forecast ?? '').isEmpty) {
@@ -211,22 +225,49 @@ class HubDailyInsightsService {
           'Есть $overdueCount ${_overdueRu(overdueCount)} по сервису — после ТО мне станет спокойнее.';
     }
 
+    List<({double lat, double lon})> daySketch = const [];
+    try {
+      daySketch = await _todayTripSketch();
+    } catch (_) {}
+
     return HubInsights(
       summaryText: summary,
       docsHint: docsHint,
       eventText: event,
       progressText: progress,
-      forecastText: forecast,
+      forecastText: forecast == null ? null : _softenServiceLine(forecast!),
       weeklyText: weekly,
       morningText: morning,
       careText: care,
       sceneLine: sceneLine,
+      daySketch: daySketch,
       askTodayKm: !hasTracker &&
           todayKm < 1 &&
           CarRoutineEngagementService.inEveningPromptWindow(now) &&
           !closedToday,
       showCloseDay: showClose,
     );
+  }
+
+  /// Последний сохранённый трек за сегодня — для миниатюры в ленте.
+  static Future<List<({double lat, double lon})>> _todayTripSketch() async {
+    final routes = await SavedRoutesStore.load();
+    if (routes.isEmpty) return const [];
+    final now = DateTime.now();
+    final start = DateTime(now.year, now.month, now.day).millisecondsSinceEpoch;
+    for (final r in routes) {
+      if (r.createdMs < start) continue;
+      if (r.track.length < 2) continue;
+      final thin = SavedRoutesStore.thin(r.track, 48);
+      return [for (final p in thin) (lat: p.lat, lon: p.lon)];
+    }
+    // Нет «сегодня» — покажем самый свежий короткий скетч, если он свежий.
+    final last = routes.first;
+    final age = now.millisecondsSinceEpoch - last.createdMs;
+    if (age > const Duration(hours: 36).inMilliseconds) return const [];
+    if (last.track.length < 2) return const [];
+    final thin = SavedRoutesStore.thin(last.track, 48);
+    return [for (final p in thin) (lat: p.lat, lon: p.lon)];
   }
 
   static bool _eveningCompletedToday(
@@ -562,6 +603,54 @@ class HubDailyInsightsService {
     final y = int.tryParse(parts[2]);
     if (d == null || m == null || y == null) return null;
     return DateTime(y, m, d);
+  }
+
+  /// Живое описание дня вместо сухого «Сегодня: 22 км».
+  static String _humanDaySummary(CarDayCloseSnapshot snap) {
+    final km = snap.todayKm ?? 0;
+    final rub = snap.spendRub;
+    final bits = <String>[];
+    if (km > 0) {
+      if (km < 5) {
+        bits.add('почти не трогались с места — около $km км');
+      } else if (km < 30) {
+        bits.add('проехали около $km км, день спокойный');
+      } else if (km < 80) {
+        bits.add('накатали около $km км');
+      } else {
+        bits.add('длинный день: около $km км пути');
+      }
+    }
+    if (rub > 0) {
+      final fuel = snap.refuelLiters != null && snap.refuelLiters! > 0
+          ? 'заправились и потратили ${_rub(rub)} ₽'
+          : 'по расходам вышло ${_rub(rub)} ₽';
+      bits.add(fuel);
+    }
+    final addr = (snap.lastAddress ?? '').trim();
+    if (addr.isNotEmpty) {
+      bits.add('сейчас я у «$addr»');
+    }
+    if (bits.isEmpty) return 'Сегодня пока тихо — можно просто поздороваться.';
+    return 'Как прошёл день: ${bits.join('; ')}.';
+  }
+
+  static String _softenServiceLine(String raw) {
+    var t = raw.trim();
+    if (t.isEmpty) return t;
+    t = t
+        .replaceFirst(RegExp(r'^Прогноз:\s*', caseSensitive: false), '')
+        .replaceFirst(RegExp(r'^Стоимость км:\s*', caseSensitive: false),
+            'Километр обходится примерно в ')
+        .replaceFirst(RegExp(r'^Средний расход:\s*', caseSensitive: false),
+            'В среднем жгу около ');
+    if (t.contains('просроч')) {
+      return 'Мне пора на сервис: $t';
+    }
+    if (t.toLowerCase().contains('до замены')) {
+      return 'На горизонте обслуживание: $t';
+    }
+    return t.endsWith('.') ? t : '$t.';
   }
 
   static String _daysRu(int n) {

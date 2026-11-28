@@ -45,6 +45,7 @@ import '../navigation/route_from_pending_store.dart';
 import '../navigation/navigation_voice.dart';
 import '../navigation/vehicle_position_settings.dart';
 import '../services/chat_message_router.dart';
+import '../services/voice_screen_launcher.dart';
 import '../services/music_player_ui.dart';
 import '../services/music_voice_actions.dart';
 import '../services/music_voice_query.dart';
@@ -171,7 +172,18 @@ import '../services/feature_tour_service.dart';
 import '../widgets/feature_tour_overlay.dart';
 import '../models/feature_tour_step.dart';
 
+import '../models/feed_meta.dart';
+import '../models/saved_place.dart';
+import '../utils/saved_places_storage.dart';
+import '../services/engine_run_state.dart';
+import '../services/car_memory_service.dart';
+import '../services/car_habit_analyzer.dart';
+import '../services/car_care_engine.dart';
+import '../services/car_feed_service.dart';
+import 'car_memory_screen.dart';
+
 part 'main_screen_chat.part.dart';
+part 'main_screen_world.part.dart';
 
 /// Главный экран с чатом
 class MainScreen extends StatefulWidget {
@@ -472,6 +484,17 @@ class _MainScreenState extends State<MainScreen>
   bool _driveCmdBusy = false;
   /// Free / без трекера уже показали своё сообщение — не дублируем fail.
   bool _remoteCommandUserNotified = false;
+  // --- Мир автомобиля: двигатель по фактам, лента, память, события ---
+  Timer? _engineWatchTimer;
+  int _engineWatchStep = 0;
+  Timer? _worldTickTimer;
+  Timer? _feedPersistTimer;
+  bool _worldAnalyzing = false;
+  DateTime? _worldLastAnalysisAt;
+  bool _worldStoryBusy = false;
+  String _worldLastMovement = '';
+  /// Есть ли у машины дистанционный запуск (спрашиваем сервер один раз).
+  bool? _worldRemoteStartOk;
   CarStatusKind _chatStatusKind = CarStatusKind.parked;
   String _chatStatusText = 'нет данных';
   static const MethodChannel _widgetChannel = MethodChannel('com.example.car_soul_flutter/widget');
@@ -778,6 +801,7 @@ class _MainScreenState extends State<MainScreen>
       unawaited(_refreshAppUpdateBadge(force: true));
     });
     _scheduleDeferredHeavyStartupWork();
+    _worldInit();
     _initTts();
   }
 
@@ -847,7 +871,13 @@ class _MainScreenState extends State<MainScreen>
     if (batch.isEmpty || !mounted) return;
     // Не более одного wear-сообщения за раз (остальные — через 5+ мин).
     await CarEngagementPolicy.markCasualGap(prefs, _car.id);
-    _proactiveDelivery.enqueueEngagement(batch.first);
+    _proactiveDelivery.enqueueEngagement(
+      batch.first.tagged(
+        topic: FeedTopic.needs,
+        feedType: FeedType.reminder,
+        source: 'service',
+      ),
+    );
   }
 
   Future<void> _maybeAddWeatherEngagementMessage() async {
@@ -874,7 +904,14 @@ class _MainScreenState extends State<MainScreen>
       peek.priority,
     );
     await CarEngagementPolicy.markSent(prefs, _car.id, kind);
-    _proactiveDelivery.enqueueEngagement(peek.message);
+    _proactiveDelivery.enqueueEngagement(
+      peek.message.tagged(
+        topic: FeedTopic.world,
+        feedType: FeedType.warning,
+        source: 'weather',
+        ttl: const Duration(hours: 12),
+      ),
+    );
 
     final name = _car.nickname.trim().isNotEmpty
         ? _car.nickname.trim()
@@ -961,6 +998,12 @@ class _MainScreenState extends State<MainScreen>
         actionLabel2: msg.actionLabel2,
         actionType2: msg.actionType2,
         actionUrl2: msg.actionUrl2,
+        topic: msg.topic ?? CarFeedService.topicForKind(kind),
+        feedType: msg.feedType ?? CarFeedService.typeForKind(kind),
+        ttl: msg.ttl,
+        source: msg.source,
+        eventKey: msg.eventKey,
+        deepLink: msg.deepLink,
       ),
     );
     await CarEngagementPolicy.markSent(prefs, _car.id, kind);
@@ -1583,9 +1626,9 @@ class _MainScreenState extends State<MainScreen>
       if (!mounted) return;
       setState(() => _hubInsights = ins);
       // Юбилей / сезон / итог недели — один раз, тихо, в чат (без пуша).
-      for (final line in [
-        (ins.eventText ?? '').trim(),
-        (ins.weeklyText ?? '').trim(),
+      for (final (line, topic, type) in [
+        ((ins.eventText ?? '').trim(), FeedTopic.history, FeedType.memory),
+        ((ins.weeklyText ?? '').trim(), FeedTopic.trips, FeedType.information),
       ]) {
         if (line.isEmpty) continue;
         final dup = _messages.any(
@@ -1593,7 +1636,13 @@ class _MainScreenState extends State<MainScreen>
         );
         if (!dup) {
           setState(() {
-            _messages.add(ChatMessage.ai(line, emotion: ChatMessageEmotion.joy));
+            _messages.add(ChatMessage.ai(
+              line,
+              emotion: ChatMessageEmotion.joy,
+              topic: topic,
+              feedType: type,
+              source: 'hub',
+            ));
           });
           _schedulePersistChat();
         }
@@ -2360,9 +2409,15 @@ class _MainScreenState extends State<MainScreen>
         }),
       );
     }
+    // Погода — повод быть внимательнее, но не тревога: сцену не красим.
+    final weather = CarFeedService.inferTopic(msg) == FeedTopic.world;
     setState(() {
       _messages.add(msg);
-      final mood = _moodFromProactiveEmotion(msg.emotion ?? ChatMessageEmotion.neutral);
+      final mood = _moodFromProactiveEmotion(
+        weather
+            ? ChatMessageEmotion.care
+            : (msg.emotion ?? ChatMessageEmotion.neutral),
+      );
       _chatMoodKindOverride = mood.$1;
       _chatMoodTextOverride = mood.$2;
     });
@@ -2438,7 +2493,15 @@ class _MainScreenState extends State<MainScreen>
       longitude: lon,
     );
     if (msg == null || !mounted) return;
-    await _pushEngagementMessage(msg, speakAloud: true);
+    await _pushEngagementMessage(
+      msg.tagged(
+        topic: FeedTopic.care,
+        feedType: FeedType.dailyCare,
+        source: 'places',
+        ttl: const Duration(hours: 3),
+      ),
+      speakAloud: true,
+    );
   }
 
   Future<void> _maybePushChatDigestsOnResume() async {
@@ -2929,7 +2992,10 @@ class _MainScreenState extends State<MainScreen>
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Очистить чат?'),
-        content: const Text('Вся переписка с ассистентом для этой машины будет удалена.'),
+        content: const Text(
+          'Вся переписка с ассистентом для этой машины будет удалена. '
+          'Память машины, поездки, расходы и история обслуживания останутся.',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Очистить')),
@@ -3726,6 +3792,7 @@ class _MainScreenState extends State<MainScreen>
     _appUpdateBadgeTimer?.cancel();
     _placeGeofenceTimer?.cancel();
     _placeGeofenceWarmupTimer?.cancel();
+    _worldDispose();
     _proactiveDelivery.clear();
     _personalityPingTimer?.cancel();
     _newsTravelTimer?.cancel();
@@ -4060,6 +4127,8 @@ class _MainScreenState extends State<MainScreen>
         _hubChargeOrTow =
             sp.getBool('car_${_car.id}_charge_or_tow_live') ?? false;
       });
+      unawaited(_engineRunTick());
+      _worldOnMovementLabel(text);
       await _refreshBondScore();
     } catch (_) {}
   }
@@ -4397,6 +4466,9 @@ class _MainScreenState extends State<MainScreen>
     final actionUrl = actionSlot == 0
         ? message.actionUrl
         : (actionSlot == 1 ? message.actionUrl2 : message.actionUrl3);
+    // Память и забота: подтверждение фактов, мест, рассказа.
+    if (await _worldHandleChatAction(message, t, actionUrl)) return;
+    if (!mounted) return;
     if (t == 'send_sms_command') {
       final cmd = (actionUrl ?? '').trim();
       if (cmd.isEmpty) return;
@@ -4755,7 +4827,8 @@ class _MainScreenState extends State<MainScreen>
     // "разблок..." отсекаем отдельным `unblockRegex` выше (порядок важен).
     // В Dart RegExp нет lookaround (например (?!...)), поэтому не используем их.
     final blockRegex = RegExp(
-      r'\b(блокир|заблок|иммо|immobil|запрет(и|ить)?\s+запуск|запрет\s+запуска)\b',
+      // `\b` кириллицу не видит, а здесь основы слов — граница не нужна.
+      r'(блокир|заблок|иммобил|immobil|запрет(и|ить)?\s+запуск|запрет\s+запуска)',
     );
 
     final isLockIntent = blockRegex.hasMatch(lower) || unblockRegex.hasMatch(lower);
@@ -6265,6 +6338,7 @@ class _MainScreenState extends State<MainScreen>
     final auth = Provider.of<AuthProvider>(context, listen: false);
     _remoteCommandUserNotified = false;
     if (auth.isDemoAccount) {
+      unawaited(_noteEngineCommandSent(command));
       return (
         ok: true,
         queued: false,
@@ -6299,6 +6373,8 @@ class _MainScreenState extends State<MainScreen>
       final reachedDevice =
           res['device_ack'] == true || res['delivered'] == true;
       // Очередь и запись на шлюз — ещё не ответ блока.
+      // Статус двигателя дальше меняется только по данным машины.
+      unawaited(_noteEngineCommandSent(command));
       return (
         ok: true,
         queued: queued,
@@ -6342,6 +6418,7 @@ class _MainScreenState extends State<MainScreen>
       return (ok: false, queued: false, reachedDevice: false, viaSms: false, commandId: null);
     }
     await _sendSmsCommand(command);
+    unawaited(_noteEngineCommandSent(command));
     return (ok: true, queued: false, reachedDevice: false, viaSms: true, commandId: null);
   }
 
@@ -6602,6 +6679,9 @@ class _MainScreenState extends State<MainScreen>
         now: DateTime.now(),
       );
     });
+
+    unawaited(_engineRunTick());
+    _worldOnMovementLabel(movement);
 
     await CarBackgroundAlertService.evaluateAndNotify(
       carId: _car.id,
@@ -8079,19 +8159,6 @@ class _MainScreenState extends State<MainScreen>
     final feeling = liveVoltage != null && liveVoltage.active
         ? liveVoltage.cardText
         : (moodTip.isNotEmpty ? moodTip : presence);
-    String chatMessage = '';
-    ChatMessage? lastAi;
-    for (var i = _messages.length - 1; i >= 0; i--) {
-      if (!_messages[i].isUserMessage) {
-        lastAi = _messages[i];
-        break;
-      }
-    }
-    final raw = lastAi?.text.trim() ?? '';
-    if (raw.isNotEmpty) {
-      chatMessage = ChatEmotionTags.parse(raw).text.trim();
-      if (chatMessage.isEmpty) chatMessage = raw;
-    }
     final alert = _hubAlertText();
     // Без трекера: в строке телематики вместо скорости — пробег; тап → ввод в чате.
     final auth = Provider.of<AuthProvider>(context, listen: false);
@@ -8108,11 +8175,13 @@ class _MainScreenState extends State<MainScreen>
       carName: _car.getDisplayName(),
       moodKey: moodKey.isEmpty ? 'calm' : moodKey,
       moodLabel: moodLabel.isEmpty ? 'Мне спокойно' : moodLabel,
-      // Карточка: пояснение настроения ↔ последнее сообщение чата (раз в минуту).
-      messageText: chatMessage,
-      feelingText: feeling,
-      extraTexts: _hubInsights.extraTexts,
+      // Лента: посты — сообщения общего чата и живые строки состояния.
+      feedPosts: _buildHubFeed(alert: alert, feeling: feeling),
+      onFeedPostTap: _onFeedPostTap,
+      onFeedPostShown: _onFeedPostShown,
+      onOpenMemory: _worldEnabled ? () => unawaited(_openCarMemory()) : null,
       alertText: alert,
+      alertTintsScene: !_alertIsWeather(alert),
       onAlertTap: _onHubAlertTap,
       showCloseDay: _hubInsights.showCloseDay,
       onCloseDay: _onHubCloseDayTap,
@@ -8187,6 +8256,7 @@ class _MainScreenState extends State<MainScreen>
           morningText: _hubInsights.morningText,
           careText: _hubInsights.careText,
           sceneLine: _hubInsights.sceneLine,
+          daySketch: _hubInsights.daySketch,
           askTodayKm: _hubInsights.askTodayKm,
           showCloseDay: false,
         );
@@ -8832,7 +8902,6 @@ class _MainScreenState extends State<MainScreen>
   }
 
   String get _engineLockPrefKey => 'engine_start_lock_v1_${_car.id}';
-  String get _engineRunPrefKey => 'engine_run_command_v1_${_car.id}';
   String get _hotkeepPrefKey => 'car_${_car.id}_hotkeep_target_c';
 
   int _savedScaleCelsius(int? raw) {
@@ -8854,26 +8923,27 @@ class _MainScreenState extends State<MainScreen>
 
   List<DriveControlCommand> _driveCommandRows({
     required bool locked,
-    required bool running,
+    required EngineRunDisplay engine,
     required int warm,
     required int keep,
   }) {
     final enabled = _driveMenuKeys ?? const <String>{};
     final busy = _driveCmdBusy;
+    final stops = engine.tapStops;
     return <DriveControlCommand>[
       if (enabled.contains('engine_start'))
         DriveControlCommand(
-          title: running ? 'Заглушить двигатель' : 'Запуск двигателя',
-          status: busy
-              ? 'Отправка…'
-              : (running ? 'Сейчас: запущен' : 'Сейчас: заглушен'),
+          title: engine.title,
+          status: busy ? 'Отправка…' : engine.status,
           explanation:
-              'Нажатие запускает двигатель. После успешной отправки строка меняется на «Заглушить двигатель». '
-              'Повторное нажатие глушит мотор.',
-          icon: running ? Icons.stop_circle_outlined : Icons.key_rounded,
+              'Нажатие отправляет команду запуска. Пока машина не подтвердила запуск ростом '
+              'напряжения, статус — «Завожу двигатель». После подтверждения — «Двигатель запущен», '
+              'а строка меняется на «Заглушить двигатель». Если мотор заглох или вы уехали, '
+              'строка снова становится «Запуск двигателя».',
+          icon: stops ? Icons.stop_circle_outlined : Icons.key_rounded,
           imageAsset: 'assets/controls/drive_start.jpg',
           forAllKits: false,
-          onTap: busy ? null : () => unawaited(_toggleEngineRun(start: !running)),
+          onTap: busy ? null : () => unawaited(_toggleEngineRun(start: !stops)),
         ),
       if (enabled.contains('warmup'))
         DriveControlCommand(
@@ -8964,6 +9034,7 @@ class _MainScreenState extends State<MainScreen>
         const SnackBar(content: Text('Нужен доступ к геолокации для записи')),
       );
     }
+    if (ok) unawaited(_worldOnTripStarted(source: 'phone'));
     await _refreshDriveSheet();
     unawaited(WidgetDataService.updateWidgetData(_car));
   }
@@ -9062,13 +9133,24 @@ class _MainScreenState extends State<MainScreen>
       'id': tripId,
       'km': data.km,
       'startedAt': data.startedAt?.toIso8601String(),
+      // Время прибытия нужно, чтобы замечать привычки (дом, работа, выезды).
+      'endedAt': DateTime.now().toIso8601String(),
       'startLat': start.lat,
       'startLon': start.lon,
       'endLat': end.lat,
       'endLon': end.lon,
     });
-    if (log.length > 30) log.removeRange(30, log.length);
+    // 120 поездок — около двух месяцев: хватает, чтобы увидеть привычки.
+    if (log.length > 120) log.removeRange(120, log.length);
     await prefs.setString(logKey, jsonEncode(log));
+    unawaited(
+      _worldOnTripFinished(
+        source: 'phone',
+        km: data.km,
+        tripId: '$tripId',
+        startedAt: data.startedAt,
+      ),
+    );
     CarCloudSyncService.schedulePush(auth.apiService, _car.id);
     unawaited(WidgetDataService.updateWidgetData(_car));
     if (!mounted) return;
@@ -9144,7 +9226,11 @@ class _MainScreenState extends State<MainScreen>
       chatText: _latestAssistantText(),
       commands: _driveCommandRows(
         locked: prefs.getString(_engineLockPrefKey) == 'locked',
-        running: prefs.getString(_engineRunPrefKey) == 'running',
+        engine: EngineRunLogic.display(
+          EngineRunStore.load(prefs, _car.id),
+          _engineEvidence(prefs),
+          DateTime.now(),
+        ),
         warm: _savedScaleCelsius(prefs.getInt('car_${_car.id}_warmup_target_c')),
         keep: _savedScaleCelsius(prefs.getInt(_hotkeepPrefKey)),
       ),
@@ -9207,8 +9293,6 @@ class _MainScreenState extends State<MainScreen>
       if (!mounted) return;
       if (r.ok) {
         await _rememberWarmupTargetForCommand(command);
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_engineRunPrefKey, start ? 'running' : 'stopped');
       }
       if (!mounted) return;
       _addCommandDelivery(
@@ -9285,8 +9369,6 @@ class _MainScreenState extends State<MainScreen>
       if (!mounted) return;
       if (r.ok) {
         await _rememberWarmupTargetForCommand(command);
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_engineRunPrefKey, 'running');
       }
       if (!mounted) return;
       _addCommandDelivery(
