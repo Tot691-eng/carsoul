@@ -80,6 +80,15 @@ void main() {
   });
 
   group('command delivery', () {
+    test('любая remote-команда срочная для доставки (в т.ч. новые скрипты)', () {
+      expect(CommandDelivery.isUrgentRemoteCommand('start'), isTrue);
+      expect(CommandDelivery.isUrgentRemoteCommand('lock'), isTrue);
+      expect(CommandDelivery.isUrgentRemoteCommand('myscript42'), isTrue);
+      expect(CommandDelivery.isUrgentRemoteCommand('dtm:out0=1'), isTrue);
+      expect(CommandDelivery.isUrgentRemoteCommand(''), isFalse);
+      expect(CommandDelivery.isUrgentRemoteCommand(null), isFalse);
+    });
+
     test('очередь не выглядит как успех', () {
       final d = CommandDelivery.feedback(
         transportOk: true,

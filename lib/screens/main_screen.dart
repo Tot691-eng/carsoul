@@ -6236,6 +6236,9 @@ class _MainScreenState extends State<MainScreen>
     return c == 'start' || c.startsWith('hot');
   }
 
+  bool _isUrgentRemoteCommand(String? command) =>
+      CommandDelivery.isUrgentRemoteCommand(command);
+
   /// Пока экран открыт, ждём ответ прибора и обновляем тот же пузырь.
   /// Для запуска: не дольше [CommandDelivery.onlineWait], затем предложение SMS.
   Future<void> _watchCommandAck({
@@ -6302,7 +6305,7 @@ class _MainScreenState extends State<MainScreen>
       final cmd = (remoteCommand ?? '').trim();
       final offerSms = phone.isNotEmpty &&
           cmd.isNotEmpty &&
-          _isEngineStartRemoteCommand(cmd);
+          _isUrgentRemoteCommand(cmd);
       if (offerSms) {
         final offer = CommandDelivery.smsOfferAfterWait(action: action);
         setState(() {
@@ -6370,11 +6373,23 @@ class _MainScreenState extends State<MainScreen>
       final res = await api.sendTelemetryCommand(_car.id, command);
       final sentViaGateway = res['sent_via_gateway'] == true;
       final queued = res['queued'] == true && !sentViaGateway;
-      final reachedDevice =
-          res['device_ack'] == true || res['delivered'] == true;
-      // Очередь и запись на шлюз — ещё не ответ блока.
-      // Статус двигателя дальше меняется только по данным машины.
+      final reachedDevice = res['device_ack'] == true ||
+          res['delivered'] == true ||
+          (res['delivered_live'] is num && (res['delivered_live'] as num) > 0) ||
+          (res['status']?.toString() == 'sent');
+      final preferSms = res['prefer_sms'] == true ||
+          (_isUrgentRemoteCommand(command) &&
+              res['device_online'] == false &&
+              queued &&
+              !reachedDevice);
       unawaited(_noteEngineCommandSent(command));
+      if (preferSms) {
+        final sms = await _sendUrgentCommandViaSms(
+          command,
+          commandId: _commandIdOf(res),
+        );
+        if (sms != null) return sms;
+      }
       return (
         ok: true,
         queued: queued,
@@ -6383,7 +6398,13 @@ class _MainScreenState extends State<MainScreen>
         commandId: _commandIdOf(res),
       );
     } catch (_) {
-      // TCP не удалось — спрашиваем про SMS.
+      // TCP не удалось — для экстренных сразу SMS, иначе спрашиваем.
+    }
+
+    if (_isUrgentRemoteCommand(command)) {
+      final sms = await _sendUrgentCommandViaSms(command);
+      if (sms != null) return sms;
+      return (ok: false, queued: false, reachedDevice: false, viaSms: false, commandId: null);
     }
 
     final phone = _car.phoneNumber.trim();
@@ -7416,6 +7437,49 @@ class _MainScreenState extends State<MainScreen>
       ),
     );
     return confirmed == true;
+  }
+
+  /// Экстренный канал: блок в deep sleep без live TCP — SMS сразу, без ожидания 30 мин.
+  Future<({bool ok, bool queued, bool reachedDevice, bool viaSms, int? commandId})?>
+      _sendUrgentCommandViaSms(String command, {int? commandId}) async {
+    final phone = _car.phoneNumber.trim();
+    if (phone.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _messages.add(ChatMessage.ai(
+            CommandDelivery.needSimPhonePrompt(),
+            emotion: ChatMessageEmotion.alert,
+          ));
+        });
+        _scrollToBottom();
+        _schedulePersistChat();
+        _remoteCommandUserNotified = true;
+      }
+      return (ok: false, queued: false, reachedDevice: false, viaSms: false, commandId: commandId);
+    }
+    if (mounted && _isLoading) {
+      setState(() => _isLoading = false);
+    }
+    final action = GalileoRemoteCommandLocal.describeForUser(command);
+    if (mounted) {
+      setState(() {
+        _messages.add(ChatMessage.ai(
+          CommandDelivery.urgentSmsPrompt(action: action),
+          emotion: ChatMessageEmotion.warning,
+        ));
+      });
+      _scrollToBottom();
+      _schedulePersistChat();
+    }
+    await _sendSmsCommand(command);
+    unawaited(_noteEngineCommandSent(command));
+    return (
+      ok: true,
+      queued: false,
+      reachedDevice: false,
+      viaSms: true,
+      commandId: commandId,
+    );
   }
 
   Future<void> _sendSmsCommand(String command) async {

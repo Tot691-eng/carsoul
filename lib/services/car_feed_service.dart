@@ -236,6 +236,9 @@ class CarFeedService {
       if (m.isUserMessage) continue;
       final text = tidy(m.text);
       if (text.isEmpty) continue;
+      // Просроченные (в т.ч. снятые статусы команд) — никогда в ленте,
+      // даже если это «последнее» сообщение чата.
+      if (_expired(m, t0)) continue;
       final isLatest = !latestTaken;
       if (!isLatest) {
         if (chatPosts >= 6) break;
@@ -245,7 +248,6 @@ class CarFeedService {
         final afterUser = i > 0 && messages[i - 1].isUserMessage;
         // Ответ на вопрос владельца — это диалог, а не пост ленты.
         if (!tagged && afterUser) continue;
-        if (_expired(m, t0)) continue;
         if (m.shownCount >= maxShows) continue;
         if ((m.reaction ?? '').isNotEmpty) continue;
         final read = m.readAt;

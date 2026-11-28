@@ -37,6 +37,29 @@ class CommandDelivery {
         a.contains('прогрев');
   }
 
+  /// Любая remote-команда трекеру: сразу live TCP или SMS, без паркового пинга.
+  /// Не whitelist — новые коды Galileo (двери, прогрев, свои скрипты) тоже.
+  static bool isUrgentRemoteCommand(String? command) =>
+      (command ?? '').trim().isNotEmpty;
+
+  static String urgentSmsPrompt({required String action}) {
+    final a = action.trim();
+    if (isEngineStartAction(a)) {
+      return 'Сейчас нет живой сессии с блоком (стоянка / deep sleep). '
+          'Отправляю команду запуска по SMS сразу — не жду пинг раз в полчаса.';
+    }
+    if (a.isEmpty) {
+      return 'Сейчас нет живой сессии с блоком. Отправляю команду по SMS сразу.';
+    }
+    return 'Сейчас нет живой сессии с блоком. Отправляю «$a» по SMS сразу.';
+  }
+
+  static String needSimPhonePrompt() {
+    return 'Экстренная команда не уйдёт по интернету: блок не на связи, '
+        'а номер SIM трекера в карточке машины не указан. '
+        'Добавьте номер SIM — тогда запуск и блокировка смогут идти по SMS сразу.';
+  }
+
   /// Очередь на сервере — от лица машины, без «блок / трекер / очередь».
   static String _queuedCarReply(String action) {
     final a = action.trim();
