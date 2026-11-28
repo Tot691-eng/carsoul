@@ -35,6 +35,7 @@ import '../services/saved_route_map_preview.dart';
 import '../services/saved_routes_store.dart';
 import 'trip_history_screen.dart';
 import '../models/saved_route.dart';
+import '../widgets/routes_menu_sheet.dart';
 import '../services/widget_data_service.dart';
 import '../services/mileage_sync_service.dart';
 import '../services/telemetry_snapshot_service.dart';
@@ -8276,6 +8277,7 @@ class _MainScreenState extends State<MainScreen>
       onOpenService: () => _goToMainSection(2),
       onOpenHistory: () => _goToMainSection(3),
       onOpenTripHistory: _openTripHistory,
+      onOpenRoutes: _openRoutesFromHub,
       onOpenEconomy: () => _goToMainSection(4),
       onEconomySave: () => unawaited(_showEconomySaveFromHub()),
       onDocuments: () => unawaited(_showDocumentsFromHub()),
@@ -9504,12 +9506,26 @@ class _MainScreenState extends State<MainScreen>
       MaterialPageRoute<void>(
         builder: (context) => TripHistoryScreen(
           userId: auth.userId,
+          car: _car,
           onOpenOnMap: (route) {
             SavedRouteMapPreview.instance.show(route);
             Navigator.of(context).pop();
             _goToMainSection(1);
           },
         ),
+      ),
+    );
+  }
+
+  void _openRoutesFromHub() {
+    unawaited(
+      showRoutesMenuSheet(
+        context,
+        useRootNavigator: true,
+        onShowRouteOnMap: (route) async {
+          SavedRouteMapPreview.instance.show(route);
+          _goToMainSection(1);
+        },
       ),
     );
   }

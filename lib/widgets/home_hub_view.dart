@@ -71,6 +71,7 @@ class HomeHubView extends StatelessWidget {
     required this.onOpenService,
     required this.onOpenHistory,
     required this.onOpenTripHistory,
+    this.onOpenRoutes,
     required this.onOpenEconomy,
     required this.onEconomySave,
     required this.onDocuments,
@@ -111,8 +112,10 @@ class HomeHubView extends StatelessWidget {
   final ValueChanged<HubFeedPost> onFeedPostTap;
   /// Пост стал виден: для счётчика показов.
   final ValueChanged<HubFeedPost>? onFeedPostShown;
-  /// Пункт «Наша память» в меню «+».
+  /// Пункт «Информация» в меню «+».
   final VoidCallback? onOpenMemory;
+  /// Пункт «Маршруты» (как на карте).
+  final VoidCallback? onOpenRoutes;
   final String? alertText;
   /// false — предупреждение есть (погода), но фон сцены не окрашиваем.
   final bool alertTintsScene;
@@ -331,6 +334,7 @@ class HomeHubView extends StatelessWidget {
                 onEconomy: onOpenEconomy,
                 onHistory: onOpenHistory,
                 onTripHistory: onOpenTripHistory,
+                onRoutes: onOpenRoutes,
                 onAchievements: onOpenAchievements,
                 onMemory: onOpenMemory,
                 onSave: onEconomySave,
@@ -1335,6 +1339,7 @@ void _openHubPlusMenu(
   required VoidCallback onEconomy,
   required VoidCallback onHistory,
   required VoidCallback onTripHistory,
+  VoidCallback? onRoutes,
   required VoidCallback onAchievements,
   VoidCallback? onMemory,
   required VoidCallback onSave,
@@ -1380,6 +1385,18 @@ void _openHubPlusMenu(
           mainAxisSize: MainAxisSize.min,
           children: [
             row(
+              key: mapKey,
+              icon: Icons.map_outlined,
+              label: 'Карта',
+              onTap: onMap,
+            ),
+            if (onRoutes != null)
+              row(
+                icon: Icons.signpost_outlined,
+                label: 'Маршруты',
+                onTap: onRoutes,
+              ),
+            row(
               icon: Icons.document_scanner_outlined,
               label: 'Сканировать',
               onTap: () => unawaited(_pickScanKind(context)),
@@ -1396,20 +1413,20 @@ void _openHubPlusMenu(
             ),
             if (onMemory != null)
               row(
-                icon: Icons.auto_stories_outlined,
-                label: 'Наша память',
+                icon: Icons.info_outline_rounded,
+                label: 'Информация',
                 onTap: onMemory,
               ),
+            row(
+              icon: Icons.route_outlined,
+              label: 'История поездок',
+              onTap: onTripHistory,
+            ),
             row(
               key: historyKey,
               icon: Icons.history_outlined,
               label: 'История ремонтов',
               onTap: onHistory,
-            ),
-            row(
-              icon: Icons.route_outlined,
-              label: 'История поездок',
-              onTap: onTripHistory,
             ),
             row(
               key: economyKey,
@@ -1422,12 +1439,6 @@ void _openHubPlusMenu(
               icon: Icons.build_outlined,
               label: 'Сервис',
               onTap: onService,
-            ),
-            row(
-              key: mapKey,
-              icon: Icons.map_outlined,
-              label: 'Карта',
-              onTap: onMap,
             ),
           ],
         ),

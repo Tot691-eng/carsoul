@@ -31,9 +31,10 @@ class CarEngagementPolicy {
   /// Минимальный интервал между любыми несрочными проактивными сообщениями.
   static const Duration casualMinGapSteady = Duration(minutes: 5);
 
-  static const Duration newsIntervalSteady = Duration(hours: 18);
-  /// Поездки / места — чаще, но не спам.
-  static const Duration travelIntervalSteady = Duration(days: 2);
+  /// Автоновости — несколько раз в сутки, без спама.
+  static const Duration newsIntervalSteady = Duration(hours: 8);
+  /// Идеи поездок / места — чаще, чтобы лента «жила».
+  static const Duration travelIntervalSteady = Duration(hours: 18);
   static const Duration digestInterval = Duration(days: 2);
   static const Duration capabilityHintIntervalSteady = Duration(days: 5);
   static const Duration personalityPingInterval = Duration(hours: 20);
@@ -211,8 +212,9 @@ class CarEngagementPolicy {
   static bool canSendContent(SharedPreferences prefs, int carId, [CasualEngagementKind? kind]) {
     final ymd = _ymd(DateTime.now());
     if (kind != null && _isDedicatedContent(kind)) {
-      // В первые дни — до 2 новостей/поездок в сутки (знакомство), потом 1.
-      final cap = daysSinceFirstOpen(prefs, carId) <= 3 ? 2 : 1;
+      // Больше слотов: новости и идеи поездок заметны в ленте.
+      final days = daysSinceFirstOpen(prefs, carId);
+      final cap = days <= 3 ? 4 : (days <= 7 ? 3 : 2);
       return (prefs.getInt(_dedicatedContentKey(carId, kind, ymd)) ?? 0) < cap;
     }
     final count = prefs.getInt(_contentCountKey(carId, ymd)) ?? 0;
