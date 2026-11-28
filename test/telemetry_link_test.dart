@@ -61,17 +61,17 @@ void main() {
       );
     });
 
-    test('порог 15 минут', () {
+    test('порог 45 минут (стоянка XS / deep sleep)', () {
       expect(
         TelemetryLink.classify(
-          now.subtract(const Duration(minutes: 15)),
+          now.subtract(const Duration(minutes: 45)),
           now: now,
         ),
         TelemetryLinkKind.fresh,
       );
       expect(
         TelemetryLink.classify(
-          now.subtract(const Duration(minutes: 16)),
+          now.subtract(const Duration(minutes: 46)),
           now: now,
         ),
         TelemetryLinkKind.quiet,
@@ -89,8 +89,10 @@ void main() {
       );
       expect(d.tone, 'warning');
       expect(d.reachedDevice, isFalse);
-      expect(d.text, contains('выйду на связь'));
+      expect(d.text, contains('Ожидаем запуска'));
+      expect(d.text, contains('отпишусь'));
       expect(d.text.contains('передано'), isFalse);
+      expect(d.text.contains('дошла до блока'), isFalse);
     });
 
     test('подтверждение блока', () {

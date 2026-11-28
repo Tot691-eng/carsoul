@@ -7,7 +7,9 @@ class TelemetryLink {
   TelemetryLink._();
 
   /// Дольше этого порога точка считается устаревшей.
-  static const Duration freshFor = Duration(minutes: 15);
+  /// XS на стоянке ночью шлёт раз в ~20–30 мин (deep sleep) — 15 мин давало ложное
+  /// «нет связи» через пару часов парковки между пингами.
+  static const Duration freshFor = Duration(minutes: 45);
 
   static DateTime? parsePointTime(dynamic raw) => TelemetryTimeUtils.parseUtc(raw);
 
