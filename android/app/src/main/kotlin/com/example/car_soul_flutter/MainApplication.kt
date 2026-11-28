@@ -1,4 +1,4 @@
-package ru.carsoul.app
+package com.example.car_soul_flutter
 
 import android.app.Application
 import com.yandex.mapkit.MapKitFactory

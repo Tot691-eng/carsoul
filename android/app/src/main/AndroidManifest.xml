@@ -26,12 +26,12 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <!-- Друзья: телефонная книга -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
-    <!-- REQUEST_INSTALL_PACKAGES — только flavor sideload (см. src/sideload). -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application
         android:name=".MainApplication"
-        android:label="@string/carsoul_app_name"
+        android:label="CarSoul 1.2"
         android:icon="@mipmap/ic_launcher"
-        android:usesCleartextTraffic="false"
+        android:usesCleartextTraffic="true"
         android:networkSecurityConfig="@xml/network_security_config">
         <activity
             android:name=".MainActivity"

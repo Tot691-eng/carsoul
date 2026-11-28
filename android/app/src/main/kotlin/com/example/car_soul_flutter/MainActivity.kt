@@ -1,4 +1,4 @@
-package ru.carsoul.app
+package com.example.car_soul_flutter
 
 import android.app.PendingIntent
 import android.content.Context
@@ -11,9 +11,9 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
-    private val CHANNEL = "ru.carsoul.app/widget"
+    private val CHANNEL = "com.example.car_soul_flutter/widget"
     private val PACKAGE_INFO_CHANNEL = "carsoul/package_info"
-    private val ACTIVITY_CHANNEL = "ru.carsoul.app/activity"
+    private val ACTIVITY_CHANNEL = "com.example.car_soul_flutter/activity"
     private var widgetChannel: MethodChannel? = null
     private var mediaBridge: CarsoulMediaSessionBridge? = null
 

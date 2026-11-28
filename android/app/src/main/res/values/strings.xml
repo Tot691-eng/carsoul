@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Flavor resValue переопределяет; fallback для IDE/линтеров. -->
-    <string name="carsoul_app_name">CarSoul</string>
+    <string name="widget_description">Статус автомобиля Car Soul</string>
 </resources>

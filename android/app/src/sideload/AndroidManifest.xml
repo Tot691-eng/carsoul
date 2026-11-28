@@ -1,6 +1,0 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Своя раздача APK (api.ewaz-m.ru), не для Play. -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <application android:usesCleartextTraffic="true"
-        android:networkSecurityConfig="@xml/network_security_config" />
-</manifest>

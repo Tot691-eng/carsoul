@@ -497,10 +497,9 @@ class _MainScreenState extends State<MainScreen>
   bool? _worldRemoteStartOk;
   CarStatusKind _chatStatusKind = CarStatusKind.parked;
   String _chatStatusText = 'нет данных';
-  static const MethodChannel _widgetChannel =
-      MethodChannel('ru.carsoul.app/widget');
+  static const MethodChannel _widgetChannel = MethodChannel('com.example.car_soul_flutter/widget');
   static const MethodChannel _activityChannel =
-      MethodChannel('ru.carsoul.app/activity');
+      MethodChannel('com.example.car_soul_flutter/activity');
   /// Увеличивается после добавления данных из чата — перезагружает История/Экономика
   int _dataVersion = 0;
   /// Смена ключа шапки чата после обновления фото в «Данные автомобиля»

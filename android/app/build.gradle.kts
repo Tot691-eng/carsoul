@@ -1,6 +1,3 @@
-import java.util.Properties
-import java.io.FileInputStream
-
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -14,14 +11,8 @@ if (googleServicesJson.exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
 
-val keystorePropertiesFile = rootProject.file("key.properties")
-val keystoreProperties = Properties()
-if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
-}
-
 android {
-    namespace = "ru.carsoul.app"
+    namespace = "com.example.car_soul_flutter"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -37,7 +28,10 @@ android {
     }
 
     defaultConfig {
-        applicationId = "ru.carsoul.app"
+        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+        applicationId = "com.example.car_soul_flutter"
+        // You can update the following values to match your application needs.
+        // For more information, see: https://flutter.dev/to/review-gradle-config.
         // yandex_mapkit 4.x требует minSdk 26
         minSdk = 26
         targetSdk = flutter.targetSdkVersion
@@ -48,18 +42,6 @@ android {
         ndk {
             abiFilters.clear()
             abiFilters += listOf("arm64-v8a")
-        }
-    }
-
-    flavorDimensions += "dist"
-    productFlavors {
-        create("sideload") {
-            dimension = "dist"
-            resValue("string", "carsoul_app_name", "CarSoul")
-        }
-        create("play") {
-            dimension = "dist"
-            resValue("string", "carsoul_app_name", "CarSoul")
         }
     }
 
@@ -82,17 +64,6 @@ android {
             enableV2Signing = true
             enableV3Signing = true
         }
-        create("release") {
-            if (keystorePropertiesFile.exists()) {
-                keyAlias = keystoreProperties["keyAlias"] as String
-                keyPassword = keystoreProperties["keyPassword"] as String
-                storeFile = file(keystoreProperties["storeFile"] as String)
-                storePassword = keystoreProperties["storePassword"] as String
-                enableV1Signing = true
-                enableV2Signing = true
-                enableV3Signing = true
-            }
-        }
     }
 
     buildTypes {
@@ -103,12 +74,9 @@ android {
             }
         }
         release {
-            signingConfig = if (keystorePropertiesFile.exists()) {
-                signingConfigs.getByName("release")
-            } else {
-                // Локальные sideload-сборки без upload-ключа — как раньше на debug.
-                signingConfigs.getByName("debug")
-            }
+            // TODO: Add your own signing config for the release build.
+            // Signing with the debug keys for now, so `flutter run --release` works.
+            signingConfig = signingConfigs.getByName("debug")
             ndk {
                 abiFilters.clear()
                 abiFilters += listOf("arm64-v8a")

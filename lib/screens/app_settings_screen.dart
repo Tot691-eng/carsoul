@@ -9,7 +9,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../providers/auth_provider.dart';
 import '../providers/theme_mode_provider.dart';
 import '../providers/map_provider_settings.dart';
-import '../utils/carsoul_distribution.dart';
 import '../utils/constants.dart';
 import '../utils/feature_flags.dart';
 import '../services/feature_tour_service.dart';
@@ -1624,13 +1623,6 @@ class _AppUpdateSettingsTileState extends State<_AppUpdateSettingsTile> {
 
   Future<void> _openDownload() async {
     if (_downloading) return;
-    if (CarsoulDistribution.isPlayStore) {
-      final play = AppConstants.playStoreUrl.trim();
-      if (play.isNotEmpty) {
-        await AppSettingsScreen._launchExternalUrl(play);
-      }
-      return;
-    }
     final remoteUrl = (_remote?.apkUrl ?? '').trim();
     final url = remoteUrl.isNotEmpty ? remoteUrl : AppConstants.appDownloadUrl;
 
@@ -1710,8 +1702,6 @@ class _AppUpdateSettingsTileState extends State<_AppUpdateSettingsTile> {
         title: Text('Проверка обновлений…'),
       );
     }
-    final play = CarsoulDistribution.isPlayStore;
-    final actionLabel = play ? 'Google Play' : 'Скачать';
     if (_available && _remote != null) {
       return ListTile(
         leading: Badge(
@@ -1722,14 +1712,12 @@ class _AppUpdateSettingsTileState extends State<_AppUpdateSettingsTile> {
         subtitle: Text(
           _remote!.notes.isNotEmpty
               ? '${_remote!.label}\n${_remote!.notes}'
-              : play
-                  ? 'Версия ${_remote!.label} — обновите в Google Play'
-                  : 'Версия ${_remote!.label} — скачайте и установите APK',
+              : 'Версия ${_remote!.label} — скачайте и установите APK',
         ),
         isThreeLine: _remote!.notes.isNotEmpty,
         trailing: FilledButton(
           onPressed: _openDownload,
-          child: Text(actionLabel),
+          child: const Text('Скачать'),
         ),
         onTap: _openDownload,
         onLongPress: () async {
@@ -1756,7 +1744,7 @@ class _AppUpdateSettingsTileState extends State<_AppUpdateSettingsTile> {
         children: [
           TextButton(
             onPressed: _openDownload,
-            child: Text(actionLabel),
+            child: const Text('Скачать'),
           ),
           IconButton(
             tooltip: 'Проверить снова',

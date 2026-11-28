@@ -269,12 +269,10 @@ class AppConstants {
   static const String supportEmail = 'carsoul@ewaz-m.ru';
   /// Email для отзывов и сообщения о проблемах
   static const String feedbackEmail = 'carsoul@ewaz-m.ru';
-  /// Публичная политика для Play Data safety. Пусто = только in-app экран.
-  static const String privacyPolicyUrl = 'https://carsoul.app/privacy';
+  /// Пусто = открываем in-app политику конфиденциальности
+  static const String privacyPolicyUrl = '';
   static const String appStoreUrl = '';
-  /// После публикации заменить на реальный listing URL.
-  static const String playStoreUrl =
-      'https://play.google.com/store/apps/details?id=ru.carsoul.app';
+  static const String playStoreUrl = '';
 
   /// Deep-link базы (лендинг / веб пока может редиректить на APK).
   static const String garagePostShareBaseUrl = 'https://carsoul.app/p';
@@ -329,7 +327,7 @@ class AppConstants {
       'Попробуй Car Soul — приложение про авто, гараж, ленту и друзей.',
     );
     buf.writeln('$appDownloadLinkLabel:');
-    buf.write(_publicInstallUrl(preferLanding: true));
+    buf.write(appDownloadPageUrl);
     return buf.toString();
   }
 
@@ -339,18 +337,9 @@ class AppConstants {
     buf.writeln(productTagline);
     buf.writeln();
     buf.writeln('$appDownloadLinkLabel:');
-    buf.write(_publicInstallUrl());
+    // Прямая ссылка на APK — надёжнее meta-refresh в мессенджерах.
+    buf.write(appDownloadUrl);
     return buf.toString();
-  }
-
-  /// Play → listing; sideload → APK или страница скачивания.
-  static String _publicInstallUrl({bool preferLanding = false}) {
-    const dist =
-        String.fromEnvironment('CARSOUL_DIST', defaultValue: 'sideload');
-    if (dist == 'play' && playStoreUrl.trim().isNotEmpty) {
-      return playStoreUrl;
-    }
-    return preferLanding ? appDownloadPageUrl : appDownloadUrl;
   }
 
   /// Текст для внешнего шаринга поста (WhatsApp и т.п.).

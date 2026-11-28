@@ -1,4 +1,4 @@
-package ru.carsoul.app
+package com.example.car_soul_flutter
 
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
