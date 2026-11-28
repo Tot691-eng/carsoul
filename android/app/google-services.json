@@ -9,7 +9,7 @@
       "client_info": {
         "mobilesdk_app_id": "1:78110859849:android:a7a6845519c7e241879598",
         "android_client_info": {
-          "package_name": "com.example.car_soul_flutter"
+          "package_name": "ru.carsoul.app"
         }
       },
       "oauth_client": [],

@@ -1,4 +1,4 @@
-package com.example.car_soul_flutter
+package ru.carsoul.app
 
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -12,7 +12,7 @@ import java.io.File
 /// Чужой просмотр content:// на части телефонов видит обрезанный пакет
 /// и пишет «пакет недействителен».
 object ApkInstaller {
-    const val ACTION = "com.example.car_soul_flutter.INSTALL_STATUS"
+    const val ACTION = "ru.carsoul.app.INSTALL_STATUS"
 
     fun install(context: Context, path: String) {
         val file = File(path)

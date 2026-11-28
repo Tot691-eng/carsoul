@@ -1,4 +1,4 @@
-package com.example.car_soul_flutter
+package ru.carsoul.app
 
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider

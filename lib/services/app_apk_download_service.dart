@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import '../utils/carsoul_distribution.dart';
+
 /// Скачивание APK и вызов системного установщика (без браузера).
 class AppApkDownloadService {
   AppApkDownloadService._();
@@ -15,6 +17,12 @@ class AppApkDownloadService {
     String url, {
     void Function(double? progress)? onProgress,
   }) async {
+    if (CarsoulDistribution.isPlayStore) {
+      return (
+        ok: false,
+        message: 'В версии из Google Play обновления ставятся из магазина',
+      );
+    }
     if (!Platform.isAndroid) {
       return (ok: false, message: 'Обновление через APK только на Android');
     }

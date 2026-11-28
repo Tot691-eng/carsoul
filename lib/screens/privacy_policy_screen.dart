@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../utils/constants.dart';
 import '../ui/hub_theme.dart';
@@ -17,6 +18,7 @@ class PrivacyPolicyScreen extends StatelessWidget {
       height: 1.45,
       color: HubTheme.textOf(context),
     );
+    final webUrl = AppConstants.privacyPolicyUrl.trim();
     return Scaffold(
       appBar: AppBar(title: const Text('Политика конфиденциальности')),
       body: ListView(
@@ -34,6 +36,21 @@ class PrivacyPolicyScreen extends StatelessWidget {
             'Оператор: EWAZ-M · контакт: ${AppConstants.supportEmail}',
             style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
           ),
+          if (webUrl.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () async {
+                  final uri = Uri.tryParse(webUrl);
+                  if (uri == null) return;
+                  await launchUrl(uri, mode: LaunchMode.externalApplication);
+                },
+                icon: const Icon(Icons.open_in_new, size: 18),
+                label: const Text('Открыть на сайте'),
+              ),
+            ),
+          ],
           const SizedBox(height: 20),
           _h(context, '1. Общие положения'),
           Text(

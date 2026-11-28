@@ -1,4 +1,4 @@
-package com.example.car_soul_flutter
+package ru.carsoul.app
 
 import android.app.SearchManager
 import android.content.ComponentName

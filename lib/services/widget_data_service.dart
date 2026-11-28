@@ -9,7 +9,7 @@ import 'service_interval_store.dart';
 import 'virtual_odometer_service.dart';
 
 /// Канал для записи данных домашнего виджета (Android: SharedPreferences, iOS: UserDefaults в App Group).
-const String _channelName = 'com.example.car_soul_flutter/widget';
+const String _channelName = 'ru.carsoul.app/widget';
 
 /// Ключ имени авто в общем хранилище (для виджета и EmotionalSlogan).
 const String kCarNameKey = 'car_name';

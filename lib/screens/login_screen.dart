@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../features/login/presentation/widgets/emotional_slogan.dart';
+import '../utils/carsoul_distribution.dart';
 import 'car_selection_screen.dart';
 import 'forgot_password_screen.dart';
 import 'register_screen.dart';
@@ -102,9 +103,10 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 24),
                   Text(
-                    'Цифровая личность твоего автомобиля',
+                    'Окно в мир твоего автомобиля.\nУправляй',
                     style: TextStyle(
                       fontSize: 16,
+                      height: 1.35,
                       color: labelColor,
                     ),
                     textAlign: TextAlign.center,
@@ -213,36 +215,41 @@ class _LoginScreenState extends State<LoginScreen> {
                     },
                     child: const Text('Создать аккаунт Free'),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Для демо-режима можно войти как demo / demo',
-                    style: TextStyle(fontSize: 12, color: labelColor.withValues(alpha: 0.9)),
-                    textAlign: TextAlign.center,
-                  ),
-                  TextButton(
-                    onPressed: () {
-                      showDialog(
-                        context: context,
-                        builder: (ctx) => AlertDialog(
-                          title: const Text('Демо-аккаунт'),
-                          content: const Text(
-                            'Логин demo / demo — Toyota Camry «Ласточка» с демо-данными '
-                            'в разделах «История», «Экономика», «Обслуживание», чате и гараже. '
-                            'Кнопка «Старт» открывает набор команд без сервера. '
-                            'На карте есть демо-трек, в маршрутах — три демо-поездки. '
-                            'Данные вымышленные, без реального трекера.',
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.of(ctx).pop(),
-                              child: const Text('Понятно'),
+                  if (CarsoulDistribution.showDemoLoginHint) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Для демо-режима можно войти как demo / demo',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: labelColor.withValues(alpha: 0.9),
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        showDialog(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: const Text('Демо-аккаунт'),
+                            content: const Text(
+                              'Логин demo / demo — Toyota Camry «Ласточка» с демо-данными '
+                              'в разделах «История», «Экономика», «Обслуживание», чате и гараже. '
+                              'Кнопка «Старт» открывает набор команд без сервера. '
+                              'На карте есть демо-трек, в маршрутах — три демо-поездки. '
+                              'Данные вымышленные, без реального трекера.',
                             ),
-                          ],
-                        ),
-                      );
-                    },
-                    child: const Text('Что умеет демо-режим?'),
-                  ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.of(ctx).pop(),
+                                child: const Text('Понятно'),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                      child: const Text('Что умеет демо-режим?'),
+                    ),
+                  ],
                 ],
               ),
             ),
