@@ -79,6 +79,9 @@
 
 ## 7. Релиз
 
-- Версия: **2.0.326+417** (или следующий bump при сборке)
+- Версия: **2.0.326+417**
+- Commit: `ec5ed49`
 - Ветка: `cursor/nav-stability-route-smooth-934b`
+- APK: S3 `CarSoul.apk` / `CarSoul-2.0.326+417.apk` + `https://api.ewaz-m.ru/download/CarSoul.apk`
 - Road-test на телефоне: **BLOCKED** (только unit + APK build в агенте)
+- `git push`: часто **BLOCKED** на этой машине (нет credentials)
