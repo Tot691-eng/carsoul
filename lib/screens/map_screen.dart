@@ -3565,7 +3565,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     // Пока нет стабильного матча — полный ETA плана (без скачка «4ч → 1ч»).
     if (!_navMotion.hasPose || _navMotion.offRoute) {
       _navRemainingDistanceM = plan.distanceM;
-      _navRemainingEtaS = plan.etaSeconds;
+      _navRemainingEtaS = plan.etaSeconds.round();
       return;
     }
     final rem = NavigationProgress.remainingDistanceM(
