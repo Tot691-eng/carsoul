@@ -215,8 +215,8 @@ class AppConstants {
 
   // App Info — fallback; актуальная версия берётся из PackageInfo (установленный APK).
   static const String appName = 'Car Soul';
-  static const String appVersion = '2.0.331';
-  static const String appVersionLabel = '2.0.331+422';
+  static const String appVersion = '2.0.332';
+  static const String appVersionLabel = '2.0.332+423';
 
   /// Код продукта для заголовка X-Product (фильтр car.apps на бэкенде).
   /// Сборка Motorheart: `--dart-define=CARSOUL_PRODUCT=motorheart`
