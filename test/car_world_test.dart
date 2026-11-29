@@ -618,6 +618,29 @@ void main() {
       );
     });
 
+    test('offline/SIM про двигатель — «Управление», не «О чём попросить»', () {
+      expect(
+        CarFeedService.inferTopic(
+          ChatMessage.ai(
+            'Экстренная команда не уйдёт по интернету: блок не на связи, '
+            'а номер SIM трекера в карточке машины не указан. Добавьте номер SIM.',
+          ),
+        ),
+        FeedTopic.control,
+      );
+      expect(
+        FeedTopic.label(FeedTopic.control),
+        'Управление',
+      );
+      // «шины» — needs; «машины» не должно ложно цеплять «шин».
+      expect(
+        CarFeedService.inferTopic(
+          ChatMessage.ai('Пора менять шины — износ высокий.'),
+        ),
+        FeedTopic.needs,
+      );
+    });
+
     test('время показа зависит от длины, критичное — до прочтения', () {
       expect(FeedTiming.showFor('Короткая реплика.').inSeconds, inInclusiveRange(5, 7));
       expect(

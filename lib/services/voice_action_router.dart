@@ -103,6 +103,10 @@ class VoiceActionRouter {
 
   /// Follow-up в активном музыкальном контексте («а теперь Metallica»).
   static VoiceAction? resolveMusicFollowUp(String text) {
+    // Погода / разговор / «сможем?» — никогда не уходят в музыкальный поиск.
+    if (MusicVoiceParse.looksLikeChatNotMusic(text)) {
+      return null;
+    }
     // «Привет» / small-talk никогда не уходят в музыкальный поиск.
     if (MusicVoiceParse.looksLikeGeneralConversation(text)) {
       return null;
@@ -142,6 +146,10 @@ class VoiceActionRouter {
   }
 
   static VoiceAction? _resolveMusic(String t, {required String raw}) {
+    if (MusicVoiceParse.looksLikeChatNotMusic(raw) ||
+        MusicVoiceParse.looksLikeChatNotMusic(t)) {
+      return null;
+    }
     if (MusicVoiceParse.looksLikeGeneralConversation(raw)) {
       return null;
     }
@@ -203,25 +211,25 @@ class VoiceActionRouter {
     }
 
     // «включи мне музыку» / «музыку включи» / «давай музыку».
+    // Не цеплять разговорные «сможем включить музыку» — только короткие команды.
     final hasMusicStem =
         t.contains('музык') || t == 'музыка' || t == 'музыку';
-    if (hasMusicStem &&
-        _has(t, [
-          'включи',
-          'запусти',
-          'открой',
-          'поставь',
-          'вруби',
-          'давай',
-          'можно',
-          'хочу',
-        ])) {
+    final words = t.split(' ').where((e) => e.isNotEmpty).length;
+    final shortWish = hasMusicStem &&
+        words <= 5 &&
+        _has(t, ['давай', 'можно', 'хочу']) &&
+        !_has(t, ['считаешь', 'сможем', 'думаешь', 'погод']);
+    final imperativeOpen = hasMusicStem &&
+        _has(t, ['включи', 'запусти', 'открой', 'поставь', 'вруби']) &&
+        words <= 6;
+    if (shortWish || imperativeOpen) {
       return VoiceAction(VoiceActionKind.musicOpen, raw: raw);
     }
     if (t == 'музыка' || t == 'музыку') {
       return VoiceAction(VoiceActionKind.musicOpen, raw: raw);
     }
-    if (_has(t, ['включи музык', 'запусти музык', 'открой музык'])) {
+    if (_has(t, ['включи музык', 'запусти музык', 'открой музык']) &&
+        words <= 6) {
       return VoiceAction(VoiceActionKind.musicOpen, raw: raw);
     }
     return null;

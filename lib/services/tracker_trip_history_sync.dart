@@ -97,7 +97,7 @@ class TrackerTripHistorySync {
         distanceKm: km,
         timesMs: times,
       );
-      if (quality < 0.55) {
+      if (quality < 0.62) {
         knownKeys.add(key);
         continue;
       }

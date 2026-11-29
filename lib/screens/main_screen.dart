@@ -34,6 +34,7 @@ import '../services/virtual_odometer_service.dart';
 import '../services/saved_route_map_preview.dart';
 import '../services/saved_routes_store.dart';
 import 'trip_history_screen.dart';
+import 'hub_tab_host_screen.dart';
 import '../models/saved_route.dart';
 import '../widgets/routes_menu_sheet.dart';
 import '../services/widget_data_service.dart';
@@ -8763,8 +8764,15 @@ class _MainScreenState extends State<MainScreen>
     // Сначала диалоговые уточнения (не уводить «что-нибудь» в musicOpen).
     if (await _tryHandleHubVoiceDialog(text)) return true;
 
+    // Погода / разговор / «сможем включить?» — не в Я.Музыку.
+    if (MusicVoiceParse.looksLikeChatNotMusic(text) ||
+        ChatIntent.isWeatherQuery(text)) {
+      NowPlayingMediaService.instance.clearVoiceQuery();
+      return false;
+    }
     // Разговор / приветствие важнее любого музыкального follow-up.
     if (MusicVoiceParse.looksLikeGeneralConversation(text)) {
+      NowPlayingMediaService.instance.clearVoiceQuery();
       return false;
     }
     // Навигация / разделы важнее музыкального follow-up.
@@ -8792,6 +8800,8 @@ class _MainScreenState extends State<MainScreen>
                 ChatIntent.norm(text) == 'останови')) {
           action = VoiceAction(VoiceActionKind.musicPause, raw: text);
         } else {
+          // Не музыка — сбросить sticky, чтобы следующие фразы шли в чат.
+          mediaProbe.clearVoiceQuery();
           return false;
         }
       } else {
@@ -9504,14 +9514,36 @@ class _MainScreenState extends State<MainScreen>
     final auth = Provider.of<AuthProvider>(context, listen: false);
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (context) => TripHistoryScreen(
-          userId: auth.userId,
-          car: _car,
-          onOpenOnMap: (route) {
-            SavedRouteMapPreview.instance.show(route);
-            Navigator.of(context).pop();
-            _goToMainSection(1);
-          },
+        builder: (context) => HubTabHostScreen(
+          title: 'Истории',
+          tabs: const ['Поездки', 'Ремонты'],
+          pages: [
+            TripHistoryScreen(
+              userId: auth.userId,
+              car: _car,
+              embedInParent: true,
+              onOpenOnMap: (route) {
+                SavedRouteMapPreview.instance.show(route);
+                Navigator.of(context).pop();
+                _goToMainSection(1);
+              },
+            ),
+            HistoryScreen(
+              key: ValueKey('history_tab_${_car.id}'),
+              car: _car,
+              embedInParent: true,
+              onShowStoOnMap: () {
+                Navigator.of(context).pop();
+                setState(() {
+                  _currentIndex = 1;
+                  _mapScreenInitialSearchSto = true;
+                  _resetMapSlot();
+                });
+              },
+              onServiceComponentsChanged: () =>
+                  setState(() => _dataVersion++),
+            ),
+          ],
         ),
       ),
     );
@@ -9563,28 +9595,47 @@ class _MainScreenState extends State<MainScreen>
   Future<void> _openCarSoulProfile() async {
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => CarSoulProfileScreen(
-          car: _car,
-          bondScore: _bondScore,
-          bondLabel: _bondLabel,
-          daysTogether: _bondDaysTogether,
-          kmTogether: _bondKmTogether,
-          drivenToday: _bondDrivenToday,
-          badges: _bondBadges,
-          neglectedDays: _bondNeglectedDays,
-          overdueCount: _bondOverdueCount,
-          rank: _bondRank,
-          moodTip: _bondMoodTip,
-          bondMoodKey: _bondMoodKey,
-          bondMoodLabel: _bondMoodLabel,
-          realAgeYears: _feltRealAgeYears,
-          feltAgeYears: _feltAgeYears,
-          feltAgeLabel: _feltAgeLabel,
-          feltAgeTip: _feltAgeTip,
-          statusText: _chatStatusText,
+        builder: (_) => HubTabHostScreen(
+          title: 'Достижения',
+          tabs: const ['Достижения', 'Информация'],
+          pages: [
+            CarSoulProfileScreen(
+              car: _car,
+              bondScore: _bondScore,
+              bondLabel: _bondLabel,
+              daysTogether: _bondDaysTogether,
+              kmTogether: _bondKmTogether,
+              drivenToday: _bondDrivenToday,
+              badges: _bondBadges,
+              neglectedDays: _bondNeglectedDays,
+              overdueCount: _bondOverdueCount,
+              rank: _bondRank,
+              moodTip: _bondMoodTip,
+              bondMoodKey: _bondMoodKey,
+              bondMoodLabel: _bondMoodLabel,
+              realAgeYears: _feltRealAgeYears,
+              feltAgeYears: _feltAgeYears,
+              feltAgeLabel: _feltAgeLabel,
+              feltAgeTip: _feltAgeTip,
+              statusText: _chatStatusText,
+              embedInParent: true,
+            ),
+            CarMemoryScreen(
+              car: _car,
+              female: _bondCarFemale,
+              embedInParent: true,
+              onTellStory: () {
+                Navigator.of(context).maybePop();
+                unawaited(_worldStartStory());
+              },
+            ),
+          ],
         ),
       ),
     );
+    if (!mounted) return;
+    _worldSyncMemory();
+    setState(() {});
   }
 
   Future<void> _openGarageFromHub() async {

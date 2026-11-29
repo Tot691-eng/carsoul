@@ -4,6 +4,8 @@ import '../services/music_voice_query.dart';
 import '../services/voice_action_router.dart';
 import '../services/voice_dialog_context.dart';
 import '../utils/chat_intent.dart';
+import '../utils/parts_vocab.dart';
+import '../utils/voice_text.dart';
 
 /// Уровень уверенности маршрутизации (этап 2).
 enum VoiceConfidence {
@@ -140,6 +142,17 @@ class VoiceIntentResolver {
     }
     if (ChatIntent.isNearbyPoiQuery(t)) return false;
     if (NavigationVoice.looksLikeRouteRequest(t)) return false;
+    // «Покажи штрафы», «найди колодки», «покажи погоду» — понятная просьба,
+    // переспрашивать «музыку или информацию?» незачем.
+    if (CarsoulCommandRegistry.matchOpenOrAction(t) != null ||
+        PartsVocab.match(t) != null ||
+        ChatIntent.isWeatherQuery(t) ||
+        ChatIntent.isTelemetryStatusQuery(t) ||
+        ChatIntent.isExpenseReportQuery(t) ||
+        ChatIntent.isWearOrMaintenanceQuery(t) ||
+        CarsoulCommandRegistry.isSos(t)) {
+      return false;
+    }
     if (_has(t, [
       'музык',
       'песн',
@@ -271,15 +284,21 @@ class VoiceIntentResolver {
 
       switch (pending.kind) {
         case VoicePendingKind.musicVague:
-          final q = MusicVoiceParse.parsePlayQuery(raw) ??
-              MusicVoiceParse.parseFollowUp(raw) ??
-              (t.length <= 48 && !_isVagueMusicOn(t)
-                  ? MusicVoiceQuery(
-                      kind: MusicQueryKind.artist,
-                      query: t,
-                      artist: t,
-                    )
-                  : null);
+          final chatNotMusic = MusicVoiceParse.looksLikeChatNotMusic(raw) ||
+              ChatIntent.isWeatherQuery(raw);
+          final q = chatNotMusic
+              ? null
+              : (MusicVoiceParse.parsePlayQuery(raw) ??
+                  MusicVoiceParse.parseFollowUp(raw) ??
+                  (t.length <= 48 &&
+                          !_isVagueMusicOn(t) &&
+                          !MusicVoiceParse.looksLikeGeneralConversation(raw)
+                      ? MusicVoiceQuery(
+                          kind: MusicQueryKind.artist,
+                          query: t,
+                          artist: t,
+                        )
+                      : null));
           if (q != null && q.query.trim().isNotEmpty) {
             ctx.clear();
             return VoiceIntentResult(
@@ -371,6 +390,16 @@ class VoiceIntentResolver {
     }
 
     // —— 2) Новые неоднозначности ——
+    // Рассказ или фраза из нескольких частей — не «включи что-нибудь»:
+    // её разбирает общий маршрутизатор.
+    final plainAsk = !VoiceText.isStoryOrRefusal(raw) && !VoiceText.isMixed(raw);
+    if (!plainAsk) {
+      return const VoiceIntentResult(
+        kind: VoiceIntentKind.conversation,
+        confidence: VoiceConfidence.medium,
+        reason: 'story_or_mixed',
+      );
+    }
     if (_isVagueMusicOn(t)) {
       final prompt = _musicClarifyPrompt(carName);
       ctx.setPending(

@@ -104,12 +104,20 @@ class CarFeedService {
     return false;
   }
 
+  /// «шины / шина» — но не подстрока в «машины».
+  static bool _hasTireStem(String low) {
+    if (low.contains('шиномонтаж') || low.contains('покрышк')) return true;
+    return RegExp(
+      r'(?:^|[^а-яa-z])шин(?:а|ы|у|е|ой|ами|ам|ах)?(?:$|[^а-яa-z])',
+    ).hasMatch(low);
+  }
+
   /// Рубрика сообщения без явной темы — по содержанию (старые сообщения
   /// и ответы существующих сервисов). Ничего не меняет в самом сообщении.
   static String inferTopic(ChatMessage m) {
     final explicit = m.topic;
     if (explicit != null && explicit.isNotEmpty) return explicit;
-    final low = m.text.toLowerCase();
+    final low = m.text.toLowerCase().replaceAll('ё', 'е');
     final act = (m.actionType ?? '').toLowerCase();
     if (_has(low, ['эвакуатор', 'буксир', 'угон', 'sos', 'везут'])) {
       return FeedTopic.safety;
@@ -125,9 +133,35 @@ class CarFeedService {
     if (_has(low, ['напряжени', 'аккумулятор', 'акб', ' вольт', 'зарядк'])) {
       return FeedTopic.state;
     }
+    // Связь / SIM / удалённые команды — раньше «needs»: иначе «машины»
+    // ложно цепляло подстроку «шин» → ярлык «О чём попросить».
+    if (_has(low, [
+      'блок не на связи',
+      'не на связи',
+      'нет связи',
+      'номер sim',
+      'sim трекер',
+      'sim трекера',
+      'sim-карт',
+      'sim карт',
+      'экстренн',
+      'команда не уйдет',
+      'запуска',
+      'заглуш',
+      'двигатель запущен',
+      'невозможности запуска',
+      'не могу завести',
+      'не завед',
+      'блокир',
+      'команд',
+      'прогрев',
+    ])) {
+      return FeedTopic.control;
+    }
     if (act == 'open_service' ||
         act.contains('baseline') ||
-        _has(low, ['масл', 'колодк', 'фильтр', 'обслуживани', 'износ', 'замен', 'шин'])) {
+        _has(low, ['масл', 'колодк', 'фильтр', 'обслуживани', 'износ', 'замен']) ||
+        _hasTireStem(low)) {
       return FeedTopic.needs;
     }
     if (_has(low, ['погод', 'дожд', 'снег', 'гололед', 'гололёд', 'мороз', 'ветер', 'туман', 'жара'])) {
@@ -142,9 +176,6 @@ class CarFeedService {
     }
     if (_has(low, ['достижен', 'значок', 'ранг', 'уровень'])) {
       return FeedTopic.achievements;
-    }
-    if (_has(low, ['запуска', 'заглуш', 'двигатель запущен', 'блокир', 'команд'])) {
-      return FeedTopic.control;
     }
     if (_has(low, ['музык', 'трек', 'плейлист'])) return FeedTopic.music;
     if (_has(low, ['мы дома', 'на работе', 'на даче', 'хорошей дороги'])) {

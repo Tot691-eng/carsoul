@@ -15,11 +15,13 @@ class CarMemoryScreen extends StatefulWidget {
     required this.car,
     required this.female,
     this.onTellStory,
+    this.embedInParent = false,
   });
 
   final Car car;
   final bool female;
   final VoidCallback? onTellStory;
+  final bool embedInParent;
 
   @override
   State<CarMemoryScreen> createState() => _CarMemoryScreenState();
@@ -249,42 +251,33 @@ class _CarMemoryScreenState extends State<CarMemoryScreen> {
     final text = HubTheme.textOf(context);
     final muted = HubTheme.mutedTextOf(context);
     final name = widget.car.getDisplayName();
-    return Scaffold(
-      backgroundColor: HubTheme.pageOf(context),
-      appBar: AppBar(
-        backgroundColor: HubTheme.pageOf(context),
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        foregroundColor: text,
-        title: const Text('Информация'),
-      ),
-      body: !_loaded
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
-              children: [
-                Text(
-                  name,
-                  style: TextStyle(
-                    fontSize: 22,
-                    height: 1.2,
-                    fontWeight: FontWeight.w700,
-                    color: text,
-                  ),
+    final body = !_loaded
+        ? const Center(child: CircularProgressIndicator())
+        : ListView(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+            children: [
+              Text(
+                name,
+                style: TextStyle(
+                  fontSize: 22,
+                  height: 1.2,
+                  fontWeight: FontWeight.w700,
+                  color: text,
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  'Факты, привычки и то, что ${_g('заметила', 'заметил')} по поездкам. '
-                  'Любую запись можно поправить. Автоновости и идеи поездок '
-                  'приходят в ленту и чат — здесь только то, что о вас уже известно.',
-                  style: TextStyle(fontSize: 14, height: 1.4, color: muted),
-                ),
-                const SizedBox(height: 16),
-                if (widget.onTellStory != null) ...[
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Факты, привычки и то, что ${_g('заметила', 'заметил')} по поездкам. '
+                'Любую запись можно поправить. Автоновости и идеи поездок '
+                'приходят в ленту и чат — здесь только то, что о вас уже известно.',
+                style: TextStyle(fontSize: 14, height: 1.4, color: muted),
+              ),
+              const SizedBox(height: 16),
+              if (widget.onTellStory != null) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
                         backgroundColor: HubTheme.primary,
                         foregroundColor: Colors.white,
                         minimumSize: const Size.fromHeight(48),
@@ -350,8 +343,26 @@ class _CarMemoryScreenState extends State<CarMemoryScreen> {
                     ),
                   ),
                 ),
-              ],
-            ),
+            ],
+          );
+
+    if (widget.embedInParent) {
+      return ColoredBox(
+        color: HubTheme.pageOf(context),
+        child: body,
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: HubTheme.pageOf(context),
+      appBar: AppBar(
+        backgroundColor: HubTheme.pageOf(context),
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        foregroundColor: text,
+        title: const Text('Информация'),
+      ),
+      body: body,
     );
   }
 

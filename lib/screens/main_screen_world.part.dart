@@ -1114,9 +1114,11 @@ extension _MainScreenWorld on _MainScreenState {
       if (draft.isEmpty) draft = CarMemoryService.parseStoryLocally(t);
       if (!mounted) return true;
       if (draft.isEmpty) {
+        // Не обрываем режим рассказа: ждём продолжение или ручной ввод.
         _worldReply(
-          'Спасибо за рассказ. Точных дат и фактов я в нём не '
-          '${_g('нашла', 'нашёл')} — можешь добавить подробностей или внести их вручную.',
+          'Слушаю дальше. В этом сообщении пока мало фактов — '
+          'добавь, когда мы познакомились, откуда я, куда ездим, '
+          'или нажми «Открыть память» и внеси вручную.',
           topic: FeedTopic.acquaintance,
           actionLabel: 'Открыть память',
           actionType: CareActions.openMemory,

@@ -33,9 +33,27 @@ Future<bool> composeAndPublishRouteToGarage({
   }
 
   final notes = route.notes.trim();
-  final initialDesc = notes.isNotEmpty
+  // Внутренний ключ синка «telemetry:…» не годится как текст поста.
+  final looksInternal = notes.toLowerCase().startsWith('telemetry:') ||
+      RegExp(r'^telemetry:\d+$', caseSensitive: false).hasMatch(notes);
+  String friendlyTitle() {
+    final ms = route.createdMs > 0
+        ? route.createdMs
+        : (route.trackTimesMs.isNotEmpty ? route.trackTimesMs.first : 0);
+    if (ms > 0) {
+      final at = DateTime.fromMillisecondsSinceEpoch(ms);
+      final d = at.day.toString().padLeft(2, '0');
+      final m = at.month.toString().padLeft(2, '0');
+      return 'Наша поездка $d.$m.${at.year}';
+    }
+    final t = route.title.trim();
+    if (t.isNotEmpty && !t.toLowerCase().startsWith('telemetry:')) return t;
+    return 'Наша поездка';
+  }
+
+  final initialDesc = (!looksInternal && notes.isNotEmpty)
       ? notes
-      : (route.title.trim().isEmpty ? '' : route.title.trim());
+      : friendlyTitle();
 
   if (!context.mounted) return false;
   final result = await Navigator.of(context).push<Object?>(

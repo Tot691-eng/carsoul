@@ -20,11 +20,14 @@ class TripHistoryScreen extends StatefulWidget {
     required this.userId,
     required this.onOpenOnMap,
     this.car,
+    this.embedInParent = false,
   });
 
   final int? userId;
   final void Function(SavedRoute route) onOpenOnMap;
   final Car? car;
+  /// Без собственного AppBar — внутри [HubTabHostScreen].
+  final bool embedInParent;
 
   @override
   State<TripHistoryScreen> createState() => _TripHistoryScreenState();
@@ -144,39 +147,11 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
   Widget build(BuildContext context) {
     final text = HubTheme.textOf(context);
     final muted = HubTheme.mutedTextOf(context);
-    return Scaffold(
-      backgroundColor: HubTheme.pageOf(context),
-      appBar: AppBar(
-        backgroundColor: HubTheme.pageOf(context),
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        foregroundColor: text,
-        title: const Text('История поездок'),
-        actions: [
-          if (_syncing)
-            const Padding(
-              padding: EdgeInsets.only(right: 16),
-              child: Center(
-                child: SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ),
-            )
-          else
-            IconButton(
-              tooltip: 'Обновить с трекера',
-              onPressed: () => _load(syncTracker: true),
-              icon: const Icon(Icons.sync_rounded),
-            ),
-        ],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _routes.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.all(24),
+    final body = _loading
+        ? const Center(child: CircularProgressIndicator())
+        : _routes.isEmpty
+            ? Padding(
+                padding: const EdgeInsets.all(24),
                   child: Text(
                     'Поездок пока нет. Сюда попадают поездки с трекера '
                     '(стоянка дольше 20 минут — конец поездки) и записи '
@@ -296,7 +271,62 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
                       ),
                     );
                   },
+                );
+
+    if (widget.embedInParent) {
+      return ColoredBox(
+        color: HubTheme.pageOf(context),
+        child: Column(
+          children: [
+            Align(
+              alignment: Alignment.centerRight,
+              child: IconButton(
+                tooltip: 'Обновить с трекера',
+                onPressed: _syncing ? null : () => _load(syncTracker: true),
+                icon: _syncing
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.sync_rounded),
+              ),
+            ),
+            Expanded(child: body),
+          ],
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: HubTheme.pageOf(context),
+      appBar: AppBar(
+        backgroundColor: HubTheme.pageOf(context),
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        foregroundColor: text,
+        title: const Text('История поездок'),
+        actions: [
+          if (_syncing)
+            const Padding(
+              padding: EdgeInsets.only(right: 16),
+              child: Center(
+                child: SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
                 ),
+              ),
+            )
+          else
+            IconButton(
+              tooltip: 'Обновить с трекера',
+              onPressed: () => _load(syncTracker: true),
+              icon: const Icon(Icons.sync_rounded),
+            ),
+        ],
+      ),
+      body: body,
     );
   }
 }

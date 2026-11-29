@@ -1,5 +1,7 @@
 import '../navigation/navigation_voice.dart';
 import '../utils/chat_intent.dart';
+import '../utils/voice_text.dart';
+import 'carsoul_command_registry.dart';
 
 /// Тип музыкального объекта в голосовой команде.
 enum MusicQueryKind {
@@ -61,32 +63,78 @@ class MusicVoiceParse {
   /// «мне нравится X» — не запуск.
   static bool isOpinionNotPlay(String text) {
     final t = _norm(text);
-    if (t.contains('включи') ||
-        t.contains('поставь') ||
-        t.contains('запусти') ||
-        t.contains('вруби')) {
-      return false;
-    }
+    // «Вчера включил музыку», «не включай музыку» — рассказ и отказ, не запуск.
+    if (VoiceText.isStoryOrRefusal(text)) return true;
+    if (_hasPlayImperative(t)) return false;
     return t.contains('нравится') ||
         t.contains('люблю') ||
         t.contains('слушаю обычно') ||
-        (t.contains('фанат') && !t.contains('включи'));
+        (t.contains('фанат') && !_hasPlayImperative(t));
+  }
+
+  /// Погода / разговор / «сможем включить?» — не поиск в Я.Музыке.
+  /// Не трогаем команды экранов («где дешевле заправиться»).
+  static bool looksLikeChatNotMusic(String text) {
+    final t = _norm(text);
+    if (t.isEmpty) return false;
+    if (ChatIntent.isWeatherQuery(text) || ChatIntent.isWeatherQuery(t)) {
+      return true;
+    }
+    // Вопрос о возможности, а не команда: «считаешь, мы сможем включить музыку».
+    if (RegExp(
+      r'считаешь|думаешь|сможем|сможешь|получится\s+ли|можно\s+ли|'
+      r'а\s+мы\s+можем|удастся\s+ли|получится\s+ли\s+нам',
+    ).hasMatch(t)) {
+      return true;
+    }
+    // Small-talk без команды экрану/плееру.
+    if (!_hasPlayImperative(t) &&
+        RegExp(
+          r'^(?:как\s+(?:дела|жизнь|настроен|ты|у\s+тебя)|'
+          r'что\s+нового|что\s+слышно)',
+        ).hasMatch(t)) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Повелительное «включи / поставь / …» как команда (не подстрока «включить»).
+  static bool _hasPlayImperative(String t) {
+    return VoiceText.hasWord(
+      t,
+      r'включи|включай|включите|поставь|поставьте|запусти|запускай|'
+      r'вруби|врубите|послушать|послушаем|послушай',
+    );
+  }
+
+  /// Императив / инфинитив в начале фразы — реальная команда плееру.
+  static bool _startsWithPlayImperative(String t) {
+    // `\b` в Dart не видит кириллицу — якорь + граница через lookahead.
+    return RegExp(
+      r'^(?:хочу\s+послушать|давай\s+послушаем|хочу\s+слушать|'
+      r'включи|включай|включите|включить|'
+      r'поставь|поставьте|поставить|'
+      r'запусти|запускай|запустить|'
+      r'вруби|врубите|врубить|'
+      r'послушать|послушаем|послушай)'
+      r'(?=$|[^a-zа-я0-9])',
+    ).hasMatch(t);
   }
 
   /// Привет / small-talk — разговор, не Music Handler (даже в music follow-up).
   static bool looksLikeGeneralConversation(String text) {
     final t = _norm(text);
     if (t.isEmpty) return false;
-    if (t.contains('включи') ||
-        t.contains('поставь') ||
-        t.contains('запусти') ||
-        t.contains('вруби') ||
-        t.contains('послуша')) {
-      return false;
-    }
+    if (looksLikeChatNotMusic(text)) return true;
+    // Дело и разговор в одной фразе разбирает общий разбор, а не плеер:
+    // иначе «я устал, включи музыку» уходит в поиск трека целиком.
+    if (VoiceText.isMixed(text)) return true;
+    // Только явная команда плееру в начале снимает «разговор».
+    if (_startsWithPlayImperative(t)) return false;
+    // `\b` в Dart не видит кириллицу — граница слова задана явно.
     if (RegExp(
-      r'^(?:привет|здравств|доброе?\s+утро|добрый\s+(день|вечер)|'
-      r'хай|хелло|hello|hi|йо)\b',
+      r'^(?:привет[а-я]*|здравств[а-я]*|доброе?\s+утро|'
+      r'добрый\s+(?:день|вечер)|хай|хелло|hello|hi|йо)(?:\s|$)',
     ).hasMatch(t)) {
       return true;
     }
@@ -107,8 +155,7 @@ class MusicVoiceParse {
     }
     // «я вчера слушал Rammstein» — мнение/рассказ, не команда.
     if ((t.contains('слушал') || t.contains('слушала')) &&
-        !t.contains('включи') &&
-        !t.contains('поставь')) {
+        !_hasPlayImperative(t)) {
       return true;
     }
     if (t.contains('какую музыку ты') ||
@@ -130,11 +177,25 @@ class MusicVoiceParse {
       '',
     );
     t = t
-        .replaceAll(RegExp(r'\bпожалуйста\b'), ' ')
-        .replaceAll(RegExp(r'\bбудь\s+добра?\b'), ' ')
+        .replaceAll(VoiceText.word('пожалуйста'), ' ')
+        .replaceAll(VoiceText.word(r'будь\s+добра?'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     return t;
+  }
+
+  /// Команда машине или приложению, а не плееру: «включи прогрев», «включи тёмную тему».
+  static bool _isCarOrAppCommand(String t) {
+    if (t.contains('музык') || t.contains('песн') || t.contains('трек')) {
+      return false;
+    }
+    if (RegExp(
+      r'двигател|мотор|прогрев|зажиган|сигнализац|обогрев|печк|'
+      r'кондиционер|климат|двер|багажник|блокиров|аварийк',
+    ).hasMatch(t)) {
+      return true;
+    }
+    return CarsoulCommandRegistry.matchOpenOrAction(t) != null;
   }
 
   static MusicPreferredHint? preferredSourceHint(String text) {
@@ -211,14 +272,19 @@ class MusicVoiceParse {
 
   /// Follow-up в музыкальном контексте: «а теперь Metallica», «Metallica».
   static MusicVoiceQuery? parseFollowUp(String text) {
-    final t = stripAddressAndPolite(text);
+    // «привет, а теперь Metallica» — обращение в запрос не попадает.
+    final t = stripAddressAndPolite(VoiceText.coreText(text));
     if (t.isEmpty || t.length > 80) return null;
+    if (_isCarOrAppCommand(t)) return null;
+    if (looksLikeChatNotMusic(t) || looksLikeChatNotMusic(text)) return null;
     if (looksLikeGeneralConversation(t) || looksLikeGeneralConversation(text)) {
       return null;
     }
     if (isOpinionNotPlay(t)) return null;
     if (preferredSourceHint(t) != null) return null;
     if (looksLikeNonMusicCommand(t)) return null;
+    // Разговорные предложения не ищем как артиста.
+    if (_looksLikeSentenceNotQuery(t)) return null;
     // Убрать связки продолжения.
     var q = t;
     for (final p in [
@@ -243,9 +309,22 @@ class MusicVoiceParse {
     return _classifyQuery(q, raw: t);
   }
 
+  /// Длинная разговорная фраза — не имя исполнителя для поиска.
+  static bool _looksLikeSentenceNotQuery(String t) {
+    final words = t.split(' ').where((e) => e.isNotEmpty).toList();
+    if (words.length > 6) return true;
+    return VoiceText.hasWord(
+      t,
+      r'мы|вы|они|сможем|считаешь|думаешь|сегодня|вчера|погод[аеуы]?',
+    );
+  }
+
   static MusicVoiceQuery? parsePlayQuery(String text) {
-    final t = stripAddressAndPolite(text);
+    // «привет, включи Кино» — ищем «Кино», а не всю фразу.
+    final t = stripAddressAndPolite(VoiceText.coreText(text));
     if (t.isEmpty) return null;
+    if (_isCarOrAppCommand(t)) return null;
+    if (looksLikeChatNotMusic(t) || looksLikeChatNotMusic(text)) return null;
     if (looksLikeGeneralConversation(t) || looksLikeGeneralConversation(text)) {
       return null;
     }
@@ -266,17 +345,12 @@ class MusicVoiceParse {
       return null;
     }
 
-    final hasVerb = _has(t, [
-      'включи',
-      'поставь',
-      'запусти',
-      'вруби',
-      'послушать',
-      'послушаем',
-      'хочу послушать',
-      'давай послушаем',
-    ]);
-    if (!hasVerb) return null;
+    // Только команда в начале: иначе «…сможем включить музыку» → поиск целиком.
+    final verbAtStart = _startsWithPlayImperative(t);
+    final verbAtEnd = RegExp(
+      r'\s+(?:включи|поставь|запусти|открой|вруби)$',
+    ).hasMatch(t);
+    if (!verbAtStart && !verbAtEnd) return null;
 
     // «включи музыку» без объекта — обычный musicOpen.
     if (_isBareMusicOpen(t)) return null;
@@ -292,11 +366,17 @@ class MusicVoiceParse {
       'включи трек',
       'поставь трек',
       'включи музыку',
+      'включить музыку',
       'поставь музыку',
+      'поставить музыку',
       'запусти музыку',
+      'запустить музыку',
       'включи',
+      'включить',
       'поставь',
+      'поставить',
       'запусти',
+      'запустить',
       'вруби',
       'послушать',
     ]) {
@@ -310,7 +390,9 @@ class MusicVoiceParse {
         .replaceFirst(RegExp(r'^(мне|пожалуйста|ка)\s+'), '')
         .replaceFirst(RegExp(r'\s+(пожалуйста|ка)$'), '')
         .replaceFirst(
-          RegExp(r'\s+(включи|поставь|запусти|открой|вруби)$'),
+          RegExp(
+            r'\s+(включи|включить|поставь|поставить|запусти|запустить|открой|вруби)$',
+          ),
           '',
         )
         .trim();
@@ -322,22 +404,24 @@ class MusicVoiceParse {
         rest == 'песни') {
       return null;
     }
+    if (_looksLikeSentenceNotQuery(rest)) return null;
 
     return _classifyQuery(rest, raw: t);
   }
 
   static bool _isBareMusicOpen(String t) {
     // Только глагол + «музыка», без исполнителя (любой порядок).
-    final stripped = t
-        .replaceAll('пожалуйста', ' ')
-        .replaceAll(RegExp(r'\bмне\b'), ' ')
-        .replaceAll(
-          RegExp(r'\b(включи|запусти|открой|поставь|вруби|давай)\b'),
-          ' ',
-        )
-        .replaceAll(RegExp(r'\b(музыку|музыка|музыки)\b'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
+    // Слова убираются целиком: `\b` в Dart кириллицу не видит. Два прохода —
+    // соседние слова делят один пробел.
+    var stripped = ' ${t.replaceAll('пожалуйста', ' ')} ';
+    final extra = VoiceText.word(
+      'мне|включи|включить|запусти|запустить|открой|поставь|поставить|'
+      'вруби|давай|музыку|музыка|музыки',
+    );
+    for (var i = 0; i < 2; i++) {
+      stripped = stripped.replaceAll(extra, ' ');
+    }
+    stripped = stripped.replaceAll(RegExp(r'\s+'), ' ').trim();
     return stripped.isEmpty;
   }
 

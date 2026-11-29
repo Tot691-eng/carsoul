@@ -38,6 +38,7 @@ class CarSoulProfileScreen extends StatefulWidget {
     this.feltAgeTip,
     this.statusText = 'Припаркован',
     this.moodTextOverride,
+    this.embedInParent = false,
   });
 
   final Car car;
@@ -59,6 +60,7 @@ class CarSoulProfileScreen extends StatefulWidget {
   final String? feltAgeTip;
   final String statusText;
   final String? moodTextOverride;
+  final bool embedInParent;
 
   @override
   State<CarSoulProfileScreen> createState() => _CarSoulProfileScreenState();
@@ -409,31 +411,13 @@ class _CarSoulProfileScreenState extends State<CarSoulProfileScreen> {
     final kmText = _kmLabel(context);
     final useMiles = _useMiles;
 
-    return Scaffold(
-      backgroundColor: HubTheme.pageOf(context),
-      appBar: AppBar(
-        backgroundColor: HubTheme.pageOf(context),
-        foregroundColor: HubTheme.textOf(context),
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.of(context).maybePop(),
-        ),
-        title: Text(
-          car.nickname.isNotEmpty ? car.nickname : 'Душа машины',
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-            color: HubTheme.textOf(context),
-          ),
-        ),
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // A) Header
-            Row(
+    final body = SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // A) Header
+          Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 _buildAvatar(72),
@@ -959,9 +943,36 @@ class _CarSoulProfileScreenState extends State<CarSoulProfileScreen> {
                     ),
                 ],
               ),
-          ],
+        ],
+      ),
+    );
+
+    if (widget.embedInParent) {
+      return ColoredBox(
+        color: HubTheme.pageOf(context),
+        child: body,
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: HubTheme.pageOf(context),
+      appBar: AppBar(
+        backgroundColor: HubTheme.pageOf(context),
+        foregroundColor: HubTheme.textOf(context),
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        title: Text(
+          car.nickname.isNotEmpty ? car.nickname : 'Душа машины',
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+            color: HubTheme.textOf(context),
+          ),
         ),
       ),
+      body: body,
     );
   }
 }

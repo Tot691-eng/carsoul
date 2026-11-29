@@ -313,6 +313,12 @@ class NowPlayingMediaService extends ChangeNotifier {
     lastVoiceFocus = focus;
   }
 
+  /// Сбросить «липкий» музыкальный контекст (после погоды / разговора).
+  void clearVoiceQuery() {
+    lastVoiceQuery = null;
+    lastVoiceFocus = null;
+  }
+
   Future<void> clearPreferredSource() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(preferredSourceKey);

@@ -15,6 +15,8 @@ class TripMapThumbCache {
 
   static const _outW = 208;
   static const _outH = 156;
+  /// Смена версии сбрасывает старые «смазанные» кэши после фиксов ресайза.
+  static const _cacheVer = 'v2';
   static final Map<String, Future<File?>> _inflight = {};
 
   static Future<File?> ensure(List<GeoPoint> track) {
@@ -27,7 +29,7 @@ class TripMapThumbCache {
     final a = track.first;
     final b = track.last;
     final mid = track[track.length ~/ 2];
-    return '${track.length}_'
+    return '${_cacheVer}_${track.length}_'
         '${a.lat.toStringAsFixed(4)}_${a.lon.toStringAsFixed(4)}_'
         '${mid.lat.toStringAsFixed(4)}_${mid.lon.toStringAsFixed(4)}_'
         '${b.lat.toStringAsFixed(4)}_${b.lon.toStringAsFixed(4)}';
@@ -165,12 +167,8 @@ class TripMapThumbCache {
         minY: minY,
         tile: tile,
       );
-      final out = img.copyResize(
-        cropped,
-        width: _outW,
-        height: _outH,
-        interpolation: img.Interpolation.linear,
-      );
+      // Равномерный масштаб + letterbox — без растяжения (оно «мылило» кадр).
+      final out = _fitLetterbox(cropped, _outW, _outH);
       await file.writeAsBytes(img.encodePng(out), flush: true);
       return file;
     } catch (e) {
@@ -244,5 +242,29 @@ class TripMapThumbCache {
       out.add(pts[(i * step).round()]);
     }
     return out;
+  }
+
+  static img.Image _fitLetterbox(img.Image src, int w, int h) {
+    if (src.width <= 0 || src.height <= 0) {
+      return img.Image(width: w, height: h);
+    }
+    final scale = math.min(w / src.width, h / src.height);
+    final rw = math.max(1, (src.width * scale).round());
+    final rh = math.max(1, (src.height * scale).round());
+    final resized = img.copyResize(
+      src,
+      width: rw,
+      height: rh,
+      interpolation: img.Interpolation.average,
+    );
+    final canvas = img.Image(width: w, height: h);
+    img.fill(canvas, color: img.ColorRgb8(230, 234, 238));
+    img.compositeImage(
+      canvas,
+      resized,
+      dstX: ((w - rw) / 2).round(),
+      dstY: ((h - rh) / 2).round(),
+    );
+    return canvas;
   }
 }

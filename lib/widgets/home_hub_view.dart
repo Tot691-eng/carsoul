@@ -1367,9 +1367,10 @@ void _openHubPlusMenu(
       }) {
         return ListTile(
           key: key,
-          dense: true,
-          visualDensity: VisualDensity.compact,
-          leading: Icon(icon, color: HubTheme.primary),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+          minVerticalPadding: 12,
+          leading: Icon(icon, color: HubTheme.primary, size: 26),
           title: Text(
             label,
             style: TextStyle(
@@ -1383,7 +1384,8 @@ void _openHubPlusMenu(
         );
       }
 
-      final maxH = MediaQuery.sizeOf(ctx).height * 0.72;
+      // Совмещённые разделы: меньше пунктов, больше воздуха между ними.
+      final maxH = MediaQuery.sizeOf(ctx).height * 0.62;
       return SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: maxH),
@@ -1430,22 +1432,11 @@ void _openHubPlusMenu(
                   label: 'Достижения',
                   onTap: onAchievements,
                 ),
-                if (onMemory != null)
-                  row(
-                    icon: Icons.info_outline_rounded,
-                    label: 'Информация',
-                    onTap: onMemory,
-                  ),
-                row(
-                  icon: Icons.route_outlined,
-                  label: 'История поездок',
-                  onTap: onTripHistory,
-                ),
                 row(
                   key: historyKey,
                   icon: Icons.history_outlined,
-                  label: 'История ремонтов',
-                  onTap: onHistory,
+                  label: 'Истории',
+                  onTap: onTripHistory,
                 ),
               ],
             ),

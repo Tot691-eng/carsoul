@@ -102,5 +102,42 @@ void main() {
       final q = MusicVoiceParse.parsePlayQuery('включи рок');
       expect(q?.kind, MusicQueryKind.genre);
     });
+
+    test('conversational music capability is not Ya.Music search', () {
+      expect(
+        MusicVoiceParse.looksLikeChatNotMusic(
+          'считаешь мы сможем включить музыку',
+        ),
+        isTrue,
+      );
+      expect(
+        MusicVoiceParse.parsePlayQuery(
+          'считаешь мы сможем включить музыку',
+        ),
+        isNull,
+      );
+      expect(
+        VoiceActionRouter.resolve(
+          'считаешь мы сможем включить музыку',
+        ).isMusic,
+        isFalse,
+      );
+      expect(
+        VoiceActionRouter.resolveMusicFollowUp('как погода'),
+        isNull,
+      );
+      expect(MusicVoiceParse.looksLikeChatNotMusic('как погода'), isTrue);
+    });
+
+    test('bare music open still works for short commands', () {
+      expect(
+        VoiceActionRouter.resolve('включи музыку').kind,
+        VoiceActionKind.musicOpen,
+      );
+      expect(
+        VoiceActionRouter.resolve('включить музыку').kind,
+        VoiceActionKind.musicOpen,
+      );
+    });
   });
 }

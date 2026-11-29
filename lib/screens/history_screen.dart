@@ -28,12 +28,15 @@ class HistoryScreen extends StatefulWidget {
   final VoidCallback? onShowStoOnMap;
   /// После обновления компонентов из записи ремонта — чтобы экран «Сервис» перечитал SharedPreferences.
   final VoidCallback? onServiceComponentsChanged;
+  /// Без собственного AppBar — внутри [HubTabHostScreen].
+  final bool embedInParent;
 
   const HistoryScreen({
     super.key,
     required this.car,
     this.onShowStoOnMap,
     this.onServiceComponentsChanged,
+    this.embedInParent = false,
   });
 
   @override
@@ -504,6 +507,52 @@ class _HistoryScreenState extends State<HistoryScreen> {
       );
     }
 
+    final stack = Stack(
+      children: [
+        Positioned.fill(child: content),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                TabCircleActionAnchor.cornerSideInset,
+                0,
+                TabCircleActionAnchor.cornerSideInset,
+                TabCircleActionAnchor.bottomInset,
+              ),
+              child: Builder(
+                builder: (context) {
+                  return Align(
+                    alignment: Alignment.centerRight,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TabCircleActionButton(
+                          icon: Icons.add_outlined,
+                          label: 'Добавить',
+                          onTap: _addRepair,
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+
+    if (widget.embedInParent) {
+      return ColoredBox(
+        color: HubTheme.pageOf(context),
+        child: stack,
+      );
+    }
+
     return Scaffold(
       backgroundColor: HubTheme.pageOf(context),
       appBar: AppBar(
@@ -511,44 +560,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         backgroundColor: HubTheme.pageOf(context),
         surfaceTintColor: Colors.transparent,
       ),
-      body: Stack(
-        children: [
-          Positioned.fill(child: content),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  TabCircleActionAnchor.cornerSideInset,
-                  0,
-                  TabCircleActionAnchor.cornerSideInset,
-                  TabCircleActionAnchor.bottomInset,
-                ),
-                child: Builder(
-                  builder: (context) {
-                    return Align(
-                      alignment: Alignment.centerRight,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          TabCircleActionButton(
-                            icon: Icons.add_outlined,
-                            label: 'Добавить',
-                            onTap: _addRepair,
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
+      body: stack,
     );
   }
 
