@@ -2,6 +2,7 @@ import '../navigation/navigation_voice.dart';
 import '../utils/chat_intent.dart';
 import '../utils/voice_text.dart';
 import 'carsoul_command_registry.dart';
+import 'music_artist_corrector.dart';
 
 /// Тип музыкального объекта в голосовой команде.
 enum MusicQueryKind {
@@ -436,16 +437,36 @@ class MusicVoiceParse {
         q.contains('предыдущ');
   }
 
+  static MusicVoiceQuery _withArtistFix(MusicVoiceQuery q) {
+    // Жанр/настроение не трогаем — это не имена.
+    if (q.kind == MusicQueryKind.genre || q.kind == MusicQueryKind.mood) {
+      return q;
+    }
+    final fix = MusicArtistCorrector.applyToQuery(
+      query: q.query,
+      artist: q.artist,
+      track: q.track,
+    );
+    if (!fix.changed) return q;
+    return MusicVoiceQuery(
+      kind: q.kind,
+      query: fix.query,
+      artist: fix.artist ?? q.artist,
+      track: q.track,
+      album: q.album,
+    );
+  }
+
   static MusicVoiceQuery _classifyQuery(String rest, {required String raw}) {
     // Альбом.
     final albumM = RegExp(r'^(альбом|пластинк[ауеи]?)\s+(.+)$').firstMatch(rest);
     if (albumM != null) {
       final album = albumM.group(2)!.trim();
-      return MusicVoiceQuery(
+      return _withArtistFix(MusicVoiceQuery(
         kind: MusicQueryKind.album,
         query: album,
         album: album,
-      );
+      ));
     }
 
     // Плейлист.
@@ -478,11 +499,11 @@ class MusicVoiceParse {
     ).firstMatch(rest);
     if (artistPrefix != null) {
       final artist = artistPrefix.group(2)!.trim();
-      return MusicVoiceQuery(
+      return _withArtistFix(MusicVoiceQuery(
         kind: MusicQueryKind.artist,
         query: artist,
         artist: artist,
-      );
+      ));
     }
 
     // Track: «Rammstein Sonne», «Rammstein — Sonne», «песню X группы Y»
@@ -490,12 +511,12 @@ class MusicVoiceParse {
     if (dash != null) {
       final a = dash.group(1)!.trim();
       final b = dash.group(2)!.trim();
-      return MusicVoiceQuery(
+      return _withArtistFix(MusicVoiceQuery(
         kind: MusicQueryKind.track,
         query: '$a $b',
         artist: a,
         track: b,
-      );
+      ));
     }
 
     final ofGroup = RegExp(
@@ -504,12 +525,12 @@ class MusicVoiceParse {
     if (ofGroup != null) {
       final track = ofGroup.group(1)!.trim();
       final artist = ofGroup.group(3)!.trim();
-      return MusicVoiceQuery(
+      return _withArtistFix(MusicVoiceQuery(
         kind: MusicQueryKind.track,
         query: '$artist $track',
         artist: artist,
         track: track,
-      );
+      ));
     }
 
     // Два+ токена латиницей/смешанно: часто artist + track.
@@ -517,19 +538,19 @@ class MusicVoiceParse {
     if (tokens.length >= 2 && _looksLikeTrackPair(tokens)) {
       final artist = tokens.first;
       final track = tokens.sublist(1).join(' ');
-      return MusicVoiceQuery(
+      return _withArtistFix(MusicVoiceQuery(
         kind: MusicQueryKind.track,
         query: '$artist $track',
         artist: artist,
         track: track,
-      );
+      ));
     }
 
-    return MusicVoiceQuery(
+    return _withArtistFix(MusicVoiceQuery(
       kind: MusicQueryKind.artist,
       query: rest,
       artist: rest,
-    );
+    ));
   }
 
   static bool _looksLikeTrackPair(List<String> tokens) {
@@ -584,13 +605,14 @@ class MusicVoiceParse {
     return null;
   }
 
-  /// Не резать «Metallica» по подстроке «metal».
+  /// Не резать «Metallica» / «металлика» по подстроке «metal» / «металл».
   static bool _hasGenreToken(String rest, String key) {
-    if (key.contains(' ') || key.contains('-') || key.length > 5) {
+    if (key.contains(' ') || key.contains('-')) {
       return rest.contains(key);
     }
+    // Граница и для кириллицы: иначе «металл» матчит «металлика».
     return RegExp(
-      '(?:^|\\s)${RegExp.escape(key)}(?:\\s|\$)',
+      '(?:^|[^a-zа-я0-9])${RegExp.escape(key)}(?=\$|[^a-zа-я0-9])',
       caseSensitive: false,
     ).hasMatch(rest);
   }

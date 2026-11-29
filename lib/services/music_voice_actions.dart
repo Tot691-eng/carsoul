@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../widgets/music_source_sheet.dart';
+import 'music_artist_corrector.dart';
 import 'music_player_ui.dart';
 import 'music_voice_query.dart';
 import 'now_playing_media_service.dart';
@@ -46,6 +47,30 @@ class MusicVoiceActions {
     required MusicVoiceQuery query,
     required BuildContext context,
   }) async {
+    // Ещё раз правим имя: STT мог отдать «лакримоза» / «металлика».
+    final fix = MusicArtistCorrector.applyToQuery(
+      query: query.query,
+      artist: query.artist,
+      track: query.track,
+    );
+    query = MusicVoiceQuery(
+      kind: query.kind,
+      query: fix.query,
+      artist: fix.artist ?? query.artist,
+      track: query.track,
+      album: query.album,
+    );
+
+    if (query.kind == MusicQueryKind.artist ||
+        query.kind == MusicQueryKind.generic ||
+        query.kind == MusicQueryKind.track) {
+      final probe = (query.artist ?? query.query).trim();
+      if (MusicArtistCorrector.needsEnglishRepeat(probe)) {
+        return '$carName: не расслышала исполнителя. '
+            'Повтори имя ещё раз — лучше по-английски, например Metallica.';
+      }
+    }
+
     final media = NowPlayingMediaService.instance;
     await media.start();
     media.rememberVoiceQuery(query.query, focus: query.mediaFocus);
