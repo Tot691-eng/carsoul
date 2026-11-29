@@ -426,6 +426,8 @@ class _MainScreenState extends State<MainScreen>
   String _hubMovementLabel = '';
   /// Флаг: при открытии карты сразу запустить поиск СТО (кнопка «Показать на карте» в ближайших СТО).
   bool _mapScreenInitialSearchSto = false;
+  /// Адрес из чата → сразу на карту с геокодером (как nearby/STO).
+  String? _mapPendingRouteQuery;
   /// Ожидающий внутренний POI-поиск на карте (голос / хаб).
   String? _mapPendingNearbyQuery;
   /// Подтверждение смены сервисного интервала: componentId → km.
@@ -8116,6 +8118,7 @@ class _MainScreenState extends State<MainScreen>
     final park = created && _mapFocusParkCase;
     final sto = created && _mapScreenInitialSearchSto;
     final nearbyQ = created ? _mapPendingNearbyQuery : null;
+    final routeQ = created ? _mapPendingRouteQuery : null;
     if (created) _mapFocusParkCase = false;
     return MapScreen(
       key: _mapStateKey,
@@ -8123,12 +8126,14 @@ class _MainScreenState extends State<MainScreen>
       car: _car,
       initialSearchSto: sto,
       initialNearbyQuery: nearbyQ,
+      initialRouteQuery: routeQ,
       focusParkCase: park,
       onSearchStoDone: () {
         if (mounted) {
           setState(() {
             _mapScreenInitialSearchSto = false;
             _mapPendingNearbyQuery = null;
+            _mapPendingRouteQuery = null;
           });
         }
       },

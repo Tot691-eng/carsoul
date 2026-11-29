@@ -1129,6 +1129,11 @@ extension _MainScreenChatHandlers on _MainScreenState {
     buf
       ..writeln(situation)
       ..writeln(
+        'Никогда не говори, что строишь маршрут, ищешь адрес или включаешь '
+        'навигатор: это делает приложение само. Если владелец назвал улицу '
+        'или адрес — не веди себя так, будто маршрут уже готов.',
+      )
+      ..writeln(
         _hubVoiceLoop
             ? 'Это голосовой разговор, тебя слышат вслух. '
                 'Две или три короткие фразы по текущей теме. '
@@ -1940,6 +1945,14 @@ extension _MainScreenChatHandlers on _MainScreenState {
     if (NavigationVoice.cancels(text)) {
       await NavigationTaskStore.clear(navPrefs);
       await RouteFromPendingStore.clear(navPrefs);
+      ActiveRouteSession.instance.clear();
+      if (mounted) {
+        setState(() {
+          _currentIndex = 1;
+          _chatOpen = false;
+          TelemetryPollGate.mapTabActive = true;
+        });
+      }
       return navReply;
     }
     // Навигация сбрасывает «липкие» зоны: рассказ, музыку, pending-уточнения.
@@ -1949,16 +1962,32 @@ extension _MainScreenChatHandlers on _MainScreenState {
     NowPlayingMediaService.instance.clearVoiceQuery();
     VoiceDialogContext.instance.clear();
     ActiveRouteSession.instance.clear();
+    final query = NavigationVoice.taskQuery(text).trim();
     // Сохраняем «откуда» с карты, если точка уже выбрана.
     final from = await RouteFromPendingStore.load(navPrefs);
     await NavigationTaskStore.save(
       navPrefs,
-      NavigationTask.waiting(NavigationVoice.taskQuery(text)).copyWith(
+      NavigationTask.waiting(query).copyWith(
         originLat: from?.lat,
         originLon: from?.lon,
       ),
     );
-    if (mounted) _goToMainSection(1);
+    if (!mounted) return navReply;
+    // Пересоздаём слот карты с initialRouteQuery — иначе waiting часто
+    // не доходит до геокодера (старый keep-alive / гонка с сессией).
+    setState(() {
+      _currentIndex = 1;
+      _chatOpen = false;
+      TelemetryPollGate.mapTabActive = true;
+      _mapPendingRouteQuery = query.isEmpty ? text.trim() : query;
+      _mapPendingNearbyQuery = null;
+      _mapScreenInitialSearchSto = false;
+      _resetMapSlot();
+    });
+    unawaited(() async {
+      final p = await SharedPreferences.getInstance();
+      await p.setInt(AppConstants.lastMainNavIndexKey, 1);
+    }());
     return navReply;
   }
 

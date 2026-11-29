@@ -187,7 +187,10 @@ class MapScreen extends StatefulWidget {
   /// Внутренний поиск POI при открытии (АЗС, шиномонтаж, автомойка…).
   final String? initialNearbyQuery;
 
-  /// Вызывается после выполнения initialSearchSto / initialNearbyQuery.
+  /// Адрес/маршрут из чата: сразу геокодер + панель навигации.
+  final String? initialRouteQuery;
+
+  /// Вызывается после выполнения initialSearchSto / initialNearbyQuery / initialRouteQuery.
   final VoidCallback? onSearchStoDone;
   /// С чата «дело после парковки» — центрировать камеру на точке.
   final bool focusParkCase;
@@ -201,6 +204,7 @@ class MapScreen extends StatefulWidget {
     this.active = true,
     this.initialSearchSto = false,
     this.initialNearbyQuery,
+    this.initialRouteQuery,
     this.onSearchStoDone,
     this.focusParkCase = false,
   });
@@ -921,6 +925,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _searchNearby(q, q).then((_) => widget.onSearchStoDone?.call());
+      });
+    }
+    final routeQ = widget.initialRouteQuery?.trim();
+    if (routeQ != null && routeQ.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final dest = _extractRouteDestination(routeQ);
+        unawaited(
+          _handleMapRouteQuery(dest.isNotEmpty ? dest : routeQ).then((_) {
+            widget.onSearchStoDone?.call();
+          }),
+        );
       });
     }
 

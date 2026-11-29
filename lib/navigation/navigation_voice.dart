@@ -36,6 +36,10 @@ class NavigationVoice {
         mode: asksToFind ? NavAskMode.find : NavAskMode.route,
       );
     }
+    final bare = ChatIntent.norm(text);
+    if (looksLikeBarePlaceQuery(bare)) {
+      return NavDestination(destination: text.trim(), mode: NavAskMode.find);
+    }
     return null;
   }
 
@@ -115,6 +119,42 @@ class NavigationVoice {
         ])) {
       return true;
     }
+    // Голый адрес без глагола: «улица Шереметьевская», «Огородный проезд».
+    if (looksLikeBarePlaceQuery(t)) return true;
+    return false;
+  }
+
+  /// Короткий адрес/улица без «найди/поехали» — всё равно на карту, не в LLM.
+  static bool looksLikeBarePlaceQuery(String text) {
+    final t = ChatIntent.norm(text);
+    if (t.length < 5 || t.length > 90) return false;
+    final words = t.split(' ').where((e) => e.isNotEmpty).toList();
+    if (words.isEmpty || words.length > 10) return false;
+    if (_has(t, [
+      'музык',
+      'песн',
+      'трек',
+      'погод',
+      'масло',
+      'расскаж',
+      'привет',
+      'как дела',
+      'заправ',
+      'штраф',
+      'осаго',
+    ])) {
+      return false;
+    }
+    final street = RegExp(
+      r'(?:^|\s)(?:улиц[аыуе]|ул\.?|проезд|пр-?д|проспект|пр-?т|'
+      r'переул[ое]к|пер\.?|шоссе|набережн\w*|бульвар|б-?р)(?:\s|$|\.)',
+    ).hasMatch(t);
+    final house = RegExp(
+      r'(?:^|\s)\d{1,4}[а-яa-z]?(?:\s*(?:к|корп|корпус|стр|строение)\.?\s*\d+)?(?:\s|$)',
+    ).hasMatch(t);
+    if (street) return true;
+    // «Ленина 12» / «Садовая 5к1» — короткий топоним + дом.
+    if (house && words.length <= 5) return true;
     return false;
   }
 
