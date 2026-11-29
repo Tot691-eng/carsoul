@@ -117,17 +117,24 @@ class AppUpdateService {
     // (ещё 271) прячет уже выложенный S3-релиз (272), а кнопка «Скачать»
     // ставит старый APK снова и снова.
     AppRemoteVersion? best;
+    // Cache-bust: иначе CDN/прокси может отдавать старый version.json часами
+    // после выкладки, и «Проверить снова» врёт, что обновлений нет.
+    final bust = force || _cached == null
+        ? '?t=${now.millisecondsSinceEpoch}'
+        : '';
     for (final raw in <String>[
       AppConstants.appVersionInfoUrl,
       AppConstants.appVersionInfoFallbackUrl,
     ]) {
       try {
+        final uri = Uri.parse('$raw$bust');
         final res = await http
             .get(
-              Uri.parse(raw),
+              uri,
               headers: const {
-                'Cache-Control': 'no-cache',
+                'Cache-Control': 'no-cache, no-store, must-revalidate',
                 'Pragma': 'no-cache',
+                'Expires': '0',
               },
             )
             .timeout(const Duration(seconds: 8));
