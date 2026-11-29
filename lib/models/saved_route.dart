@@ -11,6 +11,9 @@ class SavedRoute {
     this.track = const [],
     this.trackTimesMs = const [],
     this.createdMs = 0,
+    /// true — библиотека «Маршруты» (GPX / явное сохранение).
+    /// false — только «История поездок».
+    this.isLibraryRoute = true,
   });
 
   final int id;
@@ -21,6 +24,7 @@ class SavedRoute {
   final List<GeoPoint> track;
   final List<int> trackTimesMs;
   final int createdMs;
+  final bool isLibraryRoute;
 
   SavedRoute copyWith({
     int? id,
@@ -31,6 +35,7 @@ class SavedRoute {
     List<GeoPoint>? track,
     List<int>? trackTimesMs,
     int? createdMs,
+    bool? isLibraryRoute,
   }) {
     return SavedRoute(
       id: id ?? this.id,
@@ -41,6 +46,7 @@ class SavedRoute {
       track: track ?? this.track,
       trackTimesMs: trackTimesMs ?? this.trackTimesMs,
       createdMs: createdMs ?? this.createdMs,
+      isLibraryRoute: isLibraryRoute ?? this.isLibraryRoute,
     );
   }
 
@@ -53,7 +59,22 @@ class SavedRoute {
         'track': track.map((p) => [p.lat, p.lon]).toList(),
         'trackTimesMs': trackTimesMs,
         'createdMs': createdMs,
+        'isLibraryRoute': isLibraryRoute,
       };
+
+  /// Старые записи без флага: поездки трекера/телефона — не в «Маршруты».
+  static bool inferLibraryRoute({
+    required String title,
+    required String notes,
+    bool? explicit,
+  }) {
+    if (explicit != null) return explicit;
+    final n = notes.trim().toLowerCase();
+    if (n.startsWith('telemetry:') || n.startsWith('phone:')) return false;
+    final t = title.trim().toLowerCase();
+    if (t.startsWith('поездка')) return false;
+    return true;
+  }
 
   factory SavedRoute.fromJson(Map<String, dynamic> json) {
     final rawTrack = (json['track'] as List?) ?? const [];
@@ -68,15 +89,25 @@ class SavedRoute {
         .map((e) => e is int ? e : int.tryParse('$e'))
         .whereType<int>()
         .toList();
+    final title = (json['title'] ?? 'Маршрут').toString();
+    final notes = (json['notes'] ?? '').toString();
+    final explicit = json.containsKey('isLibraryRoute')
+        ? json['isLibraryRoute'] == true
+        : null;
     return SavedRoute(
       id: (json['id'] as num?)?.toInt() ?? 0,
-      title: (json['title'] ?? 'Маршрут').toString(),
+      title: title,
       distanceKm: (json['distanceKm'] as num?)?.toDouble() ?? 0,
       difficulty: RouteDifficulty.fromString(json['difficulty']?.toString()),
-      notes: (json['notes'] ?? '').toString(),
+      notes: notes,
       track: points,
       trackTimesMs: times,
       createdMs: (json['createdMs'] as num?)?.toInt() ?? 0,
+      isLibraryRoute: inferLibraryRoute(
+        title: title,
+        notes: notes,
+        explicit: explicit,
+      ),
     );
   }
 }

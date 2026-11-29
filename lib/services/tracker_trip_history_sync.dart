@@ -113,6 +113,7 @@ class TrackerTripHistorySync {
           track: track,
           trackTimesMs: times,
           createdMs: startMs,
+          isLibraryRoute: false,
         ),
       );
       knownKeys.add(key);

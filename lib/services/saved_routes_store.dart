@@ -25,6 +25,18 @@ class SavedRoutesStore {
     }
   }
 
+  /// Явно сохранённые маршруты / GPX — раздел «Маршруты».
+  static Future<List<SavedRoute>> loadLibrary({int? userId}) async {
+    final all = await load(userId: userId);
+    return all.where((r) => r.isLibraryRoute).toList();
+  }
+
+  /// Поездки (телефон / трекер) — «История», не библиотека маршрутов.
+  static Future<List<SavedRoute>> loadTrips({int? userId}) async {
+    final all = await load(userId: userId);
+    return all.where((r) => !r.isLibraryRoute).toList();
+  }
+
   static Future<void> saveAll(List<SavedRoute> routes, {int? userId}) async {
     final prefs = await SharedPreferences.getInstance();
     final encoded = jsonEncode(routes.map((r) => r.toJson()).toList());
@@ -118,6 +130,7 @@ class SavedRoutesStore {
             start + (i * 4 * 60 * 1000),
         ],
         createdMs: start,
+        isLibraryRoute: true,
       );
     }
 

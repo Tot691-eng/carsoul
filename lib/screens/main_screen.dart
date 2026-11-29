@@ -9194,15 +9194,18 @@ class _MainScreenState extends State<MainScreen>
         } catch (_) {}
       }
     }
+    // Только в историю поездок — не в библиотеку «Маршруты» / GPX.
     await SavedRoutesStore.insert(
       userId: auth.userId,
       draft: SavedRoute(
         id: 0,
         title: 'Поездка ${_car.getDisplayName()}',
         distanceKm: data.km,
+        notes: 'phone:$tripId',
         track: data.track,
         trackTimesMs: data.times,
         createdMs: tripId,
+        isLibraryRoute: false,
       ),
     );
     final start = data.track.first;

@@ -103,7 +103,7 @@ class _SaveRouteSheetBodyState extends State<_SaveRouteSheetBody> {
     setState(() => _busy = true);
     try {
       SavedRoute route;
-      if (widget.existing != null) {
+      if (widget.existing != null && widget.existing!.isLibraryRoute) {
         route = widget.existing!.copyWith(
           title: _title.text.trim().isEmpty ? 'Маршрут' : _title.text.trim(),
           distanceKm: widget.distanceKm,
@@ -111,9 +111,11 @@ class _SaveRouteSheetBodyState extends State<_SaveRouteSheetBody> {
           notes: _notes.text.trim(),
           track: widget.track,
           trackTimesMs: widget.timesMs,
+          isLibraryRoute: true,
         );
         await SavedRoutesStore.update(route, userId: widget.userId);
       } else {
+        // Из поездки — копия в библиотеку; саму поездку не трогаем.
         route = await SavedRoutesStore.insert(
           userId: widget.userId,
           draft: SavedRoute(
@@ -124,6 +126,7 @@ class _SaveRouteSheetBodyState extends State<_SaveRouteSheetBody> {
             notes: _notes.text.trim(),
             track: widget.track,
             trackTimesMs: widget.timesMs,
+            isLibraryRoute: true,
           ),
         );
       }

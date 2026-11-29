@@ -61,7 +61,7 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
       load: () => SavedRoutesStore.load(userId: widget.userId),
       delete: (id) => SavedRoutesStore.delete(id, userId: widget.userId),
     );
-    final list = await SavedRoutesStore.load(userId: widget.userId);
+    final list = await SavedRoutesStore.loadTrips(userId: widget.userId);
     if (!mounted) return;
     setState(() {
       _routes = list
@@ -93,16 +93,20 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
 
   Future<void> _saveAsRoute(SavedRoute route) async {
     final auth = Provider.of<AuthProvider>(context, listen: false);
+    // Всегда новая запись в «Маршруты»; поездку в истории не затираем.
     final saved = await showSaveRouteSheet(
       context: context,
       track: route.track,
       timesMs: route.trackTimesMs,
       distanceKm: route.distanceKm,
-      suggestedTitle: route.title.trim().isEmpty ? 'Маршрут' : route.title,
+      suggestedTitle: route.title.trim().isEmpty ||
+              route.title.trim().toLowerCase().startsWith('поездка')
+          ? 'Маршрут'
+          : route.title,
       userId: widget.userId,
       api: auth.apiService,
       carId: widget.car?.id,
-      existing: TrackerTripHistorySync.isTrackerRoute(route) ? null : route,
+      existing: null,
       allowGaragePublish: true,
     );
     if (!mounted) return;

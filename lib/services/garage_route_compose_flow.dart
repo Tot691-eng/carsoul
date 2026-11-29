@@ -33,8 +33,10 @@ Future<bool> composeAndPublishRouteToGarage({
   }
 
   final notes = route.notes.trim();
-  // Внутренний ключ синка «telemetry:…» не годится как текст поста.
-  final looksInternal = notes.toLowerCase().startsWith('telemetry:') ||
+  // Внутренние ключи синка поездок не годятся как текст поста.
+  final nLower = notes.toLowerCase();
+  final looksInternal = nLower.startsWith('telemetry:') ||
+      nLower.startsWith('phone:') ||
       RegExp(r'^telemetry:\d+$', caseSensitive: false).hasMatch(notes);
   String friendlyTitle() {
     final ms = route.createdMs > 0

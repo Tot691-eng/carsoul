@@ -92,6 +92,7 @@ class GarageRouteService {
         notes: authorNote.isNotEmpty ? authorNote : 'Из «Мой гараж»',
         track: track,
         trackTimesMs: times,
+        isLibraryRoute: true,
       ),
     );
   }

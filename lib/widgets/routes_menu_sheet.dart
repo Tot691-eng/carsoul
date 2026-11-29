@@ -84,7 +84,7 @@ class _RoutesMenuBodyState extends State<_RoutesMenuBody> {
     if (auth.isDemoAccount) {
       await SavedRoutesStore.ensureDemoSamples(userId: auth.userId);
     }
-    final list = await SavedRoutesStore.load(userId: _userId);
+    final list = await SavedRoutesStore.loadLibrary(userId: _userId);
     if (!mounted) return;
     setState(() {
       _routes = list;
@@ -419,6 +419,7 @@ Future<void> _pickAndSaveGpxRoute({
       difficulty: RouteDifficulty.medium,
       track: List<GeoPoint>.from(parsed.points),
       trackTimesMs: List<int>.from(parsed.timesMs),
+      isLibraryRoute: true,
     ),
   );
 
