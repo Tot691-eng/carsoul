@@ -34,7 +34,8 @@ class RouteTrafficColors {
   static const Color moderate = Color(0xFFFFD000);
   static const Color heavy = Color(0xFFFF8A00);
   static const Color severe = Color(0xFFE53935);
-  static const Color unknown = Color(0xFF9E9E9E);
+  /// Без данных пробок — мягкий зелёный, не серый/белый «провал» на ленте.
+  static const Color unknown = Color(0xFF5CBF6A);
 
   /// Белая «рубашка» под цветной лентой.
   static const Color casing = Color(0xF2FFFFFF);
@@ -354,6 +355,14 @@ class RouteTrafficColors {
 
   static double approxLengthM(List<({double lat, double lon})> pts) {
     return RoutePolylineSmooth.lengthM(pts);
+  }
+
+  /// Куски по цвету пробок без сглаживания и trim — исходник для [RouteRibbon].
+  static List<({List<({double lat, double lon})> points, Color color})>
+      basePieces(RoutePlan plan) {
+    final raw = _rawPieces(plan);
+    if (raw.isEmpty) return const [];
+    return _coalesceShort(_mergeAdjacent(raw), minMeters: 45);
   }
 
   /// Общий стык координат между соседними кусками — иначе round-cap = «дырка»/бусина.

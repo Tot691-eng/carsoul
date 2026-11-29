@@ -4007,12 +4007,23 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             (lat: p.lat, lon: p.lon),
         ],
       );
+      final sameGeom = keepRoutes.isNotEmpty &&
+          (response.routes.first.distanceM - keepRoutes[keepIndex.clamp(0, keepRoutes.length - 1)].distanceM)
+                  .abs() <
+              120;
       setState(() {
         _navTask = ready;
         _invalidateYandexMapObjectsCache();
       });
-      RouteTrafficColors.resetProgress();
-      _syncNavMotionFromTask(resumeProgressM: null);
+      // Тот же коридор — не сбрасываем прогресс (иначе хвост/белые дыры).
+      if (sameGeom) {
+        _syncNavMotionFromTask(
+          resumeProgressM: keepProgress > 1 ? keepProgress : null,
+        );
+      } else {
+        RouteTrafficColors.resetProgress();
+        _syncNavMotionFromTask(resumeProgressM: null);
+      }
       await _persistNavTask(ready);
       ActiveRouteSession.instance.note('ROUTE_REPLACED');
     } on RoutingException catch (e) {
@@ -4517,23 +4528,21 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         return;
       }
       final selected = current.selectedRoute;
-      final merged = <RoutePlan>[
-        if (selected != null) selected,
-        for (final r in response.routes)
-          if (selected == null ||
-              (r.distanceM - selected.distanceM).abs() > 80 ||
-              (r.etaSeconds - selected.etaSeconds).abs() > 30)
-            r,
-      ];
-      // Уникальность по грубой длине/ETA, максимум 3.
-      final uniq = <RoutePlan>[];
-      for (final r in merged) {
+      if (selected == null) return;
+      // Тот же объект основного маршрута — лента/пробки не пересобираются.
+      final uniq = <RoutePlan>[selected];
+      for (final r in response.routes) {
+        final likeSelected =
+            (r.distanceM - selected.distanceM).abs() < 80 &&
+            (r.etaSeconds - selected.etaSeconds).abs() < 45;
+        if (likeSelected) continue;
         final dup = uniq.any(
           (u) =>
               (u.distanceM - r.distanceM).abs() < 50 &&
               (u.etaSeconds - r.etaSeconds).abs() < 20,
         );
-        if (!dup) uniq.add(r);
+        if (dup) continue;
+        uniq.add(r);
         if (uniq.length >= 3) break;
       }
       if (uniq.length < 2) return;
@@ -4541,13 +4550,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         routes: uniq,
         selectedRouteIndex: 0,
         points: [
-          for (final p in uniq.first.geometry) (lat: p.lat, lon: p.lon),
+          for (final p in selected.geometry) (lat: p.lat, lon: p.lon),
         ],
       );
-      setState(() {
-        _navTask = next;
-        _invalidateYandexMapObjectsCache();
-      });
+      // Только чипы альтернатив — без invalidate ленты ведения.
+      setState(() => _navTask = next);
       await _persistNavTask(next);
     } catch (_) {
       // Основной маршрут уже на экране — альтернативы необязательны.

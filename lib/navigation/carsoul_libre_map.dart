@@ -593,8 +593,13 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
       return;
     }
     final fix = motion.displayFix;
-    final m = motion.hasPose ? motion.progressMeters : 0.0;
+    var m = motion.hasPose ? motion.progressMeters : 0.0;
     final pin = fix == null ? null : (lat: fix.lat, lon: fix.lon);
+    final ribbonPreview = RouteRibbon.forPlan(plan);
+    if (pin != null && !ribbonPreview.isEmpty) {
+      final pinM = ribbonPreview.projectNear(pin, aroundM: m);
+      if (pinM != null && pinM > m) m = pinM;
+    }
     // Не теряем кадры: пока идёт await updateLine — копим последний прогресс.
     _pendingRibbonM = m;
     _pendingRibbonPin = pin;
@@ -608,12 +613,18 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
         _pendingRibbonPin = null;
         final ribbon = RouteRibbon.forPlan(plan);
         if (!identical(ribbon, _ribbonDrawn)) {
-          await _clearNavRibbon();
-          if (ribbon.isEmpty) break;
-          await _addRibbonChunks(c, ribbon, applyM, pin: applyPin);
-          _ribbonDrawn = ribbon;
-          _lastRibbonProgressM = applyM;
-          continue;
+          // Та же геометрия/подпись — не чистим слой (без белой вспышки).
+          if (_ribbonDrawn != null &&
+              ribbon.signature == _ribbonDrawn!.signature) {
+            _ribbonDrawn = ribbon;
+          } else {
+            await _clearNavRibbon();
+            if (ribbon.isEmpty) break;
+            await _addRibbonChunks(c, ribbon, applyM, pin: applyPin);
+            _ribbonDrawn = ribbon;
+            _lastRibbonProgressM = applyM;
+            continue;
+          }
         }
         if (!force && (applyM - _lastRibbonProgressM).abs() < 0.01) continue;
         final ok = await _eatRibbon(

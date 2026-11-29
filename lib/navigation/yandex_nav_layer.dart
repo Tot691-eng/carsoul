@@ -51,21 +51,39 @@ class YandexRibbonLayer {
     double? pinLon,
   }) {
     if (ribbon.isEmpty) return;
-    if (!identical(ribbon, _ribbon) ||
+    // Сброс только при смене геометрии/ширины. Смена одних цветов пробок
+    // обновляет куски без полного reset — иначе кадр белой «рубашки».
+    final sameGeom = _ribbon != null &&
+        identical(ribbon.points, _ribbon!.points) &&
+        ribbon.length == _ribbon!.length;
+    if (!sameGeom ||
         colorWidth != _colorWidth ||
         casingWidth != _casingWidth) {
       reset();
       _ribbon = ribbon;
       _colorWidth = colorWidth;
       _casingWidth = casingWidth;
+    } else if (!identical(ribbon, _ribbon)) {
+      _ribbon = ribbon;
+      _casing.clear();
+      _color.clear();
+      _casingBody = null;
+      _casingBodyFrom = -1;
+      _colorBody = null;
+      _colorBodyFrom = -1;
     }
-    final m = progressM.isFinite ? progressM.clamp(0.0, ribbon.length) : 0.0;
+    var m = progressM.isFinite ? progressM.clamp(0.0, ribbon.length) : 0.0;
     final pin = (pinLat != null &&
             pinLon != null &&
             pinLat.isFinite &&
             pinLon.isFinite)
         ? (lat: pinLat, lon: pinLon)
         : null;
+    // Режем от позы стрелки, не от отстающего progress — хвост не «догоняет».
+    if (pin != null) {
+      final pinM = ribbon.projectNear(pin, aroundM: m);
+      if (pinM != null && pinM > m) m = pinM;
+    }
     _append(out, ribbon, m, casing: true, pin: pin);
     _append(out, ribbon, m, casing: false, pin: pin);
   }

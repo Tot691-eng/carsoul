@@ -16,12 +16,26 @@ extension _MapScreenNavLayer on _MapScreenState {
     final sel = _navTask?.selectedRoute;
     if (sel == null || sel.geometry.length < 2) return null;
     final cached = _navRibbonCache;
-    if (cached != null && identical(sel, _navRibbonPlan)) return cached;
+    // По fingerprint, не по identical: фоновые альтернативы не сбрасывают ленту.
+    final nextSig = RouteTrafficColors.fingerprint(sel);
+    if (cached != null &&
+        identical(sel, _navRibbonPlan) &&
+        cached.signature.startsWith(nextSig)) {
+      return cached;
+    }
+    if (cached != null && cached.signature.startsWith('$nextSig|')) {
+      _navRibbonPlan = sel;
+      return cached;
+    }
     final ribbon = RouteRibbon.forPlan(sel);
+    final geomChanged =
+        cached == null || (ribbon.length - (cached.length)).abs() > 2.0;
     _navRibbonCache = ribbon;
     _navRibbonPlan = sel;
-    // План сменился мимо sync: motion обязан ехать по этой же линии.
-    if ((ribbon.length - _navMotion.routeLengthMeters).abs() > 0.5) {
+    // Геометрия сменилась мимо sync: motion обязан ехать по этой же линии.
+    // Только цвета пробок — ленту не пересобираем в motion (без белых дыр).
+    if (geomChanged &&
+        (ribbon.length - _navMotion.routeLengthMeters).abs() > 0.5) {
       final keep = _navMotion.hasPose ? _navMotion.progressMeters : null;
       scheduleMicrotask(() {
         if (mounted) {

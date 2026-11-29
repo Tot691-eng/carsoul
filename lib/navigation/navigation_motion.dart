@@ -431,23 +431,27 @@ class NavigationMotion extends ChangeNotifier {
       }
       _predM = math.min(_predM + _predV * dt, _routeLen);
       final err = _predM - _displayM;
-      if (err > 150) {
-        // GPS вернулся далеко впереди (тоннель) — ехать туда нечестно.
+      if (err > 40) {
+        // Сильное отставание (поворот / GPS) — сразу к прогнозу, без «хвоста».
         _displayM = _predM;
         _dispSpeed = _predV;
         changed = true;
       } else {
-        var want = _predV + err / 0.8;
-        final cap = _predV * 2 + 6;
+        // Быстрее подтягиваем визуал к прогнозу — лента и стрелка вместе.
+        var want = _predV + err / 0.28;
+        final cap = _predV * 2.4 + 10;
         if (want > cap) want = cap;
         if (want < 0) want = 0;
         if (_predV < 0.3 && err.abs() < 0.3) want = 0;
-        // Ускорение визуала ограничено; чем больше отставание, тем резче.
-        final aMax = (4.0 + err.abs() * 0.8) * dt;
-        _dispSpeed += (want - _dispSpeed).clamp(-aMax * 1.5, aMax);
+        final aMax = (10.0 + err.abs() * 2.5) * dt;
+        _dispSpeed += (want - _dispSpeed).clamp(-aMax * 1.8, aMax);
         if (want == 0 && _dispSpeed < 0.03) _dispSpeed = 0;
-        if (_dispSpeed > 0) {
-          final next = math.min(_displayM + _dispSpeed * dt, _routeLen);
+        if (_dispSpeed > 0 || err > 0.05) {
+          final catchUp = err > 0 ? err * (1 - math.exp(-dt / 0.18)) : 0.0;
+          final next = math.min(
+            _displayM + math.max(_dispSpeed * dt, catchUp),
+            _routeLen,
+          );
           if (next > _displayM) {
             _displayM = next;
             changed = true;

@@ -304,10 +304,27 @@ class RouteRibbon {
     double progressM, {
     RibbonPoint? pin,
   }) {
-    final raw = progressM <= chunk.startM
+    // Если стрелка чуть впереди progressM — режем от проекции pin,
+    // иначе между progress и pin остаются вершины «позади машины».
+    var from = progressM;
+    if (pin != null) {
+      final pinM = projectNear(pin, aroundM: progressM);
+      if (pinM != null && pinM > from) from = pinM;
+    }
+    final raw = from <= chunk.startM
         ? List<RibbonPoint>.of(chunk.points)
-        : slice(progressM, chunk.endM);
+        : slice(from, chunk.endM);
     return _withPin(raw, pin);
+  }
+
+  /// Метры вдоль ленты около [aroundM] для точки [p] (локальный поиск).
+  double? projectNear(RibbonPoint p, {required double aroundM}) {
+    if (isEmpty) return null;
+    final center = aroundM.clamp(0.0, length);
+    final fromSeg = segmentAt((center - 40).clamp(0.0, length));
+    final hit = _locateForward(p, fromSeg, center);
+    if (hit.m.isFinite) return hit.m.clamp(0.0, length);
+    return null;
   }
 
   static List<RibbonPoint> _withPin(List<RibbonPoint> pts, RibbonPoint? pin) {
@@ -328,7 +345,11 @@ class RouteRibbon {
     RibbonPoint? pin,
   }) {
     if (isEmpty) return const [];
-    final m = progressM.clamp(0.0, length);
+    var m = progressM.clamp(0.0, length);
+    if (pin != null) {
+      final pinM = projectNear(pin, aroundM: m);
+      if (pinM != null && pinM > m) m = pinM;
+    }
     final out = <({List<RibbonPoint> points, Color color})>[];
     final first = firstChunkAt(colorChunks, m);
     for (var i = first; i < colorChunks.length; i++) {
@@ -348,7 +369,11 @@ class RouteRibbon {
   /// Остаток подложки от [progressM] одной линией.
   List<RibbonPoint> remainingLine(double progressM, {RibbonPoint? pin}) {
     if (isEmpty) return const [];
-    final m = progressM.clamp(0.0, length);
+    var m = progressM.clamp(0.0, length);
+    if (pin != null) {
+      final pinM = projectNear(pin, aroundM: m);
+      if (pinM != null && pinM > m) m = pinM;
+    }
     if (m >= length - headMinMeters) return const [];
     return _withPin(slice(m, length), pin);
   }
