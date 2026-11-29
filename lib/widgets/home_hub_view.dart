@@ -1350,6 +1350,7 @@ void _openHubPlusMenu(
 }) {
   showModalBottomSheet<void>(
     context: context,
+    isScrollControlled: true,
     showDragHandle: true,
     backgroundColor: HubTheme.panelOf(context),
     builder: (ctx) {
@@ -1366,6 +1367,8 @@ void _openHubPlusMenu(
       }) {
         return ListTile(
           key: key,
+          dense: true,
+          visualDensity: VisualDensity.compact,
           leading: Icon(icon, color: HubTheme.primary),
           title: Text(
             label,
@@ -1380,67 +1383,73 @@ void _openHubPlusMenu(
         );
       }
 
+      final maxH = MediaQuery.sizeOf(ctx).height * 0.72;
       return SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            row(
-              key: mapKey,
-              icon: Icons.map_outlined,
-              label: 'Карта',
-              onTap: onMap,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxH),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                row(
+                  key: mapKey,
+                  icon: Icons.map_outlined,
+                  label: 'Карта',
+                  onTap: onMap,
+                ),
+                if (onRoutes != null)
+                  row(
+                    icon: Icons.signpost_outlined,
+                    label: 'Маршруты',
+                    onTap: onRoutes,
+                  ),
+                row(
+                  key: serviceKey,
+                  icon: Icons.build_outlined,
+                  label: 'Сервис',
+                  onTap: onService,
+                ),
+                row(
+                  key: economyKey,
+                  icon: Icons.account_balance_wallet_outlined,
+                  label: 'Экономика',
+                  onTap: onEconomy,
+                ),
+                row(
+                  icon: Icons.document_scanner_outlined,
+                  label: 'Сканировать',
+                  onTap: () => unawaited(_pickScanKind(context)),
+                ),
+                row(
+                  icon: Icons.savings_outlined,
+                  label: 'Давай экономить',
+                  onTap: onSave,
+                ),
+                row(
+                  icon: Icons.emoji_events_outlined,
+                  label: 'Достижения',
+                  onTap: onAchievements,
+                ),
+                if (onMemory != null)
+                  row(
+                    icon: Icons.info_outline_rounded,
+                    label: 'Информация',
+                    onTap: onMemory,
+                  ),
+                row(
+                  icon: Icons.route_outlined,
+                  label: 'История поездок',
+                  onTap: onTripHistory,
+                ),
+                row(
+                  key: historyKey,
+                  icon: Icons.history_outlined,
+                  label: 'История ремонтов',
+                  onTap: onHistory,
+                ),
+              ],
             ),
-            if (onRoutes != null)
-              row(
-                icon: Icons.signpost_outlined,
-                label: 'Маршруты',
-                onTap: onRoutes,
-              ),
-            row(
-              icon: Icons.document_scanner_outlined,
-              label: 'Сканировать',
-              onTap: () => unawaited(_pickScanKind(context)),
-            ),
-            row(
-              icon: Icons.savings_outlined,
-              label: 'Давай экономить',
-              onTap: onSave,
-            ),
-            row(
-              icon: Icons.emoji_events_outlined,
-              label: 'Достижения',
-              onTap: onAchievements,
-            ),
-            if (onMemory != null)
-              row(
-                icon: Icons.info_outline_rounded,
-                label: 'Информация',
-                onTap: onMemory,
-              ),
-            row(
-              icon: Icons.route_outlined,
-              label: 'История поездок',
-              onTap: onTripHistory,
-            ),
-            row(
-              key: historyKey,
-              icon: Icons.history_outlined,
-              label: 'История ремонтов',
-              onTap: onHistory,
-            ),
-            row(
-              key: economyKey,
-              icon: Icons.account_balance_wallet_outlined,
-              label: 'Экономика',
-              onTap: onEconomy,
-            ),
-            row(
-              key: serviceKey,
-              icon: Icons.build_outlined,
-              label: 'Сервис',
-              onTap: onService,
-            ),
-          ],
+          ),
         ),
       );
     },

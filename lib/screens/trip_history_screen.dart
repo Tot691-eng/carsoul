@@ -8,6 +8,8 @@ import '../providers/auth_provider.dart';
 import '../services/garage_route_compose_flow.dart';
 import '../services/saved_routes_store.dart';
 import '../services/tracker_trip_history_sync.dart';
+import '../services/trip_map_thumb_cache.dart';
+import '../services/trip_track_quality.dart';
 import '../ui/hub_theme.dart';
 import '../widgets/save_route_sheet.dart';
 
@@ -51,10 +53,21 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
         );
       } catch (_) {}
     }
+    // На всякий случай ещё раз вычистить мусор после синка.
+    await TripTrackQuality.purgeJunkTrackerRoutes(
+      load: () => SavedRoutesStore.load(userId: widget.userId),
+      delete: (id) => SavedRoutesStore.delete(id, userId: widget.userId),
+    );
     final list = await SavedRoutesStore.load(userId: widget.userId);
     if (!mounted) return;
     setState(() {
-      _routes = list;
+      _routes = list
+          .where(
+            (r) =>
+                !TrackerTripHistorySync.isTrackerRoute(r) ||
+                TripTrackQuality.isRealTrip(r),
+          )
+          .toList();
       _loading = false;
       _syncing = false;
     });
@@ -288,7 +301,7 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
   }
 }
 
-/// Миниатюра: мягкий «картографический» фон + линия трека.
+/// Миниатюра: реальные тайлы карты + линия трека.
 class _MapTripThumb extends StatelessWidget {
   const _MapTripThumb({required this.points});
 
@@ -296,33 +309,76 @@ class _MapTripThumb extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return ClipRRect(
       borderRadius: BorderRadius.circular(12),
       child: SizedBox(
         width: 104,
         height: 78,
-        child: CustomPaint(
-          painter: _MapTripThumbPainter(
-            points: points,
-            land: dark ? const Color(0xFF2A2E36) : const Color(0xFFE8EEF2),
-            water: dark ? const Color(0xFF1E3A4C) : const Color(0xFFD2E4F0),
-            grid: dark
-                ? Colors.white.withValues(alpha: 0.06)
-                : Colors.black.withValues(alpha: 0.05),
-            route: HubTheme.primary,
-          ),
-          child: points.length < 2
-              ? Center(
-                  child: Icon(
-                    Icons.route,
-                    color: HubTheme.mutedTextOf(context),
-                    size: 22,
+        child: FutureBuilder(
+          future: TripMapThumbCache.ensure(points),
+          builder: (context, snap) {
+            final file = snap.data;
+            if (file != null) {
+              return Image.file(
+                file,
+                fit: BoxFit.cover,
+                width: 104,
+                height: 78,
+                filterQuality: FilterQuality.medium,
+                errorBuilder: (_, __, ___) => _FallbackThumb(points: points),
+              );
+            }
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                _FallbackThumb(points: points),
+                if (snap.connectionState != ConnectionState.done)
+                  const ColoredBox(
+                    color: Color(0x22FFFFFF),
+                    child: Center(
+                      child: SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
                   ),
-                )
-              : null,
+              ],
+            );
+          },
         ),
       ),
+    );
+  }
+}
+
+class _FallbackThumb extends StatelessWidget {
+  const _FallbackThumb({required this.points});
+
+  final List<GeoPoint> points;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return CustomPaint(
+      painter: _MapTripThumbPainter(
+        points: points,
+        land: dark ? const Color(0xFF2A2E36) : const Color(0xFFE8EEF2),
+        water: dark ? const Color(0xFF1E3A4C) : const Color(0xFFD2E4F0),
+        grid: dark
+            ? Colors.white.withValues(alpha: 0.06)
+            : Colors.black.withValues(alpha: 0.05),
+        route: HubTheme.primary,
+      ),
+      child: points.length < 2
+          ? Center(
+              child: Icon(
+                Icons.route,
+                color: HubTheme.mutedTextOf(context),
+                size: 22,
+              ),
+            )
+          : null,
     );
   }
 }
@@ -345,7 +401,6 @@ class _MapTripThumbPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.drawRect(Offset.zero & size, Paint()..color = land);
-    // «Вода» — мягкий угол, как намёк на карту.
     final waterPath = Path()
       ..moveTo(0, size.height * 0.55)
       ..quadraticBezierTo(
@@ -415,14 +470,12 @@ class _MapTripThumbPainter extends CustomPainter {
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round,
     );
-    final start = points.first;
-    final end = points.last;
     Offset proj(GeoPoint p) => Offset(
           pad + (p.lon - minLon) / lonSpan * (size.width - pad * 2),
           pad + (maxLat - p.lat) / latSpan * (size.height - pad * 2),
         );
-    canvas.drawCircle(proj(start), 3.2, Paint()..color = HubTheme.statusOk);
-    canvas.drawCircle(proj(end), 3.2, Paint()..color = route);
+    canvas.drawCircle(proj(points.first), 3.2, Paint()..color = HubTheme.statusOk);
+    canvas.drawCircle(proj(points.last), 3.2, Paint()..color = route);
   }
 
   @override

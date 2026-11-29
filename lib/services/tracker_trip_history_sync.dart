@@ -7,6 +7,7 @@ import '../models/saved_route.dart';
 import '../utils/feature_flags.dart';
 import 'api_service.dart';
 import 'saved_routes_store.dart';
+import 'trip_track_quality.dart';
 
 /// Подтягивает поездки трекера в [SavedRoutesStore], чтобы «История поездок»
 /// показывала не только ручную запись с телефона.
@@ -36,6 +37,12 @@ class TrackerTripHistorySync {
     }
     final items = res['items'];
     if (items is! List || items.isEmpty) return 0;
+
+    // Убрать уже сохранённые прострелы от прошлых синков.
+    await TripTrackQuality.purgeJunkTrackerRoutes(
+      load: () => SavedRoutesStore.load(userId: userId),
+      delete: (id) => SavedRoutesStore.delete(id, userId: userId),
+    );
 
     final existing = await SavedRoutesStore.load(userId: userId);
     final knownKeys = <String>{
@@ -84,6 +91,16 @@ class TrackerTripHistorySync {
         for (var i = 0; i < track.length; i++)
           startMs + ((endMs - startMs) * i / (track.length - 1)).round(),
       ];
+
+      final quality = TripTrackQuality.score(
+        track: track,
+        distanceKm: km,
+        timesMs: times,
+      );
+      if (quality < 0.55) {
+        knownKeys.add(key);
+        continue;
+      }
 
       await SavedRoutesStore.insert(
         userId: userId,
