@@ -176,7 +176,9 @@ extension _MapScreenNavLayer on _MapScreenState {
             scale: 1,
             anchor: const Offset(NavArrowPainter.anchorX, NavArrowPainter.anchorY),
             opacity: _markerMorph.arrowOpacity,
-            direction: _navMotion.bearingDeg,
+            // Тот же азимут, что у камеры follow — иначе стрелка «кривая»
+            // относительно курса вверх (как в Я.Навигаторе).
+            direction: _navMotion.cameraBearingDeg,
             // Лежит на карте и вращается с ней: в наклоне видна «в объёме».
             flat: true,
             zIndex: 70,
@@ -511,10 +513,11 @@ extension _MapScreenNavLayer on _MapScreenState {
       dt: dt,
       lat: fix.lat,
       lon: fix.lon,
-      // 3D — курсом вперёд; 2D — север сверху, как было до ведения.
+      // Heading-up всегда при ведении (и 2D, и 3D): дорога снизу вверх,
+      // стрелка смотрит в верх экрана — как в Я.Навигаторе.
       bearingDeg: manual
           ? _manualBearingDeg
-          : (show3d ? _navMotion.cameraBearingDeg : 0.0),
+          : _navMotion.cameraBearingDeg,
       speedMps: _navMotion.speedMps,
       targetTilt: _yandexTiltForMode(settings),
       anchorBelowCenterPx: _navAnchorPx,

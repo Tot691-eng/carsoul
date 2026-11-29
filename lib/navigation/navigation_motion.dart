@@ -481,30 +481,26 @@ class NavigationMotion extends ChangeNotifier {
       }
     }
 
-    // Курс: стрелка — короткая хорда ленты, камера — дальняя и плавнее.
-    var markerTo = _bearing;
-    var camTo = _camBearing;
+    // Один курс для стрелки и камеры — иначе при heading-up стрелка «боком».
+    var courseTo = _camBearing;
     if (_free) {
       // Вне ленты — по GPS; на малой скорости курс шумит, не крутим.
       if (_freeVN * _freeVN + _freeVE * _freeVE >= 2.25) {
-        markerTo =
+        courseTo =
             (math.atan2(_freeVE, _freeVN) * 180.0 / math.pi + 360.0) % 360.0;
-        camTo = markerTo;
       }
     } else if (!_offRoute && _route.length >= 2) {
       final v = math.min(_predV, 30.0);
-      markerTo = _chordBearing(_displayM, 5.0 + v * 0.3);
-      camTo = _chordBearing(_displayM, 35.0 + v * 2.0);
+      courseTo = _chordBearing(_displayM, 28.0 + v * 1.6);
     }
-    final db = _bearingDelta(_bearing, markerTo);
-    if (db.abs() > 0.05) {
-      _bearing = (_bearing + db * (1 - math.exp(-dt / 0.14)) + 360.0) % 360.0;
-      changed = true;
-    }
-    final dc = _bearingDelta(_camBearing, camTo);
+    final dc = _bearingDelta(_camBearing, courseTo);
     if (dc.abs() > 0.05) {
-      _camBearing =
-          (_camBearing + dc * (1 - math.exp(-dt / 0.55)) + 360.0) % 360.0;
+      final k = 1 - math.exp(-dt / 0.38);
+      _camBearing = (_camBearing + dc * k + 360.0) % 360.0;
+      _bearing = _camBearing;
+      changed = true;
+    } else if ((_bearing - _camBearing).abs() > 0.01) {
+      _bearing = _camBearing;
       changed = true;
     }
 

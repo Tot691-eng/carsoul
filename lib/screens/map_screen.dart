@@ -3525,12 +3525,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _navRibbonCache = ribbon;
     _navRibbonPlan = sel;
     final session = ActiveRouteSession.instance;
-    final resume = resumeProgressM ??
-        (session.hasReadyRoute &&
-                session.task?.destinationLat == _navTask?.destinationLat &&
-                session.task?.destinationLon == _navTask?.destinationLon
-            ? session.progressMeters
-            : null);
+    // Прогресс только если явно передали (restore/reroute). Не «угадывать»
+    // по той же цели — после закрытия и нового построения едем с нуля.
+    final resume = resumeProgressM;
     _navMotion.setRoute(
       ribbon.isEmpty
           ? [for (final p in sel.geometry) (lat: p.lat, lon: p.lon)]
@@ -3560,9 +3557,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   void _refreshNavRemainingStats() {
     final plan = _navTask?.selectedRoute;
-    if (plan == null || !_navMotion.hasPose) {
+    if (plan == null) {
       _navRemainingDistanceM = null;
       _navRemainingEtaS = null;
+      return;
+    }
+    // Пока нет стабильного матча — полный ETA плана (без скачка «4ч → 1ч»).
+    if (!_navMotion.hasPose || _navMotion.offRoute) {
+      _navRemainingDistanceM = plan.distanceM;
+      _navRemainingEtaS = plan.etaSeconds;
       return;
     }
     final rem = NavigationProgress.remainingDistanceM(
@@ -4354,13 +4357,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
 
     try {
+      // Сначала один маршрут — быстрее первый ETA/линия; альтернативы фоном.
       final response = await _routing().fetchRoute(
         origin: origin,
         destination: RouteLatLon(
           lat: base.destinationLat!,
           lon: base.destinationLon!,
         ),
-        alternatives: true,
+        alternatives: false,
       );
       if (!mounted) return;
       // Пользователь мог закрыть задание или выбрать другую точку.
@@ -4421,16 +4425,27 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
       final selected = ready.selectedRoute;
       if (selected != null) {
-        await _speakNav(
-          NavigationVoice.routeBuiltSpeech(
-            carName: widget.car.nickname,
-            selected: selected,
-            alternatives: ready.routes,
-            destinationLabel: ready.destinationLabel ?? ready.title,
+        unawaited(
+          _speakNav(
+            NavigationVoice.routeBuiltSpeech(
+              carName: widget.car.nickname,
+              selected: selected,
+              alternatives: ready.routes,
+              destinationLabel: ready.destinationLabel ?? ready.title,
+            ),
           ),
         );
-        await _maybeOfferMusicAfterRoute();
+        unawaited(_maybeOfferMusicAfterRoute());
       }
+      unawaited(
+        _loadRouteAlternativesInBackground(
+          origin: origin,
+          destination: RouteLatLon(
+            lat: base.destinationLat!,
+            lon: base.destinationLon!,
+          ),
+        ),
+      );
     } on RoutingException catch (e) {
       if (e.code == 'CANCELLED') return;
       if (!mounted) return;
@@ -4479,6 +4494,63 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         _invalidateYandexMapObjectsCache();
       });
       await _persistNavTask(failed);
+    }
+  }
+
+  /// Подтягивает Альт.1/2 после быстрого основного маршрута.
+  Future<void> _loadRouteAlternativesInBackground({
+    required RouteLatLon origin,
+    required RouteLatLon destination,
+  }) async {
+    try {
+      final response = await _routing().fetchRoute(
+        origin: origin,
+        destination: destination,
+        alternatives: true,
+      );
+      if (!mounted) return;
+      final current = _navTask;
+      if (current == null ||
+          current.destinationLat != destination.lat ||
+          current.destinationLon != destination.lon ||
+          response.routes.length < 2) {
+        return;
+      }
+      final selected = current.selectedRoute;
+      final merged = <RoutePlan>[
+        if (selected != null) selected,
+        for (final r in response.routes)
+          if (selected == null ||
+              (r.distanceM - selected.distanceM).abs() > 80 ||
+              (r.etaSeconds - selected.etaSeconds).abs() > 30)
+            r,
+      ];
+      // Уникальность по грубой длине/ETA, максимум 3.
+      final uniq = <RoutePlan>[];
+      for (final r in merged) {
+        final dup = uniq.any(
+          (u) =>
+              (u.distanceM - r.distanceM).abs() < 50 &&
+              (u.etaSeconds - r.etaSeconds).abs() < 20,
+        );
+        if (!dup) uniq.add(r);
+        if (uniq.length >= 3) break;
+      }
+      if (uniq.length < 2) return;
+      final next = current.copyWith(
+        routes: uniq,
+        selectedRouteIndex: 0,
+        points: [
+          for (final p in uniq.first.geometry) (lat: p.lat, lon: p.lon),
+        ],
+      );
+      setState(() {
+        _navTask = next;
+        _invalidateYandexMapObjectsCache();
+      });
+      await _persistNavTask(next);
+    } catch (_) {
+      // Основной маршрут уже на экране — альтернативы необязательны.
     }
   }
 
@@ -4556,8 +4628,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       await _selectNavRoute(index);
     }
     if (!mounted) return;
+    final wasAwaitingJoin = _navAwaitingPhoneJoin;
     setState(() {
       _navRouteConfirmed = true;
+      _navAwaitingPhoneJoin = false;
       _navRouteArmedIndex = null;
       _navRouteArmedAt = null;
       _navCameraDetached = false;
@@ -4574,6 +4648,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       ActiveRouteSession.instance.adoptTask(confirmed, confirmed: true);
       unawaited(_persistNavTask(confirmed));
       unawaited(_rememberDestinationFromTask(confirmed));
+    }
+    // Старт был «от точки» далеко от телефона — пересчитать от GPS владельца.
+    if (wasAwaitingJoin) {
+      unawaited(_rebuildCurrentNavRoute());
     }
     // Камера начинает подлёт к стрелке сразу, не дожидаясь конца озвучки.
     _pumpNav();
@@ -4611,6 +4689,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   String? _phoneTrackerDivergenceWarning() {
     if (!_navRouteActive) return null;
+    // Ведение уже по GPS телефона — баннер только шумит и путает.
+    if (_navRouteConfirmed || _navAwaitingPhoneJoin) return null;
     final d = _phoneTrackerDivergenceMeters();
     if (d == null || d < _kNavColocateMeters) return null;
     final m = d.round();
@@ -4742,6 +4822,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     await NavigationTaskStore.clear(prefs);
     ActiveRouteSession.instance.clear();
     await ActiveRouteSession.instance.persist(prefs);
+    // Иначе следующий «туда же» тянет старую точку А / «не на маршруте».
+    await RouteFromPendingStore.clear(prefs);
     if (!mounted) return;
     RouteTrafficColors.resetProgress();
     _navMotion.clear();
@@ -4751,12 +4833,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _navRemainingEtaS = null;
     _navEtaUiBucket = -1;
     _navDistUiBucket = -1;
+    _offRouteSince = null;
+    _autoRerouteBusy = false;
     setState(() {
       _navTask = null;
       _navRouteConfirmed = false;
       _navRouteArmedIndex = null;
       _navRouteArmedAt = null;
       _navCameraDetached = false;
+      _navAwaitingPhoneJoin = false;
+      _routeFromPending = null;
       _mapRouteSuggestions = const [];
       _trafficOverlay = TrafficOverlayModel.empty;
       _invalidateYandexMapObjectsCache();
@@ -5352,18 +5438,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final nearestIntent = BackendGeocodingService.looksLikeNearestIntent(rawQ);
     final q = BackendGeocodingService.stripSearchQuery(rawQ);
     if (q.isEmpty) return;
-    // Снимок «откуда» до async-геокода (чат/пересоздание карты).
-    var pendingOrigin = originOverride ?? _routeFromPending;
-    if (pendingOrigin == null) {
-      final prefs = await SharedPreferences.getInstance();
-      pendingOrigin = await RouteFromPendingStore.load(prefs);
-      if (pendingOrigin != null && mounted && _routeFromPending == null) {
-        setState(() {
-          _routeFromPending = pendingOrigin;
-          _invalidateYandexMapObjectsCache();
-        });
-      }
-    }
+    // Только явный «откуда» этой сессии. Не поднимаем старый prefs-origin —
+    // иначе после закрытия маршрута снова «не на маршруте» и ETA от чужой точки А.
+    final pendingOrigin = originOverride ?? _routeFromPending;
 
     final shortcut = _savedPlaceForShortcut(q);
     if (shortcut != null) {

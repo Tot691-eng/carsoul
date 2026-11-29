@@ -355,7 +355,8 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     _dispLon = fix.lon;
     _tgtLat = fix.lat;
     _tgtLon = fix.lon;
-    final bearing = motion.bearingDeg;
+    // Один курс со follow-камерой — стрелка не «кривится» боком.
+    final bearing = motion.cameraBearingDeg;
     _dispBearing = bearing;
     _tgtBearing = bearing;
     _bearing = bearing;
