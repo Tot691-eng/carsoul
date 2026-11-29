@@ -1331,7 +1331,8 @@ class _FeedProgressBar extends StatelessWidget {
   }
 }
 
-/// Меню «+»: существующие разделы, сверху «Сканировать».
+/// Меню «+»: снизу вверх — Сканировать → Карта → Сервис → Экономика →
+/// История → Достижения → Маршруты.
 void _openHubPlusMenu(
   BuildContext context, {
   required VoidCallback onMap,
@@ -1393,40 +1394,13 @@ void _openHubPlusMenu(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                row(
-                  key: mapKey,
-                  icon: Icons.map_outlined,
-                  label: 'Карта',
-                  onTap: onMap,
-                ),
+                // Сверху вниз = обратный порядок «снизу вверх» от пользователя.
                 if (onRoutes != null)
                   row(
                     icon: Icons.signpost_outlined,
                     label: 'Маршруты',
                     onTap: onRoutes,
                   ),
-                row(
-                  key: serviceKey,
-                  icon: Icons.build_outlined,
-                  label: 'Сервис',
-                  onTap: onService,
-                ),
-                row(
-                  key: economyKey,
-                  icon: Icons.account_balance_wallet_outlined,
-                  label: 'Экономика',
-                  onTap: onEconomy,
-                ),
-                row(
-                  icon: Icons.document_scanner_outlined,
-                  label: 'Сканировать',
-                  onTap: () => unawaited(_pickScanKind(context)),
-                ),
-                row(
-                  icon: Icons.savings_outlined,
-                  label: 'Давай экономить',
-                  onTap: onSave,
-                ),
                 row(
                   icon: Icons.emoji_events_outlined,
                   label: 'Достижения',
@@ -1435,8 +1409,36 @@ void _openHubPlusMenu(
                 row(
                   key: historyKey,
                   icon: Icons.history_outlined,
-                  label: 'Истории',
+                  label: 'История',
                   onTap: onTripHistory,
+                ),
+                row(
+                  key: economyKey,
+                  icon: Icons.account_balance_wallet_outlined,
+                  label: 'Экономика',
+                  onTap: onEconomy,
+                ),
+                row(
+                  icon: Icons.savings_outlined,
+                  label: 'Давай экономить',
+                  onTap: onSave,
+                ),
+                row(
+                  key: serviceKey,
+                  icon: Icons.build_outlined,
+                  label: 'Сервис',
+                  onTap: onService,
+                ),
+                row(
+                  key: mapKey,
+                  icon: Icons.map_outlined,
+                  label: 'Карта',
+                  onTap: onMap,
+                ),
+                row(
+                  icon: Icons.document_scanner_outlined,
+                  label: 'Сканировать',
+                  onTap: () => unawaited(_pickScanKind(context)),
                 ),
               ],
             ),
