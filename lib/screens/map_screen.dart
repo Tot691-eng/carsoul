@@ -53,6 +53,7 @@ import '../services/car_speech_service.dart';
 import '../services/car_voice_choice.dart';
 import '../services/now_playing_media_service.dart';
 import '../services/voice_action_router.dart';
+import '../services/voice_dialog_context.dart';
 import '../services/voice_intent_resolver.dart';
 import '../widgets/map_composer_bar.dart';
 import '../services/music_player_ui.dart';
@@ -3323,7 +3324,22 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     await VehiclePositionSettings.instance.load(prefs);
     final session = ActiveRouteSession.instance;
     final restoredSession = await session.restore(prefs);
-    final task = session.task ?? await NavigationTaskStore.load(prefs);
+    final storedTask = await NavigationTaskStore.load(prefs);
+    // Свежий waiting/building из чата важнее старого ready в сессии —
+    // иначе «ищет адрес» в чате, а карта молчит.
+    final NavigationTask? task;
+    if (storedTask != null &&
+        (storedTask.phase == NavigationTaskPhase.waiting ||
+            storedTask.phase == NavigationTaskPhase.building) &&
+        storedTask.title.trim().isNotEmpty) {
+      task = storedTask;
+      if (session.task != null &&
+          session.task!.phase == NavigationTaskPhase.ready) {
+        session.clear();
+      }
+    } else {
+      task = session.task ?? storedTask;
+    }
     final tracker = _trackerFromPrefs(prefs) ?? _savedMapCarFix(prefs);
     final pendingFrom = await RouteFromPendingStore.load(prefs);
     RouteLatLon? restoredFrom = pendingFrom;
@@ -5234,7 +5250,20 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   String _extractRouteDestination(String raw) {
     var t = raw.trim();
+    // Сначала точное место из общего разбора («найди адрес …»).
+    final precise = NavigationVoice.destination(raw);
+    if (precise != null && precise.destination.trim().isNotEmpty) {
+      return precise.destination.trim();
+    }
     final patterns = <RegExp>[
+      RegExp(
+        r'^(найди|найти|поищи|покажи)\s+(?:мне\s+)?(?:на\s+карте\s+)?(?:этот\s+)?адрес\s+',
+        caseSensitive: false,
+      ),
+      RegExp(
+        r'^(найди|найти|поищи|покажи)\s+(?:мне\s+)?',
+        caseSensitive: false,
+      ),
       RegExp(
         r'^(построй|построить|проложи|проложить|сделай)\s+маршрут\s+(до|к|на)\s+',
         caseSensitive: false,
@@ -5544,13 +5573,29 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _mapVoiceListening = false);
       return;
     }
+    // Не тянем «липкий» музыкальный / pending follow-up в поиск адреса на карте.
+    NowPlayingMediaService.instance.clearVoiceQuery();
+    VoiceDialogContext.instance.clear();
+    var submitted = false;
+    Future<void> submitOnce() async {
+      if (submitted) return;
+      submitted = true;
+      await _submitMapComposer();
+    }
+
     final ok = await _mapSpeech.initialize(
       onError: (_) {
         if (mounted) setState(() => _mapVoiceListening = false);
       },
       onStatus: (s) {
         if (s == 'notListening' || s == 'done') {
-          if (mounted) setState(() => _mapVoiceListening = false);
+          if (!mounted) return;
+          final pending = _mapComposerController.text.trim();
+          setState(() => _mapVoiceListening = false);
+          // Иногда STT гасит сессию без finalResult — всё равно отправим фразу.
+          if (pending.isNotEmpty) {
+            unawaited(submitOnce());
+          }
         }
       },
     );
@@ -5567,8 +5612,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     setState(() => _mapVoiceListening = true);
     await _mapSpeech.listen(
       localeId: 'ru_RU',
-      listenFor: const Duration(seconds: 12),
-      pauseFor: const Duration(seconds: 3),
+      listenFor: const Duration(seconds: 25),
+      pauseFor: const Duration(seconds: 5),
+      listenOptions: SpeechListenOptions(partialResults: true),
       onResult: (r) {
         final t = r.recognizedWords.trim();
         if (t.isEmpty) return;
@@ -5576,7 +5622,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         if (r.finalResult) {
           unawaited(_mapSpeech.stop());
           if (mounted) setState(() => _mapVoiceListening = false);
-          unawaited(_submitMapComposer());
+          unawaited(submitOnce());
         }
       },
     );

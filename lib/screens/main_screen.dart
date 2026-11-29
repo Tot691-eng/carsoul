@@ -42,10 +42,12 @@ import '../services/mileage_sync_service.dart';
 import '../services/telemetry_snapshot_service.dart';
 import '../services/telemetry_track_loader.dart';
 import '../services/telemetry_poll_gate.dart';
+import '../navigation/active_route_session.dart';
 import '../navigation/navigation_task.dart';
 import '../navigation/route_from_pending_store.dart';
 import '../navigation/navigation_voice.dart';
 import '../navigation/vehicle_position_settings.dart';
+import '../services/voice_dialog_context.dart';
 import '../services/chat_message_router.dart';
 import '../services/voice_screen_launcher.dart';
 import '../services/music_player_ui.dart';
@@ -8764,10 +8766,18 @@ class _MainScreenState extends State<MainScreen>
     // Сначала диалоговые уточнения (не уводить «что-нибудь» в musicOpen).
     if (await _tryHandleHubVoiceDialog(text)) return true;
 
+    // Навигация / адрес важнее любого музыкального follow-up.
+    if (NavigationVoice.looksLikeRouteRequest(text) ||
+        NavigationVoice.cancels(text)) {
+      NowPlayingMediaService.instance.clearVoiceQuery();
+      VoiceDialogContext.instance.clear();
+      return false;
+    }
     // Погода / разговор / «сможем включить?» — не в Я.Музыку.
     if (MusicVoiceParse.looksLikeChatNotMusic(text) ||
         ChatIntent.isWeatherQuery(text)) {
       NowPlayingMediaService.instance.clearVoiceQuery();
+      VoiceDialogContext.instance.clear();
       return false;
     }
     // Разговор / приветствие важнее любого музыкального follow-up.

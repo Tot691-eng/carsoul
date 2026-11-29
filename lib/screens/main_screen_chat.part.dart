@@ -112,6 +112,15 @@ extension _MainScreenChatHandlers on _MainScreenState {
       return;
     }
 
+    // Рассказ о машине, ответ на вопрос памяти или «открой память».
+    // Команды и вопросы этот перехват пропускает дальше.
+    if (await _worldInterceptUserText(text)) {
+      if (!mounted) return;
+      _continueHubVoiceAfterReply();
+      return;
+    }
+    if (!mounted) return;
+
     if (_debugOverlayEnabled) {
       final m = PartsVocab.match(text);
       setState(() {
@@ -212,6 +221,7 @@ extension _MainScreenChatHandlers on _MainScreenState {
                 null,
         inDiagnosticSession: _chatInDiagnosticSession(),
         diagnosticModeOptedIn: _failureDiagnosticOptIn,
+        carName: voiceName,
       ),
     );
     final onboardingTurn = await ChatOnboardingService.tryHandleMessage(
@@ -310,17 +320,37 @@ extension _MainScreenChatHandlers on _MainScreenState {
         return;
       }
       text = _expandServiceFollowUp(text);
-      final route = ChatMessageRouter.resolve(
-        ChatRouteContext(
-          text: text,
-          eveningAwaitingTripReply: false,
-          hasPendingNewsArticle:
-              (await CarAutoNewsService.loadPendingArticle(prefs, _car.id)) !=
-                  null,
-          inDiagnosticSession: _chatInDiagnosticSession(),
-          diagnosticModeOptedIn: _failureDiagnosticOptIn,
-        ),
-      );
+      final hasPendingNews =
+          (await CarAutoNewsService.loadPendingArticle(prefs, _car.id)) != null;
+      ChatRouteContext routeCtx(String t) => ChatRouteContext(
+            text: t,
+            eveningAwaitingTripReply: false,
+            hasPendingNewsArticle: hasPendingNews,
+            inDiagnosticSession: _chatInDiagnosticSession(),
+            diagnosticModeOptedIn: _failureDiagnosticOptIn,
+            carName: voiceName,
+          );
+      // В одной фразе может быть несколько дел и разговор.
+      final plan = ChatMessageRouter.plan(routeCtx(text));
+      if (plan.composite) {
+        final rest = await _runVoicePlan(plan);
+        if (!mounted) return;
+        if (rest == null) {
+          setState(() => _isLoading = false);
+          CarVoiceWave.instance.idleIfThinking();
+          _scrollToBottom();
+          _schedulePersistChat();
+          return;
+        }
+        // Остаток (новости, справка) идёт обычным путём.
+        text = rest;
+      } else if (plan.focusText != null) {
+        // Одна команда: обработчику — без приветствий и вежливости.
+        text = plan.focusText!;
+      }
+      final route = plan.composite
+          ? ChatMessageRouter.resolveClause(routeCtx(text))
+          : plan.primaryRoute;
 
       switch (route) {
         case ChatMessageRoute.sos:
@@ -501,26 +531,7 @@ extension _MainScreenChatHandlers on _MainScreenState {
         return;
 
         case ChatMessageRoute.navigationAsk:
-          final navReply = NavigationVoice.reply(
-            text: text,
-            carName: _car.getDisplayName(),
-          );
-          final navPrefs = await SharedPreferences.getInstance();
-          if (NavigationVoice.cancels(text)) {
-            await NavigationTaskStore.clear(navPrefs);
-            await RouteFromPendingStore.clear(navPrefs);
-          } else {
-            // Сохраняем «откуда» с карты, если точка уже выбрана.
-            final from = await RouteFromPendingStore.load(navPrefs);
-            await NavigationTaskStore.save(
-              navPrefs,
-              NavigationTask.waiting(text).copyWith(
-                originLat: from?.lat,
-                originLon: from?.lon,
-              ),
-            );
-            _goToMainSection(1);
-          }
+          final navReply = await _startVoiceNavigation(text);
           if (!mounted) return;
           setState(() {
             _messages.add(
@@ -654,8 +665,10 @@ extension _MainScreenChatHandlers on _MainScreenState {
       }
 
       // Локальный быстрый хэндлер для команд управления.
+      // Рассказ и отказ («вчера завёл машину», «не заводи») блоку не отправляем.
       if (route == ChatMessageRoute.localRemoteCommand ||
-          route == ChatMessageRoute.aiAssistant) {
+          (route == ChatMessageRoute.aiAssistant &&
+              ChatMessageRouter.mayBeVehicleCommand(text))) {
         final handledLocally = await _maybeHandleLocalRemoteCommand(text);
         if (handledLocally) {
         setState(() => _isLoading = false);
@@ -1034,10 +1047,11 @@ extension _MainScreenChatHandlers on _MainScreenState {
       return false;
     }
     if (ChatIntent.isRemoteCommand(t)) return false;
-    if (RegExp(
-      r'\b(запиши|внеси|отметь|добавь|заведи|заглуши|открой|закрой)\b',
-      caseSensitive: false,
-    ).hasMatch(t)) {
+    // `\b` в Dart кириллицу не видит — слово ищем с явными границами.
+    if (VoiceText.hasWord(
+      t,
+      'запиши|внеси|отметь|добавь|заведи|заглуши|открой|закрой',
+    )) {
       return false;
     }
     return true;
@@ -1618,6 +1632,8 @@ extension _MainScreenChatHandlers on _MainScreenState {
           ),
         );
         return 'Открываю сканирование заказ-наряда.';
+      case CarsoulActionKind.appAction:
+        return _handleVoiceAppAction(entry, text);
       default:
         break;
     }
@@ -1654,6 +1670,465 @@ extension _MainScreenChatHandlers on _MainScreenState {
         break;
     }
     return 'Конечно, хозяин. Открываю «${entry.title}».';
+  }
+
+  /// Настройки той же дорогой, что и кнопка в шапке.
+  Future<void> _voiceOpenSettings() async {
+    final restartTour = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => const AppSettingsScreen()),
+    );
+    if (!mounted) return;
+    unawaited(_restartChatTelemetryTimer());
+    unawaited(_refreshAppUpdateBadge(force: true));
+    if (restartTour == true) _startFeatureTour();
+  }
+
+  /// Список машин той же дорогой, что и кнопка «Сменить автомобиль».
+  Future<void> _voiceOpenCarSelection() async {
+    final picked = await Navigator.of(context).push<Car>(
+      MaterialPageRoute(builder: (_) => const CarSelectionScreen()),
+    );
+    if (!mounted || picked == null) return;
+    await _switchToCarById(picked.id, known: picked);
+  }
+
+  /// Карточка автомобиля той же дорогой, что и кнопка в шапке.
+  Future<void> _voiceOpenCarDetails() async {
+    final updated = await Navigator.of(context).push<Car>(
+      MaterialPageRoute(builder: (_) => CarDetailsScreen(car: _car)),
+    );
+    if (!mounted) return;
+    setState(() {
+      if (updated != null) {
+        _car = updated;
+        _resetMapSlot();
+      }
+      _chatHeaderEpoch++;
+    });
+    await _loadLocalCarProfile();
+    await _refreshBondCarFemaleFromPrefs();
+    if (mounted) setState(() {});
+    unawaited(_refreshBondScore());
+    _chatHeaderKey.currentState?.reloadAvatars();
+  }
+
+  /// Выход с тем же подтверждением, что и по кнопке.
+  Future<void> _voiceLogout() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Выход'),
+        content: const Text('Выйти из аккаунта?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Выйти'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await Provider.of<AuthProvider>(context, listen: false).logout();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+      (route) => false,
+    );
+  }
+
+  /// «Переключись на Ниву»: машина по кличке, марке или модели, иначе список.
+  Future<String> _voiceSwitchCar(String text) async {
+    final said = VoiceText.plain(text);
+    Car? target;
+    try {
+      final cars = await _loadCachedCars();
+      for (final c in cars) {
+        if (c.id == _car.id) continue;
+        final names = [c.nickname, c.model, c.brand, '${c.brand} ${c.model}'];
+        final hit = names.any((n) {
+          final p = VoiceText.plain(n);
+          return p.length >= 3 && VoiceText.hasWord(said, RegExp.escape(p));
+        });
+        if (!hit) continue;
+        // Два совпадения — выбирать должен владелец.
+        if (target != null) {
+          target = null;
+          break;
+        }
+        target = c;
+      }
+    } catch (_) {}
+    if (!mounted) return 'Открываю список машин.';
+    if (target == null) {
+      unawaited(_voiceOpenCarSelection());
+      return 'Открываю список машин — выбери нужную.';
+    }
+    final ok = await _switchToCarById(target.id, known: target);
+    return ok
+        ? 'Переключаюсь на ${target.getDisplayName()}.'
+        : 'Не получилось переключиться на ${target.getDisplayName()}.';
+  }
+
+  /// Экраны и переключатели, у которых раньше была только кнопка.
+  Future<String> _handleVoiceAppAction(
+    CarsoulCommandEntry entry,
+    String text,
+  ) async {
+    final name = _car.getDisplayName();
+    final action = entry.app;
+    if (action == null || !mounted) {
+      return '$name: не поняла, что открыть.';
+    }
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    switch (action) {
+      case CarsoulAppAction.economySaveMenu:
+        unawaited(_showEconomySaveFromHub());
+        return 'Открываю «Давай экономить».';
+      case CarsoulAppAction.carSelection:
+        return _voiceSwitchCar(text);
+      case CarsoulAppAction.addCar:
+        if (auth.isOfflineStyleAccount) {
+          return 'В демо-режиме добавить машину нельзя.';
+        }
+        unawaited(_voiceOpenCarSelection());
+        return 'Открываю список машин. Нажми «плюс» вверху, чтобы добавить новую.';
+      case CarsoulAppAction.carDetails:
+        unawaited(_voiceOpenCarDetails());
+        return 'Открываю данные автомобиля.';
+      case CarsoulAppAction.editDocument:
+        final kind = entry.documentKind ?? CarDocumentKind.osago;
+        unawaited(_openCarDocumentFromHub(kind));
+        return 'Открываю «${kind.title}»: можно заполнить и прикрепить файл.';
+      case CarsoulAppAction.homeHub:
+        _goHomeHub();
+        return 'Возвращаюсь на главный экран.';
+      case CarsoulAppAction.openChat:
+        _openChatFromHub();
+        return 'Открываю чат.';
+      case CarsoulAppAction.clearChat:
+        // Сама переписка удаляется только после подтверждения в окне.
+        unawaited(_clearChatHistory());
+        return 'Подтверди на экране — и я очищу переписку.';
+      case CarsoulAppAction.closeDay:
+        if (!_hubInsights.showCloseDay) {
+          return 'Закрывать пока нечего: кнопка «Закрыть день» появится вечером.';
+        }
+        _onHubCloseDayTap();
+        return '';
+      case CarsoulAppAction.odometerEntry:
+        if (!auth.isFreeTier && FeatureFlags.carHasTracker(_car)) {
+          return 'Пробег приходит с трекера — вручную вводить не нужно.';
+        }
+        await _onHubOdometerTap();
+        return '';
+      case CarsoulAppAction.sosSheet:
+        // Только открывает лист: сам сигнал уходит по нажатию в нём.
+        unawaited(_showDriveSosSheet());
+        return 'Открываю экстренную помощь.';
+      case CarsoulAppAction.musicClose:
+        unawaited(MusicPlayerUi.instance.close(pause: true));
+        return 'Закрываю плеер.';
+      case CarsoulAppAction.scanChooser:
+        return 'Что сканируем? Скажи «отсканируй чек» или «отсканируй заказ-наряд».';
+      case CarsoulAppAction.voiceReplyOn:
+        if (!_voiceResponseEnabled) {
+          setState(() => _voiceResponseEnabled = true);
+        }
+        return 'Буду отвечать голосом.';
+      case CarsoulAppAction.voiceReplyOff:
+        if (_hubVoiceLoop) {
+          return 'Сейчас идёт голосовой диалог. Скажи «выключи голосовой режим» — и я замолчу.';
+        }
+        if (_voiceResponseEnabled) {
+          unawaited(_stopTts());
+          setState(() => _voiceResponseEnabled = false);
+        }
+        return 'Хорошо, отвечаю только текстом.';
+      case CarsoulAppAction.voiceDialogOn:
+        if (_hubVoiceLoop) return 'Голосовой диалог уже включён, слушаю.';
+        _startHubVoiceDialogue();
+        return 'Включаю голосовой диалог. Слушаю.';
+      case CarsoulAppAction.voiceDialogOff:
+        if (!_hubVoiceLoop) return 'Голосовой диалог и так выключен.';
+        unawaited(_stopHubVoice());
+        return 'Выключаю голосовой диалог.';
+      case CarsoulAppAction.appUpdate:
+        var available = false;
+        try {
+          available = await AppUpdateService.isUpdateAvailable(force: true);
+        } catch (_) {
+          return 'Не получилось проверить обновления: нет связи с сервером.';
+        }
+        if (!mounted) return '';
+        unawaited(_refreshAppUpdateBadge(force: true));
+        if (!available) {
+          return 'У тебя последняя версия приложения: ${AppUpdateService.localLabel}.';
+        }
+        unawaited(_voiceOpenSettings());
+        return 'Есть новая версия. Открываю настройки — карточка обновления там.';
+      case CarsoulAppAction.featureTour:
+        await FeatureTourService.reset();
+        if (!mounted) return '';
+        _goHomeHub();
+        _startFeatureTour();
+        return 'Показываю, что где находится.';
+      case CarsoulAppAction.logout:
+        unawaited(_voiceLogout());
+        return 'Подтверди выход на экране.';
+      case CarsoulAppAction.settingsPassword:
+        unawaited(_voiceOpenSettings());
+        return 'Открываю настройки. Нажми «Сменить пароль».';
+      case CarsoulAppAction.settingsSupport:
+        unawaited(_voiceOpenSettings());
+        return 'Открываю настройки. Пункт «Поддержка» — внизу.';
+      case CarsoulAppAction.settingsFeedback:
+        unawaited(_voiceOpenSettings());
+        return 'Открываю настройки. Там «Отправить отзыв» и «Сообщить о проблеме».';
+      case CarsoulAppAction.settingsSubscription:
+        unawaited(_voiceOpenSettings());
+        return 'Открываю настройки. Подписка и тариф — в блоке «Подписка».';
+      case CarsoulAppAction.settingsVoice:
+        unawaited(_voiceOpenSettings());
+        return 'Открываю настройки. Голос выбирается в блоке «Голос».';
+      case CarsoulAppAction.settingsSosContacts:
+        unawaited(_voiceOpenSettings());
+        return 'Открываю настройки. Экстренные контакты — в блоке SOS.';
+      default:
+        break;
+    }
+    final reply = await VoiceScreenLauncher.run(
+      context,
+      action,
+      car: _car,
+      daysTogether: _bondDaysTogether,
+      kmTogether: _bondKmTogether,
+      onShowStoOnMap: () => setState(() {
+        _currentIndex = 1;
+        _mapScreenInitialSearchSto = true;
+        _resetMapSlot();
+      }),
+    );
+    if (reply != null) return reply;
+    // Раздел скрыт для этого аккаунта: открываем ближайший доступный.
+    switch (action) {
+      case CarsoulAppAction.fuelDeals:
+      case CarsoulAppAction.savings:
+        _goToMainSection(4);
+        return 'Этот раздел пока закрыт. Открываю «Экономику».';
+      case CarsoulAppAction.evacuator:
+        final found = await _maybeHandleNearbyPoiQuery('найди эвакуатор рядом');
+        return found
+            ? ''
+            : 'Вызов эвакуатора из приложения пока закрыт. Скажи «найди эвакуатор рядом».';
+      default:
+        return 'Раздел «${entry.title}» пока недоступен для твоего аккаунта.';
+    }
+  }
+
+  /// Маршрут или поиск адреса: на карту уходит только место назначения,
+  /// без болтовни и других команд из той же фразы.
+  Future<String> _startVoiceNavigation(String text) async {
+    final navReply = NavigationVoice.reply(
+      text: text,
+      carName: _car.getDisplayName(),
+    );
+    final navPrefs = await SharedPreferences.getInstance();
+    if (NavigationVoice.cancels(text)) {
+      await NavigationTaskStore.clear(navPrefs);
+      await RouteFromPendingStore.clear(navPrefs);
+      return navReply;
+    }
+    // Навигация сбрасывает «липкие» зоны: рассказ, музыку, pending-уточнения.
+    if (_car.id > 0) {
+      await CarMemoryService.setAwaiting(navPrefs, _car.id, '');
+    }
+    NowPlayingMediaService.instance.clearVoiceQuery();
+    VoiceDialogContext.instance.clear();
+    ActiveRouteSession.instance.clear();
+    // Сохраняем «откуда» с карты, если точка уже выбрана.
+    final from = await RouteFromPendingStore.load(navPrefs);
+    await NavigationTaskStore.save(
+      navPrefs,
+      NavigationTask.waiting(NavigationVoice.taskQuery(text)).copyWith(
+        originLat: from?.lat,
+        originLon: from?.lon,
+      ),
+    );
+    if (mounted) _goToMainSection(1);
+    return navReply;
+  }
+
+  /// Ответ на разговорную часть фразы, когда дела из неё уже выполнены.
+  Future<String> _voicePlanTalkReply(
+    String talk, {
+    required String raw,
+    required List<String> done,
+  }) async {
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    try {
+      if (auth.isOfflineStyleAccount) {
+        return (await DemoModePrompt.localChatReply(_car, talk)).trim();
+      }
+      final genderHint = await CarGenderGrammar.promptBlockForCar(_car);
+      final life = await ConversationIntelligence.promptBlock(_car.id);
+      final doneLine = done.isEmpty
+          ? 'Дела из этой фразы приложение уже выполняет само.'
+          : 'Дела из этой фразы уже выполнены, владельцу об этом сказано: '
+              '${done.join(' ')}';
+      final system = _companionSystemPrompt(
+        genderHint: genderHint,
+        lifeContext: life,
+        situation: _situationFor(
+          talk,
+          'Владелец в одной фразе и поговорил, и попросил о деле. $doneLine '
+          'Не повторяй эти дела, ничего не обещай сделать и не называй адреса. '
+          'Ответь только на разговорную часть: одна-две тёплые фразы по сути, '
+          'без вопроса ради разговора.',
+        ),
+      );
+      final rawReply = await auth.apiService.sendChatMessage(
+        talk,
+        systemPrompt: system,
+        conversationHistory: _chatHistoryForCompanion(raw),
+        temperature: 0.75,
+        maxTokens: _hubVoiceLoop ? 70 : 220,
+        timeout: Duration(seconds: _hubVoiceLoop ? 8 : 14),
+      );
+      final out =
+          rawReply.replaceAll(RegExp(r'\[emotion:[^\]]+\]'), '').trim();
+      if (out.length < 4 ||
+          out.startsWith('Ошибка') ||
+          out.contains('Ошибка API')) {
+        return '';
+      }
+      return out;
+    } catch (_) {
+      // Разговорная часть не должна ронять уже выполненные дела.
+      return '';
+    }
+  }
+
+  /// Несколько дел и разговор в одной фразе: дела выполняются по очереди
+  /// прежними обработчиками, ответ один. Возвращает текст, которому нужен
+  /// обычный путь чата (новости, справка), либо null — всё сделано.
+  Future<String?> _runVoicePlan(UtterancePlan plan) async {
+    int rank(ChatMessageRoute r) => switch (r) {
+          ChatMessageRoute.sos => 0,
+          ChatMessageRoute.localRemoteCommand => 1,
+          ChatMessageRoute.tripRecord => 2,
+          // Карта и музыка последними: они меняют экран и звук.
+          ChatMessageRoute.navigationAsk => 4,
+          ChatMessageRoute.musicControl => 5,
+          _ => 3,
+        };
+    final acts = plan.actions;
+    final order = List<int>.generate(acts.length, (i) => i)
+      ..sort((a, b) {
+        final byRank = rank(acts[a].route).compareTo(rank(acts[b].route));
+        return byRank != 0 ? byRank : a.compareTo(b);
+      });
+    final done = <String>[];
+    String? later;
+    var navDone = false;
+    var musicDone = false;
+    void say(String reply) {
+      if (reply.trim().isNotEmpty) done.add(reply.trim());
+    }
+
+    for (final i in order) {
+      if (!mounted) return null;
+      final a = acts[i];
+      switch (a.route) {
+        case ChatMessageRoute.sos:
+          say(await _handleVoiceSos());
+        case ChatMessageRoute.tripRecord:
+          say(await _handleVoiceTripRecord(a.text));
+        case ChatMessageRoute.openScreen:
+          say(await _handleVoiceOpenScreen(a.text));
+        case ChatMessageRoute.navigationAsk:
+          // Маршрут в одной фразе один: второй затёр бы первый.
+          if (!navDone) say(await _startVoiceNavigation(a.text));
+          navDone = true;
+        case ChatMessageRoute.musicControl:
+          if (!musicDone) say(await _handleHubMusicVoice(a.text));
+          musicDone = true;
+        case ChatMessageRoute.serviceIntervalUpdate:
+          say(await _handleServiceIntervalVoice(a.text));
+        case ChatMessageRoute.planReminder:
+          say(_planReminderReply(a.text));
+        case ChatMessageRoute.featureExplain:
+          final entry = CarsoulCommandRegistry.matchExplain(a.text);
+          say(entry == null
+              ? CarCapabilityHintService.appFeaturesReply(car: _car)
+              : CarsoulCommandRegistry.explainReply(
+                  entry,
+                  _car.getDisplayName(),
+                ));
+        case ChatMessageRoute.appCapabilities:
+          say(CarCapabilityHintService.appFeaturesReply(car: _car));
+        // Ниже обработчики сами пишут ответ в чат — как при одиночной команде.
+        case ChatMessageRoute.localRemoteCommand:
+          if (!await _maybeHandleLocalRemoteCommand(a.text)) later ??= a.text;
+        case ChatMessageRoute.localWeather:
+          if (!await _maybeHandleLocalWeather(a.text)) later ??= a.text;
+        case ChatMessageRoute.localNearbyPoi:
+          if (!await _maybeHandleNearbyPoiQuery(a.text)) later ??= a.text;
+        case ChatMessageRoute.localTelemetry:
+          if (!await _maybeHandleLocalTelemetryQuery(a.text)) later ??= a.text;
+        case ChatMessageRoute.partsSearch:
+          await _handlePartsChatRequest(a.text);
+        case ChatMessageRoute.osagoHelp:
+          await _handleOsagoHelpChatRequest();
+        case ChatMessageRoute.localWear:
+          if (!await _maybeHandleLocalWearQuery(a.text)) later ??= a.text;
+        case ChatMessageRoute.localReports:
+          if (!await _maybeHandleLocalReports(a.text)) later ??= a.text;
+        case ChatMessageRoute.localServiceExpense:
+          if (await _maybeHandleLocalServiceAndExpenseEntry(a.text)) {
+            if (mounted) setState(() => _dataVersion++);
+          } else {
+            later ??= a.text;
+          }
+        default:
+          // Новости, справка о месте, идеи поездок — обычным путём чата.
+          later ??= a.text;
+      }
+    }
+    if (!mounted) return null;
+
+    if (later != null) {
+      if (done.isNotEmpty) {
+        setState(() {
+          _messages.add(
+            ChatMessage.ai(done.join(' '), emotion: ChatMessageEmotion.care),
+          );
+        });
+        _scrollToBottom();
+        _schedulePersistChat();
+      }
+      return later;
+    }
+
+    var reply = done.join(' ');
+    final talk = plan.talkText.trim();
+    if (talk.isNotEmpty) {
+      final said = await _voicePlanTalkReply(talk, raw: plan.raw, done: done);
+      if (!mounted) return null;
+      if (said.isNotEmpty) reply = reply.isEmpty ? said : '$said $reply';
+    }
+    if (reply.trim().isEmpty) return null;
+    setState(() {
+      _messages.add(ChatMessage.ai(reply, emotion: ChatMessageEmotion.care));
+      _isLoading = false;
+    });
+    _scrollToBottom();
+    _schedulePersistChat();
+    await _speakResponse(reply);
+    return null;
   }
 
   /// Смена / скрытие сервисного интервала через существующий [ServiceIntervalStore].

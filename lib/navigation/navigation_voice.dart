@@ -1,4 +1,6 @@
+import '../services/carsoul_command_registry.dart';
 import '../utils/chat_intent.dart';
+import '../utils/voice_text.dart';
 import 'route_path_commentary.dart';
 import 'route_plan.dart';
 import 'route_traffic_colors.dart';
@@ -7,10 +9,64 @@ import 'route_traffic_colors.dart';
 class NavigationVoice {
   NavigationVoice._();
 
+  /// Просьба о маршруте или адресе в любой части фразы.
   static bool looksLikeRouteRequest(String text) {
+    if (ChatIntent.norm(text).isEmpty) return false;
+    // «Вчера построил маршрут», «не надо никуда ехать» — рассказ и отказ, не команда.
+    for (final clause in VoiceText.meaningfulClauses(text)) {
+      if (!VoiceText.isLive(clause)) continue;
+      if (_clauseLooksLikeRoute(clause)) return true;
+    }
+    return false;
+  }
+
+  /// Только место назначения: без болтовни, вежливости и других команд.
+  static NavDestination? destination(String text) {
+    for (final clause in VoiceText.meaningfulClauses(text)) {
+      if (!VoiceText.isLive(clause)) continue;
+      final found = VoiceText.extractNavigation(clause);
+      if (found != null) return found;
+      if (!_clauseLooksLikeRoute(clause)) continue;
+      final rest = VoiceText.stripNavLeadIn(clause);
+      if (rest.trim().isEmpty) continue;
+      final asksToFind = RegExp(r'^(найди|найти|поищи|покажи|где)(\s|$)')
+          .hasMatch(ChatIntent.norm(clause));
+      return NavDestination(
+        destination: rest.trim(),
+        mode: asksToFind ? NavAskMode.find : NavAskMode.route,
+      );
+    }
+    return null;
+  }
+
+  /// Что передать карте и геокодеру: только место назначения. Если точно
+  /// выделить его не вышло — часть фразы с просьбой, без остальной болтовни.
+  static String taskQuery(String text) {
+    if (asksRemaining(text)) return text.trim();
+    final precise = VoiceText.firstNavigation(text);
+    if (precise != null) return precise.destination;
+    for (final clause in VoiceText.meaningfulClauses(text)) {
+      if (!VoiceText.isLive(clause)) continue;
+      if (_clauseLooksLikeRoute(clause)) return clause.trim();
+    }
+    return text.trim();
+  }
+
+  static bool _clauseLooksLikeRoute(String text) {
     final t = ChatIntent.norm(text);
     if (t.isEmpty) return false;
     if (ChatIntent.isEconomyEntryRequest(text)) return false;
+    if (VoiceText.extractNavigation(text) != null) return true;
+    // «Какой маршрут мы вчера проехали» — вопрос о прошлом, ехать не просят.
+    if (VoiceText.mentionsPast(text) &&
+        !VoiceText.startsWithCommand(text) &&
+        !VoiceText.endsWithCommand(text)) {
+      return false;
+    }
+    // Экран или настройка («расходы на мойку», «запиши на СТО»,
+    // «голос навигатора») и отчёт о тратах — не маршрут.
+    if (CarsoulCommandRegistry.matchAppAction(text) != null) return false;
+    if (ChatIntent.isExpenseReportQuery(text)) return false;
     // «открой сервис» — вкладка CarSoul, не маршрут до СТО.
     if ((t.contains('открой') || t.contains('открыть')) &&
         t.contains('сервис') &&
@@ -39,11 +95,26 @@ class NavigationVoice {
         _hasPoiDestination(t)) {
       return true;
     }
-    if (_has(t, ['до ', 'к ', 'на ']) && _hasPoiDestination(t)) {
+    // Предлог — отдельным словом: «сколько » и «машина » кончаются на «к » и «на ».
+    if (VoiceText.hasWord(t, 'до|к|ко|на') && _hasPoiDestination(t)) {
       return true;
     }
     // Коротко: «заправка», «АЗС», «СТО рядом».
     if (_isBarePoiDestination(t)) return true;
+    // «найди адрес / улицу / проезд …» без POI-слов.
+    if (_has(t, ['найди', 'найти', 'поищи', 'покажи', 'где']) &&
+        _has(t, [
+          'адрес',
+          'улиц',
+          'проезд',
+          'проспект',
+          'переул',
+          'шоссе',
+          'набереж',
+          'бульвар',
+        ])) {
+      return true;
+    }
     return false;
   }
 
@@ -64,7 +135,8 @@ class NavigationVoice {
 
   static bool _isBarePoiDestination(String t) {
     final s = t
-        .replaceAll(RegExp(r'\b(пожалуйста|мне|давай)\b'), ' ')
+        // `\b` в Dart не видит кириллицу — границы слова задаём явно.
+        .replaceAll(VoiceText.word('пожалуйста|мне|давай'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     return s == 'азс' ||
@@ -135,7 +207,13 @@ class NavigationVoice {
     if (asksRemaining(text)) {
       return '$name пока считает дорогу — минутку.';
     }
-    return '$name ищет адрес и строит маршрут.';
+    final dest = destination(text);
+    if (dest == null) return '$name ищет адрес и строит маршрут.';
+    // Называем место вслух: владелец слышит, что понято именно оно.
+    if (dest.mode == NavAskMode.find) {
+      return '$name ищет адрес на карте: ${dest.destination}.';
+    }
+    return '$name ищет адрес и строит маршрут: ${dest.destination}.';
   }
 
   /// После успешного построения маршрута.

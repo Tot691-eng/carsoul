@@ -940,6 +940,20 @@ extension _MainScreenWorld on _MainScreenState {
   /// Явная команда приложению (SOS, запуск, маршрут, музыка…) важнее
   /// ожидаемого ответа: память её не перехватывает.
   bool _worldIsCommand(String text) {
+    if (NavigationVoice.looksLikeRouteRequest(text) ||
+        NavigationVoice.cancels(text) ||
+        ChatIntent.isWeatherQuery(text) ||
+        VoiceActionRouter.resolve(text).isMusic ||
+        CarsoulCommandRegistry.matchOpenOrAction(text) != null) {
+      return true;
+    }
+    // «улица / проезд / адрес …» без глагола — тоже не рассказ.
+    final n = ChatIntent.norm(text);
+    if (RegExp(
+      r'(?:^|\s)(?:улиц|проезд|проспект|переул|шоссе|набереж|адрес|бульвар)',
+    ).hasMatch(n)) {
+      return true;
+    }
     final route = ChatMessageRouter.resolve(
       ChatRouteContext(
         text: text,
@@ -961,6 +975,23 @@ extension _MainScreenWorld on _MainScreenState {
       default:
         return false;
     }
+  }
+
+  /// Похоже на продолжение рассказа о жизни с машиной, а не STT-мусор.
+  bool _worldLooksLikeStoryContent(String text) {
+    final n = ChatIntent.norm(text);
+    if (n.length < 12) return false;
+    if (_worldIsCommand(text)) return false;
+    // Явные маркеры истории / знакомства.
+    if (RegExp(
+      r'знаком|купил|купила|взял|взяла|лет\s+назад|с\s+\d{4}|'
+      r'пробег|салон|владел|вместе|ездим|езжу|история|помни',
+    ).hasMatch(n)) {
+      return true;
+    }
+    // Длинный связный текст без навигационных/командных маркеров.
+    final words = n.split(' ').where((e) => e.isNotEmpty).length;
+    return words >= 8;
   }
 
   static final RegExp _worldOpenMemoryAsk = RegExp(
@@ -1004,9 +1035,11 @@ extension _MainScreenWorld on _MainScreenState {
     final prefs = await SharedPreferences.getInstance();
     final awaiting = CarMemoryService.awaiting(prefs, _car.id);
     if (awaiting.isEmpty) return false;
-    // Вопрос или команда — это не ответ: пусть идёт обычным путём.
-    if (t.endsWith('?')) return false;
-    if (_worldIsCommand(t)) return false;
+    // Вопрос или команда — это не ответ: сбрасываем ожидание и пускаем дальше.
+    if (t.endsWith('?') || _worldIsCommand(t)) {
+      await CarMemoryService.setAwaiting(prefs, _car.id, '');
+      return false;
+    }
 
     void echoUser() {
       setState(() => _messages.add(ChatMessage.user(t)));
@@ -1092,7 +1125,11 @@ extension _MainScreenWorld on _MainScreenState {
     }
 
     if (awaiting != 'story') return false;
-    if (t.length < 12) return false;
+    // STT-обрывки и адреса не считаем рассказом — иначе «залипает» зона.
+    if (!_worldLooksLikeStoryContent(t)) {
+      await CarMemoryService.setAwaiting(prefs, _car.id, '');
+      return false;
+    }
     _worldStoryBusy = true;
     echoUser();
     setState(() => _isLoading = true);

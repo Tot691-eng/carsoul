@@ -694,9 +694,11 @@ class CarMemoryService {
     if (raw.isEmpty) return '';
     final parts = raw.split('|');
     final at = DateTime.tryParse(parts.length > 1 ? parts[1] : '');
-    // Вопрос живёт 20 минут: потом обычный разговор не перехватываем.
-    if (at == null ||
-        DateTime.now().difference(at) > const Duration(minutes: 20)) {
+    // Рассказ / ответ на вопрос — короткое окно, иначе «залипает» на всё подряд.
+    final ttl = parts.first == 'story'
+        ? const Duration(minutes: 5)
+        : const Duration(minutes: 12);
+    if (at == null || DateTime.now().difference(at) > ttl) {
       return '';
     }
     return parts.first;
