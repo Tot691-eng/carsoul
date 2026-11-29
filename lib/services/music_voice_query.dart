@@ -104,8 +104,15 @@ class MusicVoiceParse {
     return VoiceText.hasWord(
       t,
       r'включи|включай|включите|поставь|поставьте|запусти|запускай|'
-      r'вруби|врубите|послушать|послушаем|послушай',
+      r'вруби|врубите|послушать|послушаем|послушай|'
+      r'переключи|смени|поменяй',
     );
+  }
+
+  /// Публичная проверка для хаба: «включи / смени» даже при уже играющей музыке.
+  static bool hasPlayImperativePublic(String text) {
+    final t = _norm(stripAddressAndPolite(VoiceText.coreText(text)));
+    return _hasPlayImperative(t) || _startsWithPlayImperative(t);
   }
 
   /// Императив / инфинитив в начале фразы — реальная команда плееру.
@@ -117,6 +124,7 @@ class MusicVoiceParse {
       r'поставь|поставьте|поставить|'
       r'запусти|запускай|запустить|'
       r'вруби|врубите|врубить|'
+      r'переключи|переключись|смени|поменяй|'
       r'послушать|послушаем|послушай)'
       r'(?=$|[^a-zа-я0-9])',
     ).hasMatch(t);
@@ -127,11 +135,12 @@ class MusicVoiceParse {
     final t = _norm(text);
     if (t.isEmpty) return false;
     if (looksLikeChatNotMusic(text)) return true;
+    // «Включи X» / «поставь Y» — всегда плеер, даже если STT добавил мусор.
+    if (_startsWithPlayImperative(t) || _hasPlayImperative(t)) return false;
     // Дело и разговор в одной фразе разбирает общий разбор, а не плеер:
     // иначе «я устал, включи музыку» уходит в поиск трека целиком.
+    // (Императив плеера выше уже отсёк чистые команды.)
     if (VoiceText.isMixed(text)) return true;
-    // Только явная команда плееру в начале снимает «разговор».
-    if (_startsWithPlayImperative(t)) return false;
     // `\b` в Dart не видит кириллицу — граница слова задана явно.
     if (RegExp(
       r'^(?:привет[а-я]*|здравств[а-я]*|доброе?\s+утро|'
@@ -298,11 +307,29 @@ class MusicVoiceParse {
       'поставь',
       'включи',
       'запусти',
+      'переключи на группу',
+      'переключи группу на',
+      'переключи группу',
+      'переключи на',
+      'переключи',
+      'смени группу на',
+      'смени на группу',
+      'смени группу',
+      'смени на',
+      'смени',
+      'поменяй группу на',
+      'поменяй на',
+      'поменяй',
+      'другую группу',
+      'другую музыку',
+      'другую песню',
+      'другую',
     ]) {
       if (q.startsWith(p)) {
         q = q.substring(p.length).trim();
       }
     }
+    q = _stripSwitchFiller(q);
     q = q.replaceFirst(RegExp(r'^(что[- ]нибудь|что нибудь)\s+'), '').trim();
     if (q.isEmpty || q.length < 2) return null;
     // Не принимать чистые транспортные команды.
@@ -366,12 +393,29 @@ class MusicVoiceParse {
       'поставь песню',
       'включи трек',
       'поставь трек',
+      'включи другую музыку',
+      'включи другую группу',
+      'включи другую песню',
+      'включи другую',
       'включи музыку',
       'включить музыку',
       'поставь музыку',
       'поставить музыку',
       'запусти музыку',
       'запустить музыку',
+      'переключи на группу',
+      'переключи группу на',
+      'переключи группу',
+      'переключи на',
+      'переключи',
+      'смени группу на',
+      'смени на группу',
+      'смени группу',
+      'смени на',
+      'смени',
+      'поменяй группу на',
+      'поменяй на',
+      'поменяй',
       'включи',
       'включить',
       'поставь',
@@ -386,6 +430,8 @@ class MusicVoiceParse {
         break;
       }
     }
+    // «другую группу Metallica» после снятия глагола.
+    rest = _stripSwitchFiller(rest);
     // «музыку включи» — глагол в конце.
     rest = rest
         .replaceFirst(RegExp(r'^(мне|пожалуйста|ка)\s+'), '')
@@ -402,12 +448,56 @@ class MusicVoiceParse {
         rest == 'музыка' ||
         rest == 'музыки' ||
         rest == 'песню' ||
-        rest == 'песни') {
+        rest == 'песни' ||
+        rest == 'группу' ||
+        rest == 'трек') {
       return null;
     }
     if (_looksLikeSentenceNotQuery(rest)) return null;
 
     return _classifyQuery(rest, raw: t);
+  }
+
+  /// «другую группу / другую музыку / на» — не часть имени исполнителя.
+  static String _stripSwitchFiller(String q) {
+    var s = q;
+    for (final p in [
+      'другую группу',
+      'другую музыку',
+      'другую песню',
+      'другой трек',
+      'другой альбом',
+      'другую',
+      'группу на',
+    ]) {
+      if (s == p.trim() || s.startsWith(p)) {
+        s = s.substring(p.length).trim();
+      }
+    }
+    // «на Metallica» после «смени группу» — не путать с группой «На-На».
+    if (RegExp(r'^на\s+\S').hasMatch(s)) {
+      s = s.replaceFirst(RegExp(r'^на\s+'), '').trim();
+    }
+    return s;
+  }
+
+  /// «Включи другую группу» без имени — музыкальная просьба, не чат с GPT.
+  static bool isMusicSwitchWithoutQuery(String text) {
+    final t = _norm(stripAddressAndPolite(VoiceText.coreText(text)));
+    if (t.isEmpty) return false;
+    if (!hasPlayImperativePublic(t) &&
+        !RegExp(r'^(?:другую|другой|а\s+теперь\s+друг)').hasMatch(t)) {
+      return false;
+    }
+    if (!RegExp(
+      r'друг(?:ую|ой)\s+(?:групп|музык|песн|трек|альбом|исполнител)|'
+      r'переключ|смени\s+групп|поменяй\s+групп|'
+      r'другую\s*$|другой\s+трек',
+    ).hasMatch(t)) {
+      return false;
+    }
+    // Уже есть кого искать — это не «пустая» смена.
+    return parsePlayQuery(text) == null && parseFollowUp(text) == null;
   }
 
   static bool _isBareMusicOpen(String t) {

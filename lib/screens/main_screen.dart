@@ -8771,23 +8771,36 @@ class _MainScreenState extends State<MainScreen>
     // Сначала диалоговые уточнения (не уводить «что-нибудь» в musicOpen).
     if (await _tryHandleHubVoiceDialog(text)) return true;
 
+    final mediaProbe = NowPlayingMediaService.instance;
+    final inMusicCtx = mediaProbe.lastVoiceQuery != null ||
+        MusicPlayerUi.instance.visible ||
+        mediaProbe.snapshot.playing ||
+        mediaProbe.snapshot.hasTrack;
+
     // Навигация / адрес важнее любого музыкального follow-up.
     if (NavigationVoice.looksLikeRouteRequest(text) ||
         NavigationVoice.cancels(text)) {
-      NowPlayingMediaService.instance.clearVoiceQuery();
+      mediaProbe.clearVoiceQuery();
       VoiceDialogContext.instance.clear();
       return false;
     }
-    // Погода / разговор / «сможем включить?» — не в Я.Музыку.
-    if (MusicVoiceParse.looksLikeChatNotMusic(text) ||
-        ChatIntent.isWeatherQuery(text)) {
-      NowPlayingMediaService.instance.clearVoiceQuery();
+    // Погода / «сможем включить?» — не в Я.Музыку.
+    // Но чистая команда «включи X» при уже играющей музыке — смена трека.
+    if (ChatIntent.isWeatherQuery(text)) {
+      mediaProbe.clearVoiceQuery();
       VoiceDialogContext.instance.clear();
       return false;
     }
-    // Разговор / приветствие важнее любого музыкального follow-up.
-    if (MusicVoiceParse.looksLikeGeneralConversation(text)) {
-      NowPlayingMediaService.instance.clearVoiceQuery();
+    if (MusicVoiceParse.looksLikeChatNotMusic(text) &&
+        !MusicVoiceParse.hasPlayImperativePublic(text)) {
+      mediaProbe.clearVoiceQuery();
+      VoiceDialogContext.instance.clear();
+      return false;
+    }
+    // Разговор / приветствие важнее follow-up — кроме явного «включи …».
+    if (MusicVoiceParse.looksLikeGeneralConversation(text) &&
+        !MusicVoiceParse.hasPlayImperativePublic(text)) {
+      mediaProbe.clearVoiceQuery();
       return false;
     }
     // Навигация / разделы важнее музыкального follow-up.
@@ -8799,26 +8812,38 @@ class _MainScreenState extends State<MainScreen>
     if (CarsoulCommandRegistry.matchOpenOrAction(text) != null) {
       return false;
     }
-    // Follow-up: «а теперь Metallica» после музыкального запроса.
+    // Follow-up: «а теперь Metallica» / смена группы во время игры.
     VoiceAction? action = VoiceActionRouter.resolve(text);
     if (!action.isMusic) {
-      final mediaProbe = NowPlayingMediaService.instance;
-      final inMusicCtx = mediaProbe.lastVoiceQuery != null ||
-          MusicPlayerUi.instance.visible ||
-          mediaProbe.snapshot.playing;
-      if (inMusicCtx) {
-        final follow = VoiceActionRouter.resolveMusicFollowUp(text);
-        if (follow != null && follow.isMusic) {
-          action = follow;
-        } else if (inMusicCtx &&
-            (ChatIntent.norm(text) == 'выключи' ||
-                ChatIntent.norm(text) == 'останови')) {
-          action = VoiceAction(VoiceActionKind.musicPause, raw: text);
+      final follow = inMusicCtx
+          ? VoiceActionRouter.resolveMusicFollowUp(text)
+          : null;
+      if (follow != null && follow.isMusic) {
+        action = follow;
+      } else if (inMusicCtx &&
+          (ChatIntent.norm(text) == 'выключи' ||
+              ChatIntent.norm(text) == 'останови')) {
+        action = VoiceAction(VoiceActionKind.musicPause, raw: text);
+      } else if (MusicVoiceParse.hasPlayImperativePublic(text) ||
+          MusicVoiceParse.isMusicSwitchWithoutQuery(text)) {
+        // Смена трека/группы — никогда в GPT («я машина, не умею музыку»).
+        final forced = MusicVoiceParse.parsePlayQuery(text) ??
+            MusicVoiceParse.parseFollowUp(text);
+        if (forced != null) {
+          action = VoiceAction(
+            VoiceActionKind.musicPlayQuery,
+            raw: text,
+            musicQuery: forced,
+          );
+        } else if (MusicVoiceParse.isMusicSwitchWithoutQuery(text)) {
+          action = VoiceAction(VoiceActionKind.musicOpen, raw: text);
         } else {
-          // Не музыка — сбросить sticky, чтобы следующие фразы шли в чат.
-          mediaProbe.clearVoiceQuery();
           return false;
         }
+      } else if (inMusicCtx) {
+        // Не музыка — сбросить sticky, чтобы следующие фразы шли в чат.
+        mediaProbe.clearVoiceQuery();
+        return false;
       } else {
         return false;
       }

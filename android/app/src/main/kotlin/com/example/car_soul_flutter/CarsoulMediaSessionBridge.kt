@@ -409,6 +409,9 @@ class CarsoulMediaSessionBridge(
         }
 
         // 1) Active MediaSession for package.
+        // Повторный playFromSearch при уже идущем треке часто игнорируется —
+        // сначала пауза; если играло, добьём SEARCH intent'ом ниже.
+        var sessionTried = false
         try {
             val ctrl =
                 activeControllers().firstOrNull {
@@ -420,8 +423,25 @@ class CarsoulMediaSessionBridge(
                     extras.putString(MediaStore.EXTRA_MEDIA_FOCUS, focus)
                 }
                 extras.putString(SearchManager.QUERY, query)
+                val playing =
+                    try {
+                        val st = ctrl.playbackState?.state
+                        st == PlaybackState.STATE_PLAYING ||
+                            st == PlaybackState.STATE_BUFFERING
+                    } catch (_: Exception) {
+                        false
+                    }
+                if (playing) {
+                    try {
+                        ctrl.transportControls.pause()
+                    } catch (_: Exception) {
+                    }
+                }
                 ctrl.transportControls.playFromSearch(query, extras)
-                return mapOf("ok" to true, "mode" to "session")
+                sessionTried = true
+                if (!playing) {
+                    return mapOf("ok" to true, "mode" to "session")
+                }
             }
         } catch (_: Exception) {
         }
@@ -443,9 +463,15 @@ class CarsoulMediaSessionBridge(
                     .isNotEmpty()
             if (can) {
                 context.startActivity(intent)
-                return mapOf("ok" to true, "mode" to "intent")
+                return mapOf(
+                    "ok" to true,
+                    "mode" to if (sessionTried) "session+intent" else "intent",
+                )
             }
         } catch (_: Exception) {
+        }
+        if (sessionTried) {
+            return mapOf("ok" to true, "mode" to "session")
         }
 
         // 3) Known deeplinks (open search UI; autoplay not guaranteed).

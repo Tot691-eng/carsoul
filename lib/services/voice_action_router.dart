@@ -210,6 +210,11 @@ class VoiceActionRouter {
       );
     }
 
+    // «Включи другую группу» без имени — не в GPT; откроем плеер / уточним.
+    if (MusicVoiceParse.isMusicSwitchWithoutQuery(raw)) {
+      return VoiceAction(VoiceActionKind.musicOpen, raw: raw);
+    }
+
     // «включи мне музыку» / «музыку включи» / «давай музыку».
     // Не цеплять разговорные «сможем включить музыку» — только короткие команды.
     final hasMusicStem =

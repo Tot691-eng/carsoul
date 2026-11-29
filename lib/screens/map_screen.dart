@@ -5078,19 +5078,47 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
     var action = VoiceActionRouter.resolve(raw);
     // Адрес / маршрут / АЗС / разговор — никогда не follow-up музыки.
+    // Но «включи …» — всегда плеер, даже если STT добавил мусор в small-talk.
     final routeFirst = NavigationVoice.looksLikeRouteRequest(raw) ||
         NavigationVoice.cancels(raw) ||
-        MusicVoiceParse.looksLikeGeneralConversation(raw);
+        (MusicVoiceParse.looksLikeGeneralConversation(raw) &&
+            !MusicVoiceParse.hasPlayImperativePublic(raw));
     if (!routeFirst &&
         action.kind == VoiceActionKind.none &&
         CarsoulCommandRegistry.matchOpenOrAction(raw) == null) {
       final media = NowPlayingMediaService.instance;
       final inMusic = media.lastVoiceQuery != null ||
           MusicPlayerUi.instance.visible ||
-          media.snapshot.playing;
+          media.snapshot.playing ||
+          media.snapshot.hasTrack;
       if (inMusic) {
         final follow = VoiceActionRouter.resolveMusicFollowUp(raw);
-        if (follow != null && follow.isMusic) action = follow;
+        if (follow != null && follow.isMusic) {
+          action = follow;
+        } else if (MusicVoiceParse.hasPlayImperativePublic(raw)) {
+          final forced = MusicVoiceParse.parsePlayQuery(raw) ??
+              MusicVoiceParse.parseFollowUp(raw);
+          if (forced != null) {
+            action = VoiceAction(
+              VoiceActionKind.musicPlayQuery,
+              raw: raw,
+              musicQuery: forced,
+            );
+          }
+        }
+      } else if (MusicVoiceParse.hasPlayImperativePublic(raw) ||
+          MusicVoiceParse.isMusicSwitchWithoutQuery(raw)) {
+        final forced = MusicVoiceParse.parsePlayQuery(raw) ??
+            MusicVoiceParse.parseFollowUp(raw);
+        if (forced != null) {
+          action = VoiceAction(
+            VoiceActionKind.musicPlayQuery,
+            raw: raw,
+            musicQuery: forced,
+          );
+        } else if (MusicVoiceParse.isMusicSwitchWithoutQuery(raw)) {
+          action = VoiceAction(VoiceActionKind.musicOpen, raw: raw);
+        }
       }
     }
     if (action.kind != VoiceActionKind.none) {

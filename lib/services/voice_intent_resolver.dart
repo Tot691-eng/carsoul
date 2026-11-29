@@ -103,9 +103,21 @@ class VoiceIntentResolver {
     return false;
   }
 
-  /// «Включи что-нибудь» — уточняем. «Включи музыку» остаётся musicOpen (этап 1).
+  /// «Включи что-нибудь» / «включи другую группу» — уточняем.
+  /// «Включи музыку» остаётся musicOpen (этап 1).
   static bool _isVagueMusicOn(String t) {
-    if (!_has(t, ['включи', 'поставь', 'запусти', 'играй', 'послушаем', 'вруби'])) {
+    if (MusicVoiceParse.isMusicSwitchWithoutQuery(t)) return true;
+    if (!_has(t, [
+      'включи',
+      'поставь',
+      'запусти',
+      'играй',
+      'послушаем',
+      'вруби',
+      'переключи',
+      'смени',
+      'поменяй',
+    ])) {
       return false;
     }
     return _has(t, [
