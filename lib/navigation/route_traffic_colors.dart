@@ -189,7 +189,12 @@ class RouteTrafficColors {
     final int startEdge;
     if (detail.snapped && detail.points.length >= 2) {
       remaining = List.of(detail.points);
-      remaining[0] = (lat: lat, lon: lon);
+      final head = remaining.first;
+      final chord = _haversineM(lat, lon, head.lat, head.lon);
+      // Не больше ~40 м: иначе прямая через поле до дороги.
+      if (chord <= 40) {
+        remaining[0] = (lat: lat, lon: lon);
+      }
       startEdge = detail.segmentIndex.clamp(0, owner.length - 1);
     } else {
       var bestI = 0;
@@ -202,6 +207,10 @@ class RouteTrafficColors {
         }
       }
       startEdge = bestI.clamp(0, owner.length - 1);
+      // Далеко от ленты — без pin-хорды, только дорожная геометрия.
+      if (bestD > 40) {
+        return pieces;
+      }
       final skip = bestI + (bestD < 4 && bestI + 1 < flat.length ? 1 : 0);
       remaining = <({double lat, double lon})>[
         (lat: lat, lon: lon),

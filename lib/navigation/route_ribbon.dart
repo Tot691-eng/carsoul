@@ -327,9 +327,17 @@ class RouteRibbon {
     return null;
   }
 
+  /// Макс. длина «хвоста» pin→дорога. Дальше — off-route: не рисуем хорду,
+  /// оставляем геометрию по дороге до пересчёта маршрута.
+  static const double maxPinChordMeters = 40;
+
   static List<RibbonPoint> _withPin(List<RibbonPoint> pts, RibbonPoint? pin) {
     if (pin == null || pts.isEmpty) return pts;
     if (!pin.lat.isFinite || !pin.lon.isFinite) return pts;
+    final first = pts.first;
+    final chord = haversineM(pin.lat, pin.lon, first.lat, first.lon);
+    // Вне допуска — прямая через поле вместо пересчёта. Не рисуем.
+    if (chord > maxPinChordMeters) return pts;
     final out = List<RibbonPoint>.of(pts);
     out[0] = pin;
     if (out.length < 2 && pts.length >= 2) {

@@ -389,8 +389,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   DateTime? _offRouteSince;
   DateTime? _lastAutoRerouteAt;
   bool _autoRerouteBusy = false;
-  static const Duration _kOffRouteHold = Duration(seconds: 5);
-  static const Duration _kRerouteCooldown = Duration(seconds: 25);
+  /// Быстрее, как в навигаторе: ушли с дороги → почти сразу новый путь.
+  static const Duration _kOffRouteHold = Duration(milliseconds: 1200);
+  static const Duration _kRerouteCooldown = Duration(seconds: 8);
   /// История пунктов назначения над композером.
   bool _composerFocused = false;
   List<DestinationHistoryEntry> _destinationHistory = const [];
@@ -1203,13 +1204,52 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      if (!TelemetryPollGate.mapTabActive) return;
       unawaited(() async {
-        await _loadUserProfileForMap();
-        await _loadCarAvatarPath();
-        if (mounted) await _prepareMapkitIcons();
+        if (TelemetryPollGate.mapTabActive) {
+          await _loadUserProfileForMap();
+          await _loadCarAvatarPath();
+          if (mounted) await _prepareMapkitIcons();
+        }
+        // После фона сразу к текущему GPS телефона и heading-up follow.
+        if (mounted && _navRouteActive && _navRouteConfirmed) {
+          await _resumeNavAfterBackground();
+        }
       }());
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      // Держим GPS-профиль навигации, пока маршрут активен (фон).
+      if (_navRouteActive && _navRouteConfirmed) {
+        PhoneFixSource.instance.setWanted(true);
+        PhoneFixSource.instance.setNavigationActive(true);
+      }
     }
+  }
+
+  /// Свёрнули приложение и вернулись: камера и стрелка — к актуальному GPS.
+  Future<void> _resumeNavAfterBackground() async {
+    if (!mounted || !_navRouteActive || !_navRouteConfirmed) return;
+    PhoneFixSource.instance.setWanted(true);
+    PhoneFixSource.instance.setNavigationActive(true);
+    final fresh = await PhoneFixSource.instance.pollOnce();
+    if (!mounted) return;
+    final phone = fresh ?? PhoneFixSource.instance.fix;
+    if (phone != null) {
+      _navMotion.onPhoneGps(phone);
+    }
+    if (mounted) {
+      setState(() {
+        _navCameraDetached = false;
+        _mapCameraDetached = false;
+        _follow3d = true;
+        _follow3dEpoch++;
+      });
+    }
+    // Без длинного подлёта со старой точки — сразу к телефону.
+    _navCam.release();
+    _yxCamSent = null;
+    _yxCamPreparing = false;
+    await _focusCameraOnNavGuidance(snapFollow: true);
+    _pumpNav();
   }
 
   Future<void> _loadUserProfileForMap() async {
@@ -3706,17 +3746,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final mode = VehiclePositionSettings.instance.mode;
     final show3d = context.read<MapProviderSettings>().show3d;
     final recording = PhoneRouteRecorder.instance.recording;
-    // Запись — всегда. Остальное только на активной вкладке карты (не греть GPS в фоне).
+    final navLive = _navRouteActive && _navRouteConfirmed;
+    // Запись и активное ведение — всегда (в т.ч. свёрнутое приложение).
+    // Иначе — только на вкладке карты.
     final want = recording ||
+        navLive ||
         (widget.active &&
             (mode == PositionMode.phone ||
                 _navTask != null ||
                 (mode != PositionMode.tracker && show3d && _follow3d)));
     PhoneFixSource.instance.setWanted(want);
-    // Активное ведение — отдельный GPS-профиль (чаще / точнее).
-    PhoneFixSource.instance.setNavigationActive(
-      widget.active && _navRouteActive,
-    );
+    // Активное ведение — отдельный GPS-профиль (чаще / точнее), и в фоне.
+    PhoneFixSource.instance.setNavigationActive(navLive);
   }
 
   /// Закрыть панель найденных объектов без выбора и без стопа навигации.
@@ -4671,44 +4712,19 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           destinationLabel: _navTask?.destinationLabel ?? _navTask?.title,
         ),
       );
-      final warn = _phoneTrackerDivergenceWarning();
-      if (warn != null && VehiclePositionSettings.instance.voiceOn) {
-        final meters = _phoneTrackerDivergenceMeters()?.round() ?? 0;
-        await _speakNav(
-          NavigationVoice.divergenceWarningSpeech(
-            carName: widget.car.nickname,
-            meters: meters,
-          ),
-        );
-      }
+      // Баннер/голос «машина далеко от телефона» убраны: навигация всегда
+      // по GPS телефона; трекер — только для истории, без сообщений.
     }
     await _focusCameraOnNavGuidance(snapFollow: true);
   }
 
+  /// Расстояние телефон↔трекер (диагностика; в UI навигации не показываем).
   double? _phoneTrackerDivergenceMeters() {
-    // Всегда сырой трекер vs телефон (не подмена car=phone в auto).
     final phone = PhoneFixSource.instance.fix ?? _positionChoice.phone;
     final tracker = _trackerFix;
     if (phone == null || tracker == null) return null;
     if (tracker.source != PositionSourceKind.tracker) return null;
     return _haversineMeters(phone.lat, phone.lon, tracker.lat, tracker.lon);
-  }
-
-  String? _phoneTrackerDivergenceWarning() {
-    if (!_navRouteActive) return null;
-    // Ведение уже по GPS телефона — баннер только шумит и путает.
-    if (_navRouteConfirmed || _navAwaitingPhoneJoin) return null;
-    final d = _phoneTrackerDivergenceMeters();
-    if (d == null || d < _kNavColocateMeters) return null;
-    final m = d.round();
-    final tracker = _trackerFix;
-    final stale = tracker != null &&
-        DateTime.now().toUtc().difference(tracker.at.toUtc()) >
-            const Duration(hours: 1);
-    if (stale) {
-      return 'Машина далеко / давно без связи ≈ $m м — веду по GPS владельца.';
-    }
-    return 'Машина далеко от телефона ≈ $m м — веду по GPS владельца.';
   }
 
   static double _haversineMeters(
@@ -9056,8 +9072,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                                   routeConfirmed: _navRouteConfirmed,
                                   armedRouteIndex: _navRouteArmedIndex,
                                   awaitingPhoneJoin: _navAwaitingPhoneJoin,
-                                  divergenceWarning:
-                                      _phoneTrackerDivergenceWarning(),
+                                  divergenceWarning: null,
                                   liveRemainingDistanceM:
                                       _navRemainingDistanceM,
                                   liveRemainingEtaSeconds: _navRemainingEtaS,
@@ -9114,8 +9129,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                                       routeConfirmed: _navRouteConfirmed,
                                       armedRouteIndex: _navRouteArmedIndex,
                                       awaitingPhoneJoin: _navAwaitingPhoneJoin,
-                                      divergenceWarning:
-                                          _phoneTrackerDivergenceWarning(),
+                                      divergenceWarning: null,
                                       liveRemainingDistanceM:
                                           _navRemainingDistanceM,
                                       liveRemainingEtaSeconds:
@@ -10341,7 +10355,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           ),
         ),
       );
+      // При подтверждённом ведении трекер на карту не рисуем.
       if (!colocated &&
+          !_navRouteConfirmed &&
           _trackerFix != null &&
           _trackerFix!.source == PositionSourceKind.tracker) {
         final tf = _trackerFix!;

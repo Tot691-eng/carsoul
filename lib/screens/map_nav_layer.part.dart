@@ -100,9 +100,10 @@ extension _MapScreenNavLayer on _MapScreenState {
         colorWidth: _MapScreenState._kNavRouteSelectedWidth,
         casingWidth: _MapScreenState._kNavRouteSelectedWidth +
             _MapScreenState._kNavRouteCasingExtra,
-        // Та же поза, что у стрелки — лента не «догоняет» кадром позже.
-        pinLat: fix?.lat,
-        pinLon: fix?.lon,
+        // Pin только на маршруте. Off-route — без хорды через поле;
+        // пересчёт от GPS телефона подтянет новую ленту.
+        pinLat: (_navMotion.offRoute || fix == null) ? null : fix.lat,
+        pinLon: (_navMotion.offRoute || fix == null) ? null : fix.lon,
       );
     } else {
       _yxRibbonLayer.reset();
@@ -200,8 +201,11 @@ extension _MapScreenNavLayer on _MapScreenState {
           ),
         );
       }
+      // При ведении — только стрелка по GPS телефона. Устаревший трекер
+      // («нет связи N ч») на карту не рисуем: он путает с маршрутом.
       final tracker = _trackerFix;
       if (!colocated &&
+          !_navRouteConfirmed &&
           carIcon != null &&
           tracker != null &&
           tracker.source == PositionSourceKind.tracker) {
@@ -568,7 +572,9 @@ extension _MapScreenNavLayer on _MapScreenState {
       (cam) {
         if (!mounted || !_yandexNavFollowActive) return;
         final fix = _navMotion.displayFix;
-        var seconds = 0.9;
+        // Далеко от текущей камеры (после фона / телепорта) — сразу snap
+        // с правильным heading-up азимутом, без медленного «доезда» с севера.
+        var seconds = 0.45;
         if (fix != null) {
           final d = RouteRibbon.haversineM(
             cam.target.latitude,
@@ -576,14 +582,22 @@ extension _MapScreenNavLayer on _MapScreenState {
             fix.lat,
             fix.lon,
           );
-          seconds = d < 150 ? 0.7 : (d < 3000 ? 1.1 : 1.5);
+          if (d > 250) {
+            _navCam.engageNow();
+            return;
+          }
+          seconds = d < 80 ? 0.35 : 0.55;
         }
+        final wantAz = _manualCameraPose
+            ? _manualBearingDeg
+            : _navMotion.cameraBearingDeg;
         _navCam.beginBlend(
           NavCameraPose(
             lat: cam.target.latitude,
             lon: cam.target.longitude,
             zoom: cam.zoom,
-            azimuth: cam.azimuth,
+            // Сразу крутим к курсу стрелки — иначе «едем вниз» на north-up.
+            azimuth: wantAz,
             tilt: cam.tilt,
           ),
           seconds: seconds,
@@ -706,7 +720,9 @@ extension _MapScreenNavLayer on _MapScreenState {
     if (ribbon == null || ribbon.isEmpty) return out;
     final m = _navMotion.hasPose ? _navMotion.progressMeters : 0.0;
     final fix = _navMotion.displayFix;
-    final pin = fix == null ? null : (lat: fix.lat, lon: fix.lon);
+    final pin = (_navMotion.offRoute || fix == null)
+        ? null
+        : (lat: fix.lat, lon: fix.lon);
     final casing = ribbon.remainingLine(m, pin: pin);
     if (casing.length >= 2) {
       out.add(

@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import '../services/phone_route_recorder.dart';
 import '../utils/power_diagnostics.dart';
 import 'drive_camera.dart';
+import 'phone_fix_filter.dart';
 import 'vehicle_position.dart';
 
 /// Одна точка телефона для ведения. Пока пишется поездка, второй поток не открывается.
@@ -16,6 +17,7 @@ import 'vehicle_position.dart';
 class PhoneFixSource extends ChangeNotifier {
   PhoneFixSource._() {
     PhoneRouteRecorder.instance.addListener(_onRecorder);
+    PhoneRouteRecorder.instance.liveFix.addListener(_onRecorderFix);
   }
 
   static final PhoneFixSource instance = PhoneFixSource._();
@@ -25,10 +27,19 @@ class PhoneFixSource extends ChangeNotifier {
   bool _navigationActive = false;
   StreamSubscription<Position>? _sub;
   bool _streamIsNavProfile = false;
+  bool _wasRecording = false;
+
+  /// Сглаживание своего потока; у записи поездки — свой фильтр.
+  final PhoneFixFilter _filter = PhoneFixFilter(maxAccuracyM: 80);
 
   /// Последний принятый fix (для диагностики).
   GeoFix? get fix {
     final recorder = PhoneRouteRecorder.instance;
+    if (recorder.recording) {
+      // Запись отдаёт каждый сглаженный фикс, а не только сохранённые точки.
+      final smooth = recorder.liveFix.value;
+      if (smooth != null) return smooth;
+    }
     final live = recorder.livePoint;
     if (recorder.recording && live != null) {
       return GeoFix(
@@ -77,8 +88,65 @@ class PhoneFixSource extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Свежий замер (после фона / перед пересчётом). Не блокирует поток.
+  Future<GeoFix?> pollOnce() async {
+    try {
+      final perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied ||
+          perm == LocationPermission.deniedForever) {
+        return _own;
+      }
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: _navigationActive
+            ? const LocationSettings(
+                accuracy: LocationAccuracy.bestForNavigation,
+                distanceFilter: 0,
+              )
+            : const LocationSettings(
+                accuracy: LocationAccuracy.high,
+                distanceFilter: 0,
+              ),
+      ).timeout(const Duration(seconds: 4));
+      if (pos.accuracy > 80) return _own;
+      final speed =
+          (pos.speed.isFinite && pos.speed >= 0) ? pos.speed : null;
+      final heading = pos.heading;
+      final course =
+          (heading.isFinite && heading >= 0 && (speed ?? 0) >= 1.2)
+              ? heading
+              : null;
+      final fix = GeoFix(
+        lat: pos.latitude,
+        lon: pos.longitude,
+        at: pos.timestamp.toUtc(),
+        source: PositionSourceKind.phone,
+        accuracyM: pos.accuracy,
+        speedMps: speed,
+        courseDeg: course,
+      );
+      final smooth = _filter.filter(fix) ?? fix;
+      _own = smooth;
+      notifyListeners();
+      return smooth;
+    } catch (_) {
+      return _own;
+    }
+  }
+
   void _onRecorder() {
     _sync();
+    // Секундный таймер записи не новый фикс — слушателей будим только
+    // при старте/стопе записи; сами фиксы идут через [_onRecorderFix].
+    final recording = PhoneRouteRecorder.instance.recording;
+    if (recording == _wasRecording) return;
+    _wasRecording = recording;
+    if (!recording) _filter.reset();
+    notifyListeners();
+  }
+
+  void _onRecorderFix() {
+    if (!PhoneRouteRecorder.instance.recording) return;
+    if (PhoneRouteRecorder.instance.liveFix.value == null) return;
     notifyListeners();
   }
 
@@ -103,21 +171,41 @@ class PhoneFixSource extends ChangeNotifier {
 
   LocationSettings _settings() {
     if (_navigationActive) {
+      // Ведение: максимум частоты и точности, без порога по расстоянию —
+      // стоянку и шум отсекает PhoneFixFilter, а не ОС.
       if (Platform.isAndroid) {
         return AndroidSettings(
           accuracy: LocationAccuracy.bestForNavigation,
-          distanceFilter: 1,
-          intervalDuration: const Duration(milliseconds: 800),
+          distanceFilter: 0,
+          intervalDuration: const Duration(milliseconds: 500),
+        );
+      }
+      if (Platform.isIOS) {
+        return AppleSettings(
+          accuracy: LocationAccuracy.bestForNavigation,
+          activityType: ActivityType.automotiveNavigation,
+          distanceFilter: 0,
+          pauseLocationUpdatesAutomatically: false,
+          // Маршрут активен — продолжаем GPS в фоне, чтобы после
+          // возврата сразу быть на актуальной точке.
+          allowBackgroundLocationUpdates: true,
         );
       }
       return const LocationSettings(
         accuracy: LocationAccuracy.bestForNavigation,
-        distanceFilter: 1,
+        distanceFilter: 0,
+      );
+    }
+    if (Platform.isAndroid) {
+      return AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 3,
+        intervalDuration: const Duration(seconds: 2),
       );
     }
     return const LocationSettings(
       accuracy: LocationAccuracy.high,
-      distanceFilter: 5,
+      distanceFilter: 3,
     );
   }
 
@@ -136,9 +224,10 @@ class PhoneFixSource extends ChangeNotifier {
       PowerDiagnostics.log('gps_listen_profile', {
         'nav': nav,
         'accuracy': nav ? 'bestForNavigation' : 'high',
-        'distanceFilterM': nav ? 1 : 5,
+        'distanceFilterM': nav ? 0 : 3,
       });
       _streamIsNavProfile = nav;
+      _filter.reset();
       _sub = Geolocator.getPositionStream(
         locationSettings: _settings(),
       ).listen((pos) {
@@ -153,18 +242,30 @@ class PhoneFixSource extends ChangeNotifier {
           PowerDiagnostics.noteGpsRejected('stale');
           return;
         }
-        final speed = pos.speed < 0 ? 0.0 : pos.speed;
+        final double? speed =
+            (pos.speed.isFinite && pos.speed >= 0) ? pos.speed : null;
         final heading = pos.heading;
-        final course = (heading >= 0 && speed >= 1.2) ? heading : null;
-        _own = GeoFix(
-          lat: pos.latitude,
-          lon: pos.longitude,
-          at: pos.timestamp.toUtc(),
-          source: PositionSourceKind.phone,
-          accuracyM: pos.accuracy,
-          speedMps: speed,
-          courseDeg: course,
+        final course =
+            (heading.isFinite && heading >= 0 && (speed ?? 0) >= 1.2)
+                ? heading
+                : null;
+        // Калман по точности + отсев телепортов и дрейфа на стоянке.
+        final smooth = _filter.filter(
+          GeoFix(
+            lat: pos.latitude,
+            lon: pos.longitude,
+            at: pos.timestamp.toUtc(),
+            source: PositionSourceKind.phone,
+            accuracyM: pos.accuracy,
+            speedMps: speed,
+            courseDeg: course,
+          ),
         );
+        if (smooth == null) {
+          PowerDiagnostics.noteGpsRejected('filter');
+          return;
+        }
+        _own = smooth;
         PowerDiagnostics.noteGpsFix(
           accuracyM: pos.accuracy,
           ageMs: age.inMilliseconds,
