@@ -54,8 +54,9 @@ class YandexRibbonLayer {
     // Сброс только при смене геометрии/ширины. Смена одних цветов пробок
     // обновляет куски без полного reset — иначе кадр белой «рубашки».
     final sameGeom = _ribbon != null &&
-        identical(ribbon.points, _ribbon!.points) &&
-        ribbon.length == _ribbon!.length;
+        (_ribbon!.geomKey == ribbon.geomKey ||
+            identical(ribbon.points, _ribbon!.points)) &&
+        (ribbon.length - _ribbon!.length).abs() < 0.5;
     if (!sameGeom ||
         colorWidth != _colorWidth ||
         casingWidth != _casingWidth) {
@@ -64,6 +65,7 @@ class YandexRibbonLayer {
       _colorWidth = colorWidth;
       _casingWidth = casingWidth;
     } else if (!identical(ribbon, _ribbon)) {
+      // Только пробки: те же points, новые цвета — без белой вспышки.
       _ribbon = ribbon;
       _casing.clear();
       _color.clear();
@@ -103,13 +105,12 @@ class YandexRibbonLayer {
     if (from < chunks.length) {
       var body = casing ? _casingBody : _colorBody;
       if (body == null || (casing ? _casingBodyFrom : _colorBodyFrom) != from) {
+        // Склеиваем соседние куски одного цвета — иначе белые «волосы»
+        // на стыках сотен коротких polyline в MapKit.
         body = FastCollection(
           mapId: ym.MapObjectId(casing ? casingBodyId : colorBodyId),
           zIndex: casing ? casingZ : colorZ,
-          mapObjects: [
-            for (var i = from; i < chunks.length; i++)
-              _chunkLine(chunks[i], casing: casing),
-          ],
+          mapObjects: _mergedBodyLines(chunks, from, casing: casing),
         );
         if (casing) {
           _casingBody = body;
@@ -135,6 +136,52 @@ class YandexRibbonLayer {
         casing: casing,
       ),
     );
+  }
+
+  /// Соседние куски одного цвета → одна линия (без белых швов casing).
+  List<FastPolyline> _mergedBodyLines(
+    List<RouteRibbonChunk> chunks,
+    int from, {
+    required bool casing,
+  }) {
+    final out = <FastPolyline>[];
+    var i = from;
+    var mergeIdx = 0;
+    while (i < chunks.length) {
+      final color = chunks[i].color;
+      final pts = <RibbonPoint>[...chunks[i].points];
+      var j = i + 1;
+      while (j < chunks.length && chunks[j].color == color) {
+        final next = chunks[j].points;
+        if (next.isEmpty) {
+          j++;
+          continue;
+        }
+        // Общая вершина стыка — не дублируем.
+        final skip = pts.isNotEmpty &&
+                next.isNotEmpty &&
+                (pts.last.lat - next.first.lat).abs() < 1e-9 &&
+                (pts.last.lon - next.first.lon).abs() < 1e-9
+            ? 1
+            : 0;
+        pts.addAll(next.skip(skip));
+        j++;
+      }
+      if (pts.length >= 2) {
+        out.add(
+          _line(
+            '${casing ? 'nav_route_case_m' : 'nav_route_selected_m'}'
+            '_${from}_$mergeIdx',
+            pts,
+            color,
+            casing: casing,
+          ),
+        );
+        mergeIdx++;
+      }
+      i = j;
+    }
+    return out;
   }
 
   FastPolyline _chunkLine(RouteRibbonChunk c, {required bool casing}) {

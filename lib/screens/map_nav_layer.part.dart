@@ -100,10 +100,10 @@ extension _MapScreenNavLayer on _MapScreenState {
         colorWidth: _MapScreenState._kNavRouteSelectedWidth,
         casingWidth: _MapScreenState._kNavRouteSelectedWidth +
             _MapScreenState._kNavRouteCasingExtra,
-        // Pin только на маршруте. Off-route — без хорды через поле;
-        // пересчёт от GPS телефона подтянет новую ленту.
-        pinLat: (_navMotion.offRoute || fix == null) ? null : fix.lat,
-        pinLon: (_navMotion.offRoute || fix == null) ? null : fix.lon,
+        // Pin всегда для обрезки хвоста (projectNear). Хорда через поле
+        // отсекается в RouteRibbon.maxPinChordMeters / _withPin.
+        pinLat: fix?.lat,
+        pinLon: fix?.lon,
       );
     } else {
       _yxRibbonLayer.reset();
@@ -746,9 +746,7 @@ extension _MapScreenNavLayer on _MapScreenState {
     if (ribbon == null || ribbon.isEmpty) return out;
     final m = _navMotion.hasPose ? _navMotion.progressMeters : 0.0;
     final fix = _navMotion.displayFix;
-    final pin = (_navMotion.offRoute || fix == null)
-        ? null
-        : (lat: fix.lat, lon: fix.lon);
+    final pin = fix == null ? null : (lat: fix.lat, lon: fix.lon);
     final casing = ribbon.remainingLine(m, pin: pin);
     if (casing.length >= 2) {
       out.add(

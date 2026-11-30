@@ -31,6 +31,7 @@ class RouteRibbonChunk {
 class RouteRibbon {
   RouteRibbon._({
     required this.signature,
+    required this.geomKey,
     required this.points,
     required this.cum,
     required this.colorChunks,
@@ -39,6 +40,7 @@ class RouteRibbon {
 
   static final RouteRibbon empty = RouteRibbon._(
     signature: '',
+    geomKey: '',
     points: const [],
     cum: const [],
     colorChunks: const [],
@@ -46,6 +48,9 @@ class RouteRibbon {
   );
 
   final String signature;
+
+  /// Ключ только геометрии (без пробок) — смена цветов не ломает identical points.
+  final String geomKey;
 
   /// Сглаженная непрерывная геометрия (она же — маршрут для NavigationMotion).
   final List<RibbonPoint> points;
@@ -64,6 +69,19 @@ class RouteRibbon {
 
   static RouteRibbon? _cached;
 
+  /// Ключ геометрии плана (без уровней пробок).
+  static String geometryKey(RoutePlan plan) {
+    final g = plan.geometry;
+    if (g.isEmpty) return '0';
+    final a = g.first;
+    final z = g[g.length ~/ 2];
+    final e = g.last;
+    return '${plan.distanceM.toStringAsFixed(1)}:${g.length}:'
+        '${a.lat.toStringAsFixed(5)},${a.lon.toStringAsFixed(5)};'
+        '${z.lat.toStringAsFixed(5)},${z.lon.toStringAsFixed(5)};'
+        '${e.lat.toStringAsFixed(5)},${e.lon.toStringAsFixed(5)}';
+  }
+
   /// Лента для плана; пересчёт только при смене маршрута/пробок.
   static RouteRibbon forPlan(
     RoutePlan plan, {
@@ -75,12 +93,22 @@ class RouteRibbon {
         '$smoothIterations|$blendSteps';
     final hit = _cached;
     if (hit != null && hit.signature == sig) return hit;
+    final gKey = geometryKey(plan);
+    // Та же дорога, другие пробки — перекрашиваем на тех же points (без вспышки).
+    final reuse = hit != null &&
+            hit.geomKey == gKey &&
+            hit.points.length >= 2
+        ? hit
+        : null;
     final built = RouteRibbon.build(
       plan,
       softBlends: softBlends,
       smoothIterations: smoothIterations,
       blendSteps: blendSteps,
       signature: sig,
+      geomKey: gKey,
+      reusePoints: reuse?.points,
+      reuseCum: reuse?.cum,
     );
     _cached = built;
     return built;
@@ -97,6 +125,9 @@ class RouteRibbon {
     double chunkMeters = 320,
     double casingChunkMeters = 480,
     String signature = '',
+    String geomKey = '',
+    List<RibbonPoint>? reusePoints,
+    List<double>? reuseCum,
   }) {
     final pieces = RouteTrafficColors.basePieces(plan);
     if (pieces.isEmpty) return empty;
@@ -123,26 +154,42 @@ class RouteRibbon {
     }
     if (flat.length < 2 || rawTotal <= 0.5) return empty;
 
-    final iters = smoothIterations.clamp(0, 3);
-    final smoothed = _simplify(
-      iters == 0 ? flat : RoutePolylineSmooth.smooth(flat, iterations: iters),
-    );
-    if (smoothed.length < 2) return empty;
-    final cum = List<double>.filled(smoothed.length, 0);
-    var total = 0.0;
-    for (var i = 1; i < smoothed.length; i++) {
-      total += haversineM(
-        smoothed[i - 1].lat,
-        smoothed[i - 1].lon,
-        smoothed[i].lat,
-        smoothed[i].lon,
+    late final List<RibbonPoint> smoothed;
+    late final List<double> cum;
+    late final double total;
+    if (reusePoints != null &&
+        reuseCum != null &&
+        reusePoints.length >= 2 &&
+        reuseCum.length == reusePoints.length) {
+      // Кэш геометрии: только перекраска кусков.
+      smoothed = reusePoints;
+      cum = reuseCum;
+      total = reuseCum.last;
+    } else {
+      final iters = smoothIterations.clamp(0, 3);
+      smoothed = _simplify(
+        iters == 0 ? flat : RoutePolylineSmooth.smooth(flat, iterations: iters),
       );
-      cum[i] = total;
+      if (smoothed.length < 2) return empty;
+      final builtCum = List<double>.filled(smoothed.length, 0);
+      var t = 0.0;
+      for (var i = 1; i < smoothed.length; i++) {
+        t += haversineM(
+          smoothed[i - 1].lat,
+          smoothed[i - 1].lon,
+          smoothed[i].lat,
+          smoothed[i].lon,
+        );
+        builtCum[i] = t;
+      }
+      cum = builtCum;
+      total = t;
     }
     if (total <= 0.5) return empty;
 
     final ribbon = RouteRibbon._(
       signature: signature,
+      geomKey: geomKey.isEmpty ? geometryKey(plan) : geomKey,
       points: smoothed,
       cum: cum,
       colorChunks: <RouteRibbonChunk>[],
@@ -183,9 +230,10 @@ class RouteRibbon {
         ? _withRamp(runs, steps: blendSteps.clamp(2, 16), blendM: blendMeters)
         : runs;
 
-    // Длинный маршрут — куски крупнее: число объектов карты не растёт с длиной.
-    final colorStep = math.max(chunkMeters, total / 80);
-    final casingStep = math.max(casingChunkMeters, total / 60);
+    // Один кусок на цвет (склейка в YandexRibbonLayer тоже есть).
+    // Дробление давало белые швы casing между сотнями коротких polyline.
+    final colorStep = math.max(chunkMeters * 2.5, total / 24);
+    final casingStep = math.max(casingChunkMeters * 2.0, total / 16);
 
     var idx = 0;
     for (final run in ramped) {
