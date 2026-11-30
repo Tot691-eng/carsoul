@@ -707,6 +707,27 @@ extension _MainScreenChatHandlers on _MainScreenState {
           _schedulePersistChat();
           return;
         }
+        // Не отдаём «запиши расходы» в GPT — иначе ерунда про пробег.
+        if (route == ChatMessageRoute.localServiceExpense) {
+          if (!mounted) return;
+          setState(() {
+            _messages.add(ChatMessage.ai(
+              'Уточни категорию и сумму — например «мойка 500» '
+              'или «замена масла 3000». Пока ничего не записываю.',
+              emotion: ChatMessageEmotion.care,
+              actionLabel: 'Открыть экономику',
+              actionType: 'open_economy',
+            ));
+            _isLoading = false;
+          });
+          CarVoiceWave.instance.idleIfThinking();
+          _scrollToBottom();
+          _schedulePersistChat();
+          await _speakResponse(
+            'Уточни категорию и сумму. Пока ничего не записываю.',
+          );
+          return;
+        }
       }
 
       if (route == ChatMessageRoute.localRemoteCommand) {

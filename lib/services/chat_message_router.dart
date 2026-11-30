@@ -443,6 +443,21 @@ class ChatMessageRouter {
       return ChatMessageRoute.openScreen;
     }
 
+    // Отчёты раньше записи: «сколько потратил» ≠ «запиши расход».
+    if (ChatIntent.isExpenseReportQuery(text)) {
+      return ChatMessageRoute.localReports;
+    }
+
+    // Запись расходов / ремонта раньше small-talk и музыки.
+    if (ChatIntent.isEconomyEntryRequest(text) ||
+        ChatIntent.needsFullAiCommand(text)) {
+      return ChatMessageRoute.localServiceExpense;
+    }
+
+    if (ChatIntent.isPlanOrReminder(text)) {
+      return ChatMessageRoute.planReminder;
+    }
+
     // Разговор / приветствие раньше музыки — иначе «Привет» уходит в Яндекс Музыку
     // при активном music follow-up контексте.
     if (MusicVoiceParse.looksLikeGeneralConversation(text) ||
@@ -491,19 +506,6 @@ class ChatMessageRouter {
     final live = !VoiceText.isStoryOrRefusal(text);
     if (live && ChatIntent.isRemoteCommand(text)) {
       return ChatMessageRoute.localRemoteCommand;
-    }
-
-    if (ChatIntent.isExpenseReportQuery(text)) {
-      return ChatMessageRoute.localReports;
-    }
-
-    if (ChatIntent.isPlanOrReminder(text)) {
-      return ChatMessageRoute.planReminder;
-    }
-
-    if (ChatIntent.isEconomyEntryRequest(text) ||
-        ChatIntent.needsFullAiCommand(text)) {
-      return ChatMessageRoute.localServiceExpense;
     }
 
     // «Вчера заводил машину на морозе» — рассказ, прогноз тут не нужен.

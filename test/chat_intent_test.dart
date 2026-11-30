@@ -19,6 +19,10 @@ void main() {
       'внеси парковку 200',
       'замени масло 5000',
       'добавь колодки 8000',
+      'запиши расходы',
+      'запиши расход',
+      'внеси трату',
+      'запиши ремонт',
     ];
     for (final p in phrases) {
       test('"$p" → economy, not parts', () {
@@ -33,6 +37,21 @@ void main() {
         );
       });
     }
+
+    test('открой экономику is screen, not expense entry', () {
+      expect(ChatIntent.isEconomyEntryRequest('открой экономику'), isFalse);
+      expect(
+        ChatMessageRouter.resolve(ctx('открой экономику')),
+        ChatMessageRoute.openScreen,
+      );
+    });
+
+    test('открой всё под рукой is screen', () {
+      expect(
+        ChatMessageRouter.resolve(ctx('открой всё под рукой')),
+        ChatMessageRoute.openScreen,
+      );
+    });
   });
 
   group('reports', () {

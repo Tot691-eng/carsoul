@@ -5952,12 +5952,68 @@ class _MainScreenState extends State<MainScreen>
       return true;
     }
 
+    // «Запиши расходы / внеси трату» без категории — уточняем, не GPT.
+    final bareExpenseAsk = ChatIntent.hasExpenseWriteVerb(text) &&
+        !ChatIntent.isServiceMaintenanceEntry(text) &&
+        (lower.contains('расход') ||
+            lower.contains('трату') ||
+            lower.contains('траты') ||
+            lower.contains('трата') ||
+            lower.contains('затрат')) &&
+        !lower.contains('ремонт') &&
+        !lower.contains('замен');
+    if (bareExpenseAsk) {
+      var amountRub = parseAmountRub() ?? ChatIntent.parseQuantity(text).rubles;
+      if (amountRub == null || amountRub <= 0) {
+        _armPendingEntry(kind: 'expense', categoryId: 'other');
+        await _sayEntryReply(
+          'Конечно. Что записать — мойка, штраф, парковка, страховка — '
+          'и на какую сумму? Пока ничего не сохраняю.',
+          actionLabel: 'Открыть экономику',
+          actionType: 'open_economy',
+        );
+        return true;
+      }
+      await _applyActions([
+        {
+          'type': 'add_expense',
+          'data': {
+            'categoryId': 'other',
+            'date': _todayDdMmYyyy(),
+            'amountRub': amountRub,
+            'note': text.trim(),
+          },
+        },
+      ]);
+      if (!mounted) return true;
+      await _sayEntryReply(
+        '${_wroteVerb()} расход: $amountRub ₽. Смотри в «Экономика».',
+        actionLabel: 'Открыть экономику',
+        actionType: 'open_economy',
+      );
+      return true;
+    }
+
     // Замена / факт замены / просьба записать в журнал сервиса.
     final hasChangeVerb = ChatIntent.hasExpenseWriteVerb(text) ||
         lower.contains('замен') ||
         lower.contains('поменял') ||
         lower.contains('сменил');
-    if (!hasChangeVerb) return false;
+    if (!hasChangeVerb) {
+      // localServiceExpense без распознанной категории — не отдаём GPT.
+      if (ChatIntent.isEconomyEntryRequest(text) ||
+          ChatIntent.needsFullAiCommand(text)) {
+        _armPendingEntry(kind: 'expense', categoryId: 'other');
+        await _sayEntryReply(
+          'Уточни, что записать и на какую сумму — например '
+          '«мойка 500» или «замена масла 3000». Пока ничего не сохраняю.',
+          actionLabel: 'Открыть экономику',
+          actionType: 'open_economy',
+        );
+        return true;
+      }
+      return false;
+    }
 
     // Определяем компонент по ключевым словам
     String? componentId;

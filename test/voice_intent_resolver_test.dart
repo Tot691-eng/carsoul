@@ -115,5 +115,32 @@ void main() {
       expect(r.action?.kind, VoiceActionKind.musicPlayQuery);
       expect(r.confidence, VoiceConfidence.high);
     });
+
+    test('pending music does not steal open economy', () {
+      VoiceIntentResolver.resolve('включи что-нибудь', context: ctx);
+      expect(ctx.hasPending, isTrue);
+      final r = VoiceIntentResolver.resolve('открой экономику', context: ctx);
+      expect(ctx.hasPending, isFalse);
+      expect(r.kind, VoiceIntentKind.action);
+      expect(r.action?.kind, VoiceActionKind.openScreen);
+      expect(r.reason, isNot(contains('pending_music')));
+    });
+
+    test('pending music does not steal запиши расходы', () {
+      VoiceIntentResolver.resolve('включи что-нибудь', context: ctx);
+      final r = VoiceIntentResolver.resolve('запиши расходы', context: ctx);
+      expect(ctx.hasPending, isFalse);
+      expect(r.kind, VoiceIntentKind.conversation);
+      expect(r.action?.musicQuery, isNull);
+    });
+
+    test('открой всё под рукой is openScreen', () {
+      final r = VoiceIntentResolver.resolve(
+        'открой всё под рукой',
+        context: ctx,
+      );
+      expect(r.kind, VoiceIntentKind.action);
+      expect(r.action?.kind, VoiceActionKind.openScreen);
+    });
   });
 }

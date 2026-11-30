@@ -266,9 +266,14 @@ class ChatIntent {
   static bool isEconomyEntryRequest(String text) {
     if (text.trim().isEmpty || isRemoteCommand(text)) return false;
     if (isPlanOrReminder(text)) return false;
+    // «сколько потратил…» — отчёт, не новая запись.
+    if (isExpenseReportQuery(text)) return false;
     final t = norm(text);
     final hasWrite = hasExpenseWriteVerb(text);
     final hasMoney = RegExp(r'\d').hasMatch(t);
+
+    // «открой расходы» — экран, не запись.
+    final openish = _containsAny(text, ['открой', 'покажи', 'зайди', 'где ']);
 
     if (hasWrite && isFuelEntryContext(text)) return true;
     if (hasWrite && economyCategoryFromText(text) != null) return true;
@@ -278,6 +283,17 @@ class ChatIntent {
     if (hasMoney &&
         economyCategoryFromText(text) != null &&
         (hasWrite || _containsAny(text, ['руб', '₽']))) {
+      return true;
+    }
+    // «запиши расходы / внеси трату» без категории — всё равно ввод расхода.
+    // Не используем короткий «трат»: он ловит «потратил» в вопросах.
+    if (!openish &&
+        hasWrite &&
+        (t.contains('расход') ||
+            t.contains('трату') ||
+            t.contains('траты') ||
+            t.contains('трата') ||
+            t.contains('затрат'))) {
       return true;
     }
     return false;
@@ -387,9 +403,27 @@ class ChatIntent {
   }
 
   /// Удалённая команда (завести, прогреть, открыть и т.д.) — не запчасти и не диагностика.
+  /// «Запусти поиск автосервиса», «останови запись» — глагол как у команды
+  /// машине, но речь о другом, и самой машины во фразе нет.
+  static bool _verbAboutOtherThing(String text) {
+    final t = norm(text).replaceAll('ё', 'е');
+    final aboutCar = RegExp(
+      r'двиг|мотор|машин|прогр|салон|двер|замк|замок|багажн|блокир|'
+      r'заблок|разблок|зажиган|автозапуск|'
+      r'(?:^|\s)авто(?:мобил[а-я]*)?(?=\s|$)',
+    ).hasMatch(t);
+    if (aboutCar) return false;
+    return RegExp(
+      r'поиск|навигац|маршрут|музык|трек|песн|плеер|плейлист|радио|запис|'
+      r'таймер|приложен|сканер|диагностик|обновлен|знакомств|сервис|мойк|'
+      r'видео|камер|отчет|расчет|подбор',
+    ).hasMatch(t);
+  }
+
   static bool isRemoteCommand(String text) {
     if (text.trim().isEmpty) return false;
     if (isAppCapabilitiesQuestion(text)) return false;
+    if (_verbAboutOtherThing(text)) return false;
     if (PartsVocab.isVehicleControlContext(text)) return true;
     if (GalileoRemoteCommandLocal.isVehicleControlRequest(text)) return true;
     if (GalileoRemoteCommandLocal.isInformationalVehicleQuestion(text)) {
@@ -423,14 +457,10 @@ class ChatIntent {
       return false;
     }
 
-    if (_containsAny(text, [
-      'двиг',
-      'мотор',
-      'машин',
-      'авто',
-      'прогрев',
-      'салон',
-    ])) {
+    // «авто» — отдельным словом: «автосервис» и «автомойка» — не машина.
+    if (_containsAny(text, ['двиг', 'мотор', 'машин', 'прогрев', 'салон']) ||
+        RegExp(r'(?:^|\s)авто(?:мобил[а-я]*|запуск[а-я]*)?(?=\s|$)')
+            .hasMatch(lower)) {
       return true;
     }
     return _containsAny(text, [
@@ -789,9 +819,14 @@ class ChatIntent {
   static bool isTelemetryStatusQuery(String text) {
     if (text.trim().isEmpty || isRemoteCommand(text)) return false;
     // Подбор детали важнее статуса телематики («катушка зажигания»).
-    if (isPartsSearch(text)) return false;
+    // «Найди аккумулятор» — запчасть. «Какое напряжение АКБ» — показание.
+    if (isPartsSearch(text) &&
+        (hasExplicitPartsSearch(text) ||
+            TelemetryChatReply.detectAspects(text).isEmpty)) {
+      return false;
+    }
     // «Почему разряжается АКБ» — не «какое напряжение».
-    if (isAdviceOrWhyQuery(text)) return false;
+    if (isAdviceOrWhyQuery(text) && !isDiagnostic(text)) return false;
     return TelemetryChatReply.detectAspects(text).isNotEmpty;
   }
 

@@ -103,6 +103,33 @@ class VoiceIntentResolver {
     return false;
   }
 
+  /// Открыть раздел / записать расход / маршрут — сбрасывает pending музыки.
+  static bool _isHardCommandEscape(String raw, String t) {
+    if (CarsoulCommandRegistry.matchOpenOrAction(raw) != null) return true;
+    if (CarsoulCommandRegistry.isSos(raw) ||
+        CarsoulCommandRegistry.isTripStart(raw) ||
+        CarsoulCommandRegistry.isTripStop(raw)) {
+      return true;
+    }
+    if (ChatIntent.isEconomyEntryRequest(raw) ||
+        ChatIntent.needsFullAiCommand(raw) ||
+        ChatIntent.isRemoteCommand(raw) ||
+        ChatIntent.isExpenseReportQuery(raw)) {
+      return true;
+    }
+    if (NavigationVoice.looksLikeRouteRequest(raw) ||
+        NavigationVoice.cancels(raw)) {
+      return true;
+    }
+    if (MusicVoiceParse.looksLikeNonMusicCommand(raw)) return true;
+    // «запиши / внеси / добавь …» даже без распознанной категории.
+    if (ChatIntent.hasExpenseWriteVerb(raw) &&
+        !_has(t, ['музык', 'песн', 'трек'])) {
+      return true;
+    }
+    return false;
+  }
+
   /// «Включи что-нибудь» / «включи другую группу» — уточняем.
   /// «Включи музыку» остаётся musicOpen (этап 1).
   static bool _isVagueMusicOn(String t) {
@@ -285,15 +312,19 @@ class VoiceIntentResolver {
           reason: 'cancel_pending',
         );
       }
-      if (_looksLikeTopicSwitch(t)) {
+      // Жёсткие команды (открой раздел / запиши расход / маршрут) —
+      // никогда не уходят в «артист» pending-музыки.
+      if (_isHardCommandEscape(raw, t)) {
+        ctx.clear();
+        // Дальше обычный разбор без pending.
+      } else if (_looksLikeTopicSwitch(t)) {
         ctx.clear();
         return const VoiceIntentResult(
           kind: VoiceIntentKind.conversation,
           confidence: VoiceConfidence.high,
           reason: 'topic_switch_clears_pending',
         );
-      }
-
+      } else {
       switch (pending.kind) {
         case VoicePendingKind.musicVague:
           final chatNotMusic = MusicVoiceParse.looksLikeChatNotMusic(raw) ||
@@ -399,9 +430,14 @@ class VoiceIntentResolver {
           }
           break;
       }
+      } // else: pending switch
     }
 
     // —— 2) Новые неоднозначности ——
+    // Команды экранов / записи расходов — не «что-нибудь» и не small-talk.
+    if (_isHardCommandEscape(raw, t)) {
+      // Ниже: openScreen через VoiceActionRouter или conversation→чат-роутер.
+    } else {
     // Рассказ или фраза из нескольких частей — не «включи что-нибудь»:
     // её разбирает общий маршрутизатор.
     final plainAsk = !VoiceText.isStoryOrRefusal(raw) && !VoiceText.isMixed(raw);
@@ -469,6 +505,7 @@ class VoiceIntentResolver {
         reason: 'general_conversation',
       );
     }
+    } // else: not hard command — vague/conversation gates
 
     // —— 4) Существующий VoiceActionRouter ——
     final action = VoiceActionRouter.resolve(raw);
