@@ -458,6 +458,12 @@ class ChatMessageRouter {
       return ChatMessageRoute.planReminder;
     }
 
+    // Погода раньше small-talk: «какая погода завтра» ≠ болтовня.
+    final liveEarly = !VoiceText.isStoryOrRefusal(text);
+    if (liveEarly && ChatIntent.isWeatherQuery(text)) {
+      return ChatMessageRoute.localWeather;
+    }
+
     // Разговор / приветствие раньше музыки — иначе «Привет» уходит в Яндекс Музыку
     // при активном music follow-up контексте.
     if (MusicVoiceParse.looksLikeGeneralConversation(text) ||

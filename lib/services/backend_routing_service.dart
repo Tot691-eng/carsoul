@@ -151,8 +151,12 @@ class BackendRoutingService {
     if (lower.contains('timeout') || lower.contains('ожидания')) {
       return 'Сервер долго не отвечает. Попробуйте ещё раз.';
     }
-    if (lower.contains('429') || lower.contains('rate') || lower.contains('лимит')) {
-      return 'Слишком много запросов. Подождите немного.';
+    if (lower.contains('429') ||
+        lower.contains('rate') ||
+        lower.contains('rpm') ||
+        lower.contains('лимит') ||
+        lower.contains('local_rpm')) {
+      return 'Слишком много запросов маршрута. Подождите около минуты.';
     }
     if (lower.contains('503') || lower.contains('not_configured') ||
         lower.contains('disabled')) {

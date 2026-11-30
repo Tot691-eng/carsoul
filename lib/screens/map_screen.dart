@@ -5483,20 +5483,36 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     return t.trim().isEmpty ? raw.trim() : t.trim();
   }
 
+  static bool _wantsHomeShortcut(String ql) =>
+      ql == 'домой' ||
+      ql == 'дом' ||
+      ql == 'к дому' ||
+      ql == 'до мой' ||
+      ql == 'до дома' ||
+      ql.startsWith('домой ') ||
+      ql.endsWith(' домой');
+
+  static bool _wantsWorkShortcut(String ql) =>
+      ql == 'работа' ||
+      ql == 'на работу' ||
+      ql == 'работу' ||
+      ql == 'к работе' ||
+      ql.startsWith('на работу') ||
+      ql == 'офис';
+
+  /// Ярлык «домой/работа» — в геокодер 2ГИС не отправляем (там ищут организации).
+  static bool _isPersonalPlaceShortcut(String query) {
+    final ql = query.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    return _wantsHomeShortcut(ql) || _wantsWorkShortcut(ql);
+  }
+
   /// «Домой» / «на работу» → сохранённое место по иконке или имени, без геокодера.
   SavedPlace? _savedPlaceForShortcut(String query) {
     final ql = query.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
     if (ql.isEmpty) return null;
 
-    final wantHome = ql == 'домой' ||
-        ql == 'дом' ||
-        ql == 'к дому' ||
-        ql == 'до мой' ||
-        ql.contains('домой');
-    final wantWork = ql == 'работа' ||
-        ql == 'на работу' ||
-        ql == 'работу' ||
-        ql.contains('работ');
+    final wantHome = _wantsHomeShortcut(ql);
+    final wantWork = _wantsWorkShortcut(ql);
 
     if (wantHome) {
       for (final p in _savedPlaces) {
@@ -5504,7 +5520,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
       for (final p in _savedPlaces) {
         final n = _normalizePlaceName(p.name).toLowerCase();
-        if (n == 'дом' || n == 'домой' || n.contains('дом')) return p;
+        if (n == 'дом' || n == 'домой' || n.startsWith('домой ') || n.contains(' дом')) {
+          return p;
+        }
       }
     }
     if (wantWork) {
@@ -5513,7 +5531,40 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
       for (final p in _savedPlaces) {
         final n = _normalizePlaceName(p.name).toLowerCase();
-        if (n.contains('работ')) return p;
+        if (n.contains('работ') || n.contains('офис')) return p;
+      }
+    }
+    return null;
+  }
+
+  /// Недавние пункты («домой Каскады») — раньше геокодера.
+  DestinationHistoryEntry? _historyForShortcut(String query) {
+    final ql = query.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    if (ql.isEmpty || _destinationHistory.isEmpty) return null;
+
+    if (_wantsHomeShortcut(ql)) {
+      for (final e in _destinationHistory) {
+        final n = e.label.toLowerCase();
+        if (n.contains('домой') ||
+            n == 'дом' ||
+            n.startsWith('дом ') ||
+            e.kind == 'home') {
+          return e;
+        }
+      }
+    }
+    if (_wantsWorkShortcut(ql)) {
+      for (final e in _destinationHistory) {
+        final n = e.label.toLowerCase();
+        if (n.contains('работ') || n.contains('офис') || e.kind == 'work') {
+          return e;
+        }
+      }
+    }
+    for (final e in _destinationHistory) {
+      final n = e.label.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+      if (n == ql || n.contains(ql) || (ql.length >= 3 && ql.contains(n))) {
+        return e;
       }
     }
     return null;
@@ -5543,6 +5594,22 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         lat: shortcut.latitude,
         lon: shortcut.longitude,
         label: _normalizePlaceName(shortcut.name),
+        originOverride: pendingOrigin,
+      );
+      return;
+    }
+
+    final historyHit = _historyForShortcut(q);
+    if (historyHit != null) {
+      setState(() {
+        _mapRouteSuggestions = const [];
+        _geocodeCandidates = const [];
+        _navDialogExpanded = true;
+      });
+      await _startBackendRouteTo(
+        lat: historyHit.lat,
+        lon: historyHit.lon,
+        label: historyHit.label,
         originOverride: pendingOrigin,
       );
       return;
@@ -5587,6 +5654,36 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           originLon: pendingOrigin?.lon,
         );
       });
+      return;
+    }
+
+    // «Домой» без сохранённого места — не ищем «домой» как завод в 2ГИС.
+    if (_isPersonalPlaceShortcut(q)) {
+      final hint = _wantsHomeShortcut(q.toLowerCase())
+          ? 'Сохрани дом на карте (иконка «дом») или выбери «домой Каскады» из недавних.'
+          : 'Сохрани работу на карте или выбери её из недавних пунктов.';
+      setState(() {
+        _navTask = NavigationTask.waiting(q).copyWith(
+          phase: NavigationTaskPhase.error,
+          errorMessage: hint,
+          originLat: pendingOrigin?.lat,
+          originLon: pendingOrigin?.lon,
+        );
+        _mapRouteSuggestions = [
+          ..._destinationHistory
+              .take(_kMaxAddressSuggestions)
+              .map((e) => e.label),
+          ..._savedPlaces
+              .take(_kMaxAddressSuggestions)
+              .map((p) => _normalizePlaceName(p.name)),
+        ].take(_kMaxAddressSuggestions).toList();
+        _geocodeCandidates = const [];
+        _navDialogExpanded = _mapRouteSuggestions.isEmpty;
+      });
+      await _speakNav(
+        '${widget.car.nickname}: ${_wantsHomeShortcut(q.toLowerCase()) ? "дом не сохранён" : "работа не сохранена"}. '
+        'Выбери из списка или долго нажми точку на карте.',
+      );
       return;
     }
 
@@ -5730,6 +5827,21 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         return;
       }
     }
+    for (final e in _destinationHistory) {
+      if (e.label == name) {
+        setState(() {
+          _mapRouteSuggestions = const [];
+          _geocodeCandidates = const [];
+        });
+        await _startBackendRouteTo(
+          lat: e.lat,
+          lon: e.lon,
+          label: e.label,
+          originOverride: pendingOrigin,
+        );
+        return;
+      }
+    }
     SavedPlace? place;
     for (final p in _savedPlaces) {
       if (_normalizePlaceName(p.name) == name) {
@@ -5737,7 +5849,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         break;
       }
     }
-    if (place == null) return;
+    if (place == null) {
+      // Повторный разбор ярлыка («домой») после списка подсказок.
+      await _handleMapRouteQuery(name, originOverride: pendingOrigin);
+      return;
+    }
     setState(() {
       _mapRouteSuggestions = const [];
       _geocodeCandidates = const [];

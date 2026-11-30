@@ -226,6 +226,16 @@ class BackendGeocodingService {
           code: 'NOT_FOUND',
         );
       }
+      final low = msg.toLowerCase();
+      if (low.contains('429') ||
+          low.contains('rpm') ||
+          low.contains('rate') ||
+          low.contains('local_rpm')) {
+        throw const GeocodeException(
+          'Слишком много поисков адреса. Подождите около минуты.',
+          code: 'RATE_LIMIT',
+        );
+      }
       throw GeocodeException(
         'Не удалось найти адрес. Попробуй уточнить запрос.',
         code: 'GEOCODE_FAILED',
