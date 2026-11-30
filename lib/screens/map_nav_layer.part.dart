@@ -181,6 +181,11 @@ extension _MapScreenNavLayer on _MapScreenState {
         );
       }
       if (arrow != null && morph > 0.001) {
+        // При heading-up follow азимут камеры = курс → direction=курс
+        // даёт нос вверх экрана. Вне follow — географический курс.
+        final az = _yandexNavFollowActive
+            ? _navMotion.cameraBearingDeg
+            : _navMotion.bearingDeg;
         add(
           _yxMarker(
             id: 'nav_arrow',
@@ -191,9 +196,7 @@ extension _MapScreenNavLayer on _MapScreenState {
             scale: 1,
             anchor: const Offset(NavArrowPainter.anchorX, NavArrowPainter.anchorY),
             opacity: _markerMorph.arrowOpacity,
-            // Тот же азимут, что у камеры follow — иначе стрелка «кривая»
-            // относительно курса вверх (как в Я.Навигаторе).
-            direction: _navMotion.cameraBearingDeg,
+            direction: az,
             // Лежит на карте и вращается с ней: в наклоне видна «в объёме».
             flat: true,
             zIndex: 70,
@@ -379,6 +382,7 @@ extension _MapScreenNavLayer on _MapScreenState {
     _yxDynSent = const [];
     _yxIconSent.clear();
     _yxCamSent = null;
+    _yxCamPending = null;
     _yxCamBusy = false;
     _navCam.release();
   }
@@ -410,8 +414,10 @@ extension _MapScreenNavLayer on _MapScreenState {
     if (_mapPointers > 0) _mapPointers--;
     if (_mapPointers > 0) return;
     _mapPointerStart = null;
-    if (_yandexNavFollowActive) {
-      // Был просто тап: камера возвращается к стрелке без рывка.
+    if (_navRouteActive && _navRouteConfirmed) {
+      // После pan/zoom снова heading-up — иначе стрелка «едет вниз».
+      _scheduleNavFollowResume();
+    } else if (_yandexNavFollowActive) {
       _navCam.blendFromLast(seconds: 0.3);
     }
     _requestNavFrame();
@@ -427,10 +433,12 @@ extension _MapScreenNavLayer on _MapScreenState {
     if (!_navRouteActive || !_navRouteConfirmed || !_navMotion.hasPose) {
       return false;
     }
+    // Палец на карте — пауза; после отпускания таймер вернёт follow.
+    if (_mapPointers > 0) return false;
     if (_navCameraDetached || _mapCameraDetached) return false;
     final s = _mapSettingsNow;
     if (s.mapProvider != AppConstants.mapProviderYandex) return false;
-    if (s.show3d && !_follow3d) return false;
+    // На маршруте всегда follow, даже если 3D-кнопка была выключена.
     return true;
   }
 
@@ -507,12 +515,17 @@ extension _MapScreenNavLayer on _MapScreenState {
   void _driveYandexNavCamera(double dt, MapProviderSettings settings) {
     final c = _yandexController;
     if (c == null || !_yandexNavFollowActive) {
-      if (_navCam.engaged) _navCam.release();
-      _yxCamSent = null;
+      // Палец на карте — не сбрасываем pose (иначе рывок после жеста).
+      if (_mapPointers == 0 && _navCam.engaged) {
+        // Отцепили надолго — отпустим; таймер resume снова включит.
+        if (_navCameraDetached || _mapCameraDetached) {
+          _navCam.release();
+          _yxCamSent = null;
+          _yxCamPending = null;
+        }
+      }
       return;
     }
-    // Палец на карте: не спорим с жестом (тап по метке, начало pan).
-    if (_mapPointers > 0) return;
     if (_yxCamPreparing) return;
     if (!_navCam.engaged) {
       _engageYandexFollow(c);
@@ -521,6 +534,8 @@ extension _MapScreenNavLayer on _MapScreenState {
     final fix = _navMotion.displayFix;
     if (fix == null) return;
 
+    // На маршруте heading-up всегда по курсу движения; orb — только tilt.
+    final course = _navMotion.cameraBearingDeg;
     final manual = _manualCameraPose;
     if (manual != _yxCamManualWas) {
       _yxCamManualWas = manual;
@@ -531,38 +546,49 @@ extension _MapScreenNavLayer on _MapScreenState {
       dt: dt,
       lat: fix.lat,
       lon: fix.lon,
-      // Heading-up всегда при ведении (и 2D, и 3D): дорога снизу вверх,
-      // стрелка смотрит в верх экрана — как в Я.Навигаторе.
-      bearingDeg: manual
-          ? _manualBearingDeg
-          : _navMotion.cameraBearingDeg,
+      // Heading-up: дорога вверх экрана, стрелка носом вперёд.
+      bearingDeg: course,
       speedMps: _navMotion.speedMps,
       targetTilt: _yandexTiltForMode(settings),
       anchorBelowCenterPx: _navAnchorPx,
       flat: !show3d,
       tiltTau: manual ? 0.12 : 0.4,
     );
-    // Предыдущий кадр ещё в канале: не копим очередь, следующий будет свежее.
+    _yxCamPending = pose;
+    _flushYandexNavCamera(c);
+    _calibrateYandexFollow(c, fix);
+  }
+
+  /// Слив позы в MapKit: если канал занят — запомнили, отправим по готовности.
+  void _flushYandexNavCamera(ym.YandexMapController c) {
+    final pose = _yxCamPending;
+    if (pose == null) return;
     if (_yxCamBusy) return;
     final sent = _yxCamSent;
-    if (sent == null || !pose.closeTo(sent)) {
-      _yxCamBusy = true;
-      _yxCamSent = pose;
-      c
-          .moveCamera(
-            ym.CameraUpdate.newCameraPosition(
-              ym.CameraPosition(
-                target: ym.Point(latitude: pose.lat, longitude: pose.lon),
-                zoom: pose.zoom,
-                azimuth: pose.azimuth,
-                tilt: pose.tilt,
-              ),
-            ),
-          )
-          .then<void>((_) {}, onError: (Object _) {})
-          .whenComplete(() => _yxCamBusy = false);
+    if (sent != null && pose.closeTo(sent)) {
+      _yxCamPending = null;
+      return;
     }
-    _calibrateYandexFollow(c, fix);
+    _yxCamBusy = true;
+    _yxCamSent = pose;
+    _yxCamPending = null;
+    c
+        .moveCamera(
+          ym.CameraUpdate.newCameraPosition(
+            ym.CameraPosition(
+              target: ym.Point(latitude: pose.lat, longitude: pose.lon),
+              zoom: pose.zoom,
+              azimuth: pose.azimuth,
+              tilt: pose.tilt,
+            ),
+          ),
+        )
+        .then<void>((_) {}, onError: (Object _) {})
+        .whenComplete(() {
+          _yxCamBusy = false;
+          if (!mounted) return;
+          if (_yxCamPending != null) _flushYandexNavCamera(c);
+        });
   }
 
   /// Вход в ведение: узнаём, где камера сейчас, и подлетаем к стрелке.

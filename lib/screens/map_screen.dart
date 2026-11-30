@@ -399,6 +399,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool _navCameraDetached = false;
   /// 2D вне маршрута: ручной pan — не возвращаем камеру телеметрией/follow.
   bool _mapCameraDetached = false;
+  /// После жеста на маршруте — снова heading-up (как в Я.Навигаторе).
+  Timer? _navFollowResumeTimer;
+  static const Duration _kNavFollowResumeAfter = Duration(milliseconds: 800);
   final TextEditingController _mapComposerController = TextEditingController();
   final FocusNode _mapComposerFocus = FocusNode();
   /// «Маршрут отсюда»: ждём точку/адрес назначения.
@@ -467,6 +470,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool _yxCamPreparing = false;
   bool _yxCamManualWas = false;
   NavCameraPose? _yxCamSent;
+  /// Последняя поза, пока канал MapKit занят — не теряем кадры.
+  NavCameraPose? _yxCamPending;
 
   /// Не раньше этого момента — следующий замер позиции стрелки на экране.
   DateTime? _yxCalibAt;
@@ -1236,20 +1241,45 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (phone != null) {
       _navMotion.onPhoneGps(phone);
     }
-    if (mounted) {
-      setState(() {
-        _navCameraDetached = false;
-        _mapCameraDetached = false;
-        _follow3d = true;
-        _follow3dEpoch++;
-      });
+    // Heading-up сразу; release только если камера далеко от телефона.
+    _reengageNavFollow(forceSnap: true);
+  }
+
+  /// Снова включить heading-up follow (после жеста / фона / подтверждения).
+  void _reengageNavFollow({bool forceSnap = false}) {
+    _navFollowResumeTimer?.cancel();
+    _navFollowResumeTimer = null;
+    if (!mounted || !_navRouteActive || !_navRouteConfirmed) return;
+    final fix = _navMotion.displayFix;
+    final last = _navCam.lastPose;
+    var far = forceSnap;
+    if (!far && fix != null && last != null) {
+      far = RouteRibbon.haversineM(last.lat, last.lon, fix.lat, fix.lon) > 180;
     }
-    // Без длинного подлёта со старой точки — сразу к телефону.
-    _navCam.release();
-    _yxCamSent = null;
-    _yxCamPreparing = false;
-    await _focusCameraOnNavGuidance(snapFollow: true);
+    setState(() {
+      _navCameraDetached = false;
+      _mapCameraDetached = false;
+      _manualCameraPose = false;
+      _follow3d = true;
+      if (far) _follow3dEpoch++;
+    });
+    if (far || !_navCam.engaged) {
+      _navCam.release();
+      _yxCamSent = null;
+      _yxCamPending = null;
+      _yxCamPreparing = false;
+    }
     _pumpNav();
+  }
+
+  void _scheduleNavFollowResume() {
+    if (!_navRouteActive || !_navRouteConfirmed) return;
+    _navFollowResumeTimer?.cancel();
+    _navFollowResumeTimer = Timer(_kNavFollowResumeAfter, () {
+      _navFollowResumeTimer = null;
+      if (!mounted || _mapPointers > 0) return;
+      _reengageNavFollow();
+    });
   }
 
   Future<void> _loadUserProfileForMap() async {
@@ -3676,12 +3706,17 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   void _markMapCameraDetachedByUser() {
-    final nav = _navRouteActive;
-    if (_mapCameraDetached && (!nav || _navCameraDetached)) return;
+    final nav = _navRouteActive && _navRouteConfirmed;
+    if (_mapCameraDetached && (!nav || _navCameraDetached)) {
+      if (nav) _scheduleNavFollowResume();
+      return;
+    }
     setState(() {
       _mapCameraDetached = true;
       if (nav) _navCameraDetached = true;
     });
+    // Как в Я.Навигаторе: после жеста снова едем «носом вперёд».
+    if (nav) _scheduleNavFollowResume();
   }
 
   /// Для 3D: follow целится в выбранную кнопку (авто или телефон).
@@ -4677,20 +4712,23 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
     if (!mounted) return;
     final wasAwaitingJoin = _navAwaitingPhoneJoin;
-    setState(() {
+      setState(() {
       _navRouteConfirmed = true;
       _navAwaitingPhoneJoin = false;
       _navRouteArmedIndex = null;
       _navRouteArmedAt = null;
       _navCameraDetached = false;
       _mapCameraDetached = false;
+      _manualCameraPose = false;
       _navDialogExpanded = true;
-      // Сразу включаем chase-cam до animate — иначе fit/idle срывает follow.
-      if (context.read<MapProviderSettings>().show3d) {
-        _follow3d = true;
-        _follow3dEpoch++;
-      }
+      // Heading-up сразу: иначе north-up и стрелка «едет вниз».
+      _follow3d = true;
+      _follow3dEpoch++;
     });
+    _navFollowResumeTimer?.cancel();
+    _navCam.release();
+    _yxCamSent = null;
+    _yxCamPending = null;
     final confirmed = _navTask;
     if (confirmed != null) {
       ActiveRouteSession.instance.adoptTask(confirmed, confirmed: true);
@@ -4970,6 +5008,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _phoneRecordUiTimer?.cancel();
     _saveMapStateDebounce?.cancel();
     _navFixUiTimer?.cancel();
+    _navFollowResumeTimer?.cancel();
     final navFrame = _navFrameId;
     if (navFrame != null) {
       SchedulerBinding.instance.cancelFrameCallbackWithId(navFrame);
