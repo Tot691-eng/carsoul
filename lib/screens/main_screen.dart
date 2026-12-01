@@ -1155,11 +1155,9 @@ class _MainScreenState extends State<MainScreen>
         return;
       }
       if (_car.id <= 0) return;
-      if (await FeatureTourService.shouldShow(userId: auth.userId)) return;
       final prefs = await SharedPreferences.getInstance();
       if (CarEngagementPolicy.areNotificationsOff(prefs)) return;
-      // Новости/поездки — не блокируем ночным quiet (иначе неделя тишины).
-      // Quiet по-прежнему режет утро/день/вечер в _tickSocialEngagement.
+      // Новости/поездки — не блокируем туром и ночным quiet.
 
       final newsAllowed = CarEngagementPolicy.canSend(
         prefs,
@@ -1185,16 +1183,30 @@ class _MainScreenState extends State<MainScreen>
         CasualEngagementKind.contentTravel,
       );
       if (travelAllowed) {
-        final travel = await CarTravelIdeasService.maybeBuildTravelMessage(
+        var travel = await CarTravelIdeasService.maybeBuildTravelMessage(
           car: _car,
           prefs: prefs,
           resolveLocation: _resolveTravelLocation,
         );
+        var fortnightNudge = false;
+        if (travel == null) {
+          travel = await CarTravelIdeasService.maybeBuildFortnightTripNudge(
+            car: _car,
+            prefs: prefs,
+          );
+          fortnightNudge = travel != null;
+        }
         if (travel != null && mounted) {
-          await _enqueueContentEngagement(
+          final sent = await _enqueueContentEngagement(
             travel,
             CasualEngagementKind.contentTravel,
           );
+          if (sent && fortnightNudge) {
+            await CarTravelIdeasService.markFortnightNudgeDelivered(
+              prefs,
+              _car.id,
+            );
+          }
         }
       }
     } catch (_) {}
@@ -1216,9 +1228,13 @@ class _MainScreenState extends State<MainScreen>
         return;
       }
       if (_car.id <= 0) return;
-      if (await FeatureTourService.shouldShow(userId: auth.userId)) return;
       final prefs = await SharedPreferences.getInstance();
       if (CarEngagementPolicy.areNotificationsOff(prefs)) return;
+
+      // Новости/поездки — даже до завершения тура и в quiet-часы.
+      await _tickNewsAndTravelEngagement();
+
+      if (await FeatureTourService.shouldShow(userId: auth.userId)) return;
 
       // Утро — на любой вкладке (и при свёрнутом UI через push).
       if (!CarRoutineEngagementService.shouldAllowCasualProactive(prefs, _car.id)) {
@@ -1227,9 +1243,6 @@ class _MainScreenState extends State<MainScreen>
       }
       await CarRoutineEngagementService.clearStaleEveningAwaiting(prefs, _car.id);
       await _tryPushMorningRoutine(prefs);
-
-      // Новости/поездки — на любой вкладке (не только чат).
-      await _tickNewsAndTravelEngagement();
 
       // Остальной casual — только на вкладке чата/хаба.
       if (_currentIndex != 0) return;
@@ -1592,19 +1605,27 @@ class _MainScreenState extends State<MainScreen>
       return;
     }
 
+    // Масло/ТО уже могло уйти утром на хабе или wear/service — не дублируем.
+    final morning = (ins.morningText ?? '').toLowerCase();
+    final oilAlready =
+        morning.contains('до замены') || morning.contains('масло');
     final candidates = [
       ins.docsHint,
-      ins.forecastText,
+      if (!oilAlready) ins.forecastText,
       ins.careText,
       ins.summaryText,
     ];
     String fact = '';
     for (final c in candidates) {
       final t = (c ?? '').trim();
-      if (t.isNotEmpty) {
-        fact = t;
-        break;
+      if (t.isEmpty) continue;
+      final low = t.toLowerCase();
+      if (oilAlready &&
+          (low.contains('до замены') || low.contains('на горизонте обслужив'))) {
+        continue;
       }
+      fact = t;
+      break;
     }
     if (fact.isEmpty) return;
     await _pushEngagementMessage(
@@ -1631,7 +1652,7 @@ class _MainScreenState extends State<MainScreen>
       );
       if (!mounted) return;
       setState(() => _hubInsights = ins);
-      // Юбилей / сезон / итог недели — один раз, тихо, в чат (без пуша).
+      // Юбилей / сезон / итог недели — через очередь, без пачки с одним timestamp.
       for (final (line, topic, type) in [
         ((ins.eventText ?? '').trim(), FeedTopic.history, FeedType.memory),
         ((ins.weeklyText ?? '').trim(), FeedTopic.trips, FeedType.information),
@@ -1640,18 +1661,16 @@ class _MainScreenState extends State<MainScreen>
         final dup = _messages.any(
           (m) => !m.isUserMessage && m.text.trim() == line,
         );
-        if (!dup) {
-          setState(() {
-            _messages.add(ChatMessage.ai(
-              line,
-              emotion: ChatMessageEmotion.joy,
-              topic: topic,
-              feedType: type,
-              source: 'hub',
-            ));
-          });
-          _schedulePersistChat();
-        }
+        if (dup) continue;
+        _proactiveDelivery.enqueueMessage(
+          ChatMessage.ai(
+            line,
+            emotion: ChatMessageEmotion.joy,
+            topic: topic,
+            feedType: type,
+            source: 'hub',
+          ),
+        );
       }
       await _maybeSpeakDailyFact(prefs, ins);
     } catch (_) {}
@@ -3164,10 +3183,16 @@ class _MainScreenState extends State<MainScreen>
 
     ServiceDueNotice? pick;
     for (final notice in notices) {
-      if (!alreadySentTodayFor(notice.componentId)) {
-        pick = notice;
-        break;
+      if (alreadySentTodayFor(notice.componentId)) continue;
+      // Не дублируем масло/ТО, если уже ушла wear-реплика по тому же узлу.
+      final wear80 = prefs.getBool('car_${_car.id}_wear80_done_${notice.componentId}');
+      final wear90 = prefs.getInt('car_${_car.id}_wear90_last_${notice.componentId}');
+      if (wear80 == true || (wear90 != null && wear90 > 0)) {
+        await markSentTodayFor(notice.componentId);
+        continue;
       }
+      pick = notice;
+      break;
     }
     if (pick == null || !mounted) return;
 

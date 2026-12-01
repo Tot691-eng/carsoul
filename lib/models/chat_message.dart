@@ -175,6 +175,7 @@ class ChatMessage {
   ChatMessage copyWith({
     String? text,
     ChatMessageEmotion? emotion,
+    DateTime? timestamp,
     String? topic,
     String? feedType,
     int? priority,
@@ -188,7 +189,7 @@ class ChatMessage {
       id: id,
       text: text ?? this.text,
       isUserMessage: isUserMessage,
-      timestamp: timestamp,
+      timestamp: timestamp ?? this.timestamp,
       emotion: emotion ?? this.emotion,
       geoContext: geoContext,
       actionLabel: actionLabel,

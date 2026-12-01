@@ -12,7 +12,8 @@ import 'car_life_engagement_service.dart';
 class CarAutoNewsService {
   CarAutoNewsService._();
 
-  static const Duration _minInterval = Duration(days: 1);
+  /// Согласовано с [CarEngagementPolicy.newsIntervalSteady].
+  static const Duration _minInterval = Duration(hours: 8);
   static const int _maxStoredShown = 80;
   static const String actionTypeDetailMore = 'news_detail_more';
   static const String actionLabelDetailMore = 'Подробнее';

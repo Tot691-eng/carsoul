@@ -53,12 +53,25 @@ class ProactiveChatDelivery {
         actionLabel2: msg.actionLabel2,
         actionType2: msg.actionType2,
         actionUrl2: msg.actionUrl2,
+        actionLabel3: msg.actionLabel3,
+        actionType3: msg.actionType3,
+        actionUrl3: msg.actionUrl3,
+        topic: msg.topic,
+        feedType: msg.feedType,
+        priority: msg.priority,
+        expiresAt: msg.ttl == null ? null : DateTime.now().add(msg.ttl!),
+        source: msg.source,
+        eventKey: msg.eventKey,
+        deepLink: msg.deepLink,
       ),
       speak: speak,
     );
   }
 
   void clear() => _queue.clear();
+
+  /// Минимальный зазор даже между срочными — иначе «пачка» с одним timestamp.
+  static const Duration _urgentGap = Duration(seconds: 2);
 
   void _drain() {
     if (_pausedUntil != null && DateTime.now().isBefore(_pausedUntil!)) {
@@ -73,15 +86,18 @@ class ProactiveChatDelivery {
         while (_queue.isNotEmpty) {
           while (_queue.isNotEmpty && isUrgent(_queue.first.message.emotion)) {
             final item = _queue.removeAt(0);
-            onDeliver(item.message, speak: item.speak);
+            onDeliver(_withNow(item.message), speak: item.speak);
             if (item.speak && onSpeak != null) {
               await onSpeak!(_ttsClean(item.message.text));
+            }
+            if (_queue.isNotEmpty && isUrgent(_queue.first.message.emotion)) {
+              await Future.delayed(_urgentGap);
             }
           }
           if (_queue.isEmpty) break;
 
           final item = _queue.removeAt(0);
-          onDeliver(item.message, speak: item.speak);
+          onDeliver(_withNow(item.message), speak: item.speak);
           if (item.speak && onSpeak != null) {
             await onSpeak!(_ttsClean(item.message.text));
           }
@@ -90,6 +106,8 @@ class ProactiveChatDelivery {
               !isUrgent(_queue.first.message.emotion) &&
               !isUrgent(item.message.emotion)) {
             await Future.delayed(casualGap);
+          } else if (_queue.isNotEmpty) {
+            await Future.delayed(_urgentGap);
           }
         }
       } finally {
@@ -98,6 +116,8 @@ class ProactiveChatDelivery {
       }
     });
   }
+
+  static ChatMessage _withNow(ChatMessage m) => m.copyWith(timestamp: DateTime.now());
 
   static String _ttsClean(String text) {
     return text

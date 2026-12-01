@@ -17,6 +17,29 @@ class DriveCamera {
     return 17.0;
   }
 
+  /// Тот же закон без ступенек: зум плавно уходит назад с ростом скорости,
+  /// а не щёлкает на границах 8/25/50 км/ч.
+  static double zoomForKmhSmooth(double kmh) {
+    const pts = <(double, double)>[
+      (0, 18.8),
+      (8, 18.5),
+      (25, 18.0),
+      (50, 17.5),
+      (90, 17.0),
+      (130, 16.6),
+    ];
+    final v = kmh.isFinite ? kmh : 0.0;
+    if (v <= pts.first.$1) return pts.first.$2;
+    for (var i = 1; i < pts.length; i++) {
+      if (v <= pts[i].$1) {
+        final a = pts[i - 1];
+        final b = pts[i];
+        return a.$2 + (b.$2 - a.$2) * (v - a.$1) / (b.$1 - a.$1);
+      }
+    }
+    return pts.last.$2;
+  }
+
   /// Доля высоты экрана снизу, где должна оказаться стрелка при follow.
   /// ~0.26 — ниже центра: зритель «за спиной», маршрут уходит вверх кадра.
   static const double arrowFromBottomFraction = 0.26;

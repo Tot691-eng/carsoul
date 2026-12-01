@@ -401,7 +401,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool _mapCameraDetached = false;
   /// После жеста на маршруте — снова heading-up (как в Я.Навигаторе).
   Timer? _navFollowResumeTimer;
-  static const Duration _kNavFollowResumeAfter = Duration(milliseconds: 800);
+  static const Duration _kNavFollowResumeAfter = Duration(milliseconds: 350);
   final TextEditingController _mapComposerController = TextEditingController();
   final FocusNode _mapComposerFocus = FocusNode();
   /// «Маршрут отсюда»: ждём точку/адрес назначения.
@@ -3343,6 +3343,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (_navRouteActive && phone != null) {
       _navMotion.onPhoneGps(phone);
       _maybeJoinFixedOriginRoute();
+      if (_navRouteConfirmed) _maybeAutoReroute();
       // Дальше — кадры motion: слой ведения и камера (экран не перестраиваем).
       return;
     }
@@ -3591,7 +3592,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     RouteTrafficColors.resetProgress();
     // Стрелка едет по той же сглаженной линии, что нарисована на карте:
     // остаток ленты начинается ровно в её позе, без хвоста и забегания.
-    final ribbon = RouteRibbon.forPlan(sel);
+    final ribbon = RouteRibbon.forPlan(sel, softBlends: false);
     _navRibbonCache = ribbon;
     _navRibbonPlan = sel;
     final session = ActiveRouteSession.instance;
@@ -4157,11 +4158,20 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       return;
     }
     if (!_navRouteConfirmed || _autoRerouteBusy) {
-      if (!_navMotion.offRoute) _offRouteSince = null;
+      if (!_navMotion.offRoute) {
+        if (_offRouteSince != null) {
+          _offRouteSince = null;
+          _reengageNavFollow(forceSnap: true);
+        }
+      }
       return;
     }
     if (!_navMotion.offRoute) {
-      _offRouteSince = null;
+      if (_offRouteSince != null) {
+        _offRouteSince = null;
+        // Вернулись на линию — сразу настреливаем камеру на стрелку.
+        _reengageNavFollow(forceSnap: true);
+      }
       return;
     }
     if (_navMotion.gpsStale) return;
@@ -4183,18 +4193,23 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (task == null || !task.hasDestination) return;
     _autoRerouteBusy = true;
     _lastAutoRerouteAt = DateTime.now();
+    // TTS не блокирует fetchRoute — иначе карта «висит» на съезде.
+    unawaited(_speakNav(
+      '${widget.car.nickname}: выехали с маршрута, перестраиваю путь.',
+    ));
     try {
-      await _speakNav(
-        '${widget.car.nickname}: выехали с маршрута, перестраиваю путь.',
-      );
       await _ensurePhoneOriginForRouting();
+      // Уже вернулись на линию — новый маршрут не нужен.
+      if (!_navMotion.offRoute) return;
       final origin = _resolveRouteOrigin();
       if (origin == null) {
-        await _speakNav(
+        unawaited(_speakNav(
           '${widget.car.nickname}: нет GPS — оставляю прежний маршрут.',
-        );
+        ));
         return;
       }
+      final keepProgress =
+          _navMotion.hasPose ? _navMotion.progressMeters : null;
       final response = await _routing().fetchRoute(
         origin: origin,
         destination: RouteLatLon(
@@ -4204,6 +4219,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         alternatives: true,
       );
       if (!mounted) return;
+      // За время запроса снова на маршруте или сменили цель.
+      if (!_navMotion.offRoute) return;
       final current = _navTask;
       if (current == null ||
           current.destinationLat != task.destinationLat ||
@@ -4211,9 +4228,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         return;
       }
       if (response.routes.isEmpty) {
-        await _speakNav(
+        unawaited(_speakNav(
           '${widget.car.nickname}: сервер не вернул маршрут — едем по прежнему.',
-        );
+        ));
         return;
       }
       final ready = current.copyWith(
@@ -4236,31 +4253,37 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         _navRouteArmedAt = null;
         _offRouteSince = null;
         _navDialogExpanded = true;
+        _navCameraDetached = false;
+        _mapCameraDetached = false;
         _invalidateYandexMapObjectsCache();
       });
       RouteTrafficColors.resetProgress();
-      _syncNavMotionFromTask();
-      await _persistNavTask(ready);
+      _syncNavMotionFromTask(
+        resumeProgressM:
+            keepProgress != null && keepProgress > 1 ? keepProgress : null,
+      );
+      _reengageNavFollow(forceSnap: true);
+      unawaited(_persistNavTask(ready));
       final selected = ready.selectedRoute;
       if (selected != null) {
-        await _speakNav(
+        unawaited(_speakNav(
           NavigationVoice.routeBuiltSpeech(
             carName: widget.car.nickname,
             selected: selected,
             alternatives: ready.routes,
             destinationLabel: ready.destinationLabel ?? ready.title,
           ),
-        );
+        ));
       }
     } on RoutingException catch (e) {
       if (e.code == 'CANCELLED') return;
-      await _speakNav(
+      unawaited(_speakNav(
         '${widget.car.nickname}: не удалось перестроить — едем по прежнему маршруту.',
-      );
+      ));
     } catch (_) {
-      await _speakNav(
+      unawaited(_speakNav(
         '${widget.car.nickname}: не удалось перестроить — едем по прежнему маршруту.',
-      );
+      ));
     } finally {
       _autoRerouteBusy = false;
     }
@@ -5122,14 +5145,21 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       await _speakNav('Хорошо, $carName.');
       return;
     }
-    if (intent.kind == VoiceIntentKind.action &&
-        intent.action != null &&
-        (intent.reason == 'pending_music_vague_filled' ||
-            intent.reason == 'pending_music_or_info_music' ||
-            intent.reason == 'pending_places_vague_filled')) {
-      _mapComposerController.clear();
-      await _handleVoiceAction(intent.action!);
-      return;
+    // Музыка и навигация с резолвера — сразу, иначе «включи…» теряется на карте.
+    if (intent.kind == VoiceIntentKind.action && intent.action != null) {
+      final a = intent.action!;
+      final musicOrNav = a.isMusic ||
+          a.kind == VoiceActionKind.navigationAsk ||
+          a.kind == VoiceActionKind.navigationCancel ||
+          a.kind == VoiceActionKind.navigationAlt ||
+          a.kind == VoiceActionKind.navigationRemaining ||
+          a.kind == VoiceActionKind.searchResultsDismiss ||
+          intent.reason == 'pending_places_vague_filled';
+      if (musicOrNav) {
+        _mapComposerController.clear();
+        await _handleVoiceAction(a);
+        return;
+      }
     }
     var action = VoiceActionRouter.resolve(raw);
     // Адрес / маршрут / АЗС / разговор — никогда не follow-up музыки.
@@ -5872,8 +5902,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _mapVoiceListening = false);
       return;
     }
-    // Не тянем «липкий» музыкальный / pending follow-up в поиск адреса на карте.
-    NowPlayingMediaService.instance.clearVoiceQuery();
+    // Не сбрасываем music follow-up при открытии мика — только при маршруте.
     VoiceDialogContext.instance.clear();
     var submitted = false;
     Future<void> submitOnce() async {
@@ -5911,9 +5940,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     setState(() => _mapVoiceListening = true);
     await _mapSpeech.listen(
       localeId: 'ru_RU',
-      listenFor: const Duration(seconds: 25),
-      pauseFor: const Duration(seconds: 5),
-      listenOptions: SpeechListenOptions(partialResults: true),
+      listenFor: const Duration(seconds: 35),
+      // 5 с — мик гас до фразы; как на хабе даём паузу на речь.
+      pauseFor: const Duration(seconds: 20),
+      listenOptions: SpeechListenOptions(
+        partialResults: true,
+        cancelOnError: false,
+        listenMode: ListenMode.dictation,
+      ),
       onResult: (r) {
         final t = r.recognizedWords.trim();
         if (t.isEmpty) return;

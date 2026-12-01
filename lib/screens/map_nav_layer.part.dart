@@ -27,7 +27,8 @@ extension _MapScreenNavLayer on _MapScreenState {
       _navRibbonPlan = sel;
       return cached;
     }
-    final ribbon = RouteRibbon.forPlan(sel);
+    // Без soft-blend: lerp зелёный↔оранжевый давал «коричневую» грязь на ленте.
+    final ribbon = RouteRibbon.forPlan(sel, softBlends: false);
     final geomChanged =
         cached == null || (ribbon.length - (cached.length)).abs() > 2.0;
     _navRibbonCache = ribbon;

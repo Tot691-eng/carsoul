@@ -596,7 +596,7 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     var m = motion.hasPose ? motion.progressMeters : 0.0;
     // Pin всегда: хвост съедается; хорда через поле режется maxPinChordMeters.
     final pin = fix == null ? null : (lat: fix.lat, lon: fix.lon);
-    final ribbonPreview = RouteRibbon.forPlan(plan);
+    final ribbonPreview = RouteRibbon.forPlan(plan, softBlends: false);
     if (pin != null && !ribbonPreview.isEmpty) {
       final pinM = ribbonPreview.projectNear(pin, aroundM: m);
       if (pinM != null && pinM > m) m = pinM;
@@ -612,7 +612,7 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
         final applyPin = _pendingRibbonPin;
         _pendingRibbonM = null;
         _pendingRibbonPin = null;
-        final ribbon = RouteRibbon.forPlan(plan);
+        final ribbon = RouteRibbon.forPlan(plan, softBlends: false);
         if (!identical(ribbon, _ribbonDrawn)) {
           // Та же геометрия/подпись — не чистим слой (без белой вспышки).
           if (_ribbonDrawn != null &&

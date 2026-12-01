@@ -738,8 +738,12 @@ class NavigationMotion extends ChangeNotifier {
         distM: bestDist,
       );
     }
+    // После съезда проще вернуться на линию: курс GPS часто шумит.
+    final rejoinOk = _offRoute
+        ? (bestAligned || bestDist < 36)
+        : (bestAligned || bestDist < 20);
     return (
-      ok: bestAligned || bestDist < 20,
+      ok: rejoinOk,
       progressM: bestProgress.clamp(0.0, _routeLen),
       bearingDeg: bestBearing,
       distM: bestDist,
