@@ -365,15 +365,24 @@ extension _MapScreenNavLayer on _MapScreenState {
         bool finished,
       ) {
         final byUser = reason == ym.CameraUpdateReason.gestures;
-        // Жест снимает ведение сразу, а не когда карта остановится.
-        if (byUser) _markMapCameraDetachedByUser();
+        // MapKit часто помечает наш moveCamera как gestures — иначе
+        // follow срывается и кнопка «к стрелке» мигает/пропадает.
+        final fakeGesture = byUser &&
+            _mapPointers == 0 &&
+            (_yxCamBusy ||
+                _yxCamPreparing ||
+                _navCam.engaged ||
+                _navCam.blending);
+        if (byUser && !fakeGesture) _markMapCameraDetachedByUser();
         if (!finished) return;
         _lastMapCenter = latlng.LatLng(
           position.target.latitude,
           position.target.longitude,
         );
         // Кадры ведения не сохраняем: это десятки записей в секунду.
-        if (byUser || !_navCam.engaged) _scheduleSaveMapState();
+        if ((byUser && !fakeGesture) || !_navCam.engaged) {
+          _scheduleSaveMapState();
+        }
       },
       mapObjects: [staticLayer, ...dyn],
     );

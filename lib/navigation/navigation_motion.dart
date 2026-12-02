@@ -315,7 +315,7 @@ class NavigationMotion extends ChangeNotifier {
   }
 
   /// Типичная задержка фикса телефона (приём + фильтр), с.
-  static const double _fixLatencyS = 0.15;
+  static const double _fixLatencyS = 0.28;
   static const double _metersPerDeg = 111320.0;
 
   /// Свободная поза вне ленты; дальний «телепорт» не принимаем.
@@ -431,23 +431,23 @@ class NavigationMotion extends ChangeNotifier {
       }
       _predM = math.min(_predM + _predV * dt, _routeLen);
       final err = _predM - _displayM;
-      if (err > 40) {
+      if (err > 22) {
         // Сильное отставание (поворот / GPS) — сразу к прогнозу, без «хвоста».
         _displayM = _predM;
         _dispSpeed = _predV;
         changed = true;
       } else {
         // Быстрее подтягиваем визуал к прогнозу — лента и стрелка вместе.
-        var want = _predV + err / 0.28;
-        final cap = _predV * 2.4 + 10;
+        var want = _predV + err / 0.18;
+        final cap = _predV * 2.6 + 12;
         if (want > cap) want = cap;
         if (want < 0) want = 0;
         if (_predV < 0.3 && err.abs() < 0.3) want = 0;
-        final aMax = (10.0 + err.abs() * 2.5) * dt;
+        final aMax = (12.0 + err.abs() * 3.0) * dt;
         _dispSpeed += (want - _dispSpeed).clamp(-aMax * 1.8, aMax);
         if (want == 0 && _dispSpeed < 0.03) _dispSpeed = 0;
         if (_dispSpeed > 0 || err > 0.05) {
-          final catchUp = err > 0 ? err * (1 - math.exp(-dt / 0.18)) : 0.0;
+          final catchUp = err > 0 ? err * (1 - math.exp(-dt / 0.12)) : 0.0;
           final next = math.min(
             _displayM + math.max(_dispSpeed * dt, catchUp),
             _routeLen,
@@ -657,21 +657,22 @@ class NavigationMotion extends ChangeNotifier {
     double? courseDeg,
     double? accuracyM,
   }) {
-    final maxSnap = (accuracyM != null && accuracyM > 25)
-        ? 70.0
-        : 45.0;
+    // Жёсткий snap — обычный городской GPS; soft — «на доме рядом с улицей».
+    final maxSnap = (accuracyM != null && accuracyM > 25) ? 100.0 : 70.0;
+    final softSnap = (accuracyM != null && accuracyM > 25) ? 170.0 : 130.0;
 
     // Ищем вперёд от текущего прогресса (−30 м), не скачем назад по параллели.
     final searchFromM = (_displayM - 30).clamp(0.0, _routeLen);
     // Сначала окно рядом с позой: петля/параллельный участок дальше по
     // маршруту не должен «перетянуть» стрелку вперёд.
     final ahead = math.max(_predM, _displayM) +
-        math.max(150.0, _speedMps * 10 + 80);
+        math.max(180.0, _speedMps * 12 + 100);
     final near = _matchRange(
       lat: lat,
       lon: lon,
       courseDeg: courseDeg,
       maxSnap: maxSnap,
+      softSnap: softSnap,
       fromM: searchFromM,
       toM: ahead,
     );
@@ -681,6 +682,7 @@ class NavigationMotion extends ChangeNotifier {
       lon: lon,
       courseDeg: courseDeg,
       maxSnap: maxSnap,
+      softSnap: softSnap,
       fromM: searchFromM,
       toM: _routeLen,
     );
@@ -692,6 +694,7 @@ class NavigationMotion extends ChangeNotifier {
     required double lon,
     required double? courseDeg,
     required double maxSnap,
+    required double softSnap,
     required double fromM,
     required double toM,
   }) {
@@ -708,16 +711,16 @@ class NavigationMotion extends ChangeNotifier {
       final b = _route[i + 1];
       final hit = _project(lat, lon, a.lat, a.lon, b.lat, b.lon);
       // Заведомо далёкий сегмент — без тригонометрии курса.
-      if (hit.distM > maxSnap + 18 && hit.distM >= bestDist) continue;
+      if (hit.distM > softSnap + 20 && hit.distM >= bestDist) continue;
       final routeBr = DriveCamera.bearingDeg(a.lat, a.lon, b.lat, b.lon);
       var aligned = true;
       if (courseDeg != null) {
         final d = _bearingDelta(courseDeg, routeBr).abs();
-        aligned = d <= 75;
-        // Против шерсти / соседняя полоса с обратным курсом — сильно штрафуем.
-        if (d > 120) continue;
+        aligned = d <= 85;
+        // Обратный курс на соседней полосе — штраф, но не выкидываем ближние.
+        if (d > 150 && hit.distM > 35) continue;
       }
-      final penalty = aligned ? 0.0 : 18.0;
+      final penalty = aligned ? 0.0 : 12.0;
       final score = hit.distM + penalty;
       // Не уезжаем назад больше чем на 25 м по ленте.
       final progress = _cum[i] + hit.t * (_cum[i + 1] - _cum[i]);
@@ -730,7 +733,7 @@ class NavigationMotion extends ChangeNotifier {
       }
     }
 
-    if (bestDist > maxSnap) {
+    if (!bestDist.isFinite) {
       return (
         ok: false,
         progressM: _displayM,
@@ -738,12 +741,30 @@ class NavigationMotion extends ChangeNotifier {
         distM: bestDist,
       );
     }
+    // Дальше soft-коридора — действительно съехали (не «дом у улицы»).
+    if (bestDist > softSnap) {
+      return (
+        ok: false,
+        progressM: bestProgress.clamp(0.0, _routeLen),
+        bearingDeg: bestBearing,
+        distM: bestDist,
+      );
+    }
+    // В soft-зоне держим стрелку на асфальте, даже если GPS ушёл во двор.
+    if (bestDist > maxSnap) {
+      return (
+        ok: true,
+        progressM: bestProgress.clamp(0.0, _routeLen),
+        bearingDeg: bestBearing,
+        distM: bestDist,
+      );
+    }
     // После съезда проще вернуться на линию: курс GPS часто шумит.
     final rejoinOk = _offRoute
-        ? (bestAligned || bestDist < 36)
-        : (bestAligned || bestDist < 20);
+        ? (bestAligned || bestDist < 48)
+        : (bestAligned || bestDist < 28);
     return (
-      ok: rejoinOk,
+      ok: rejoinOk || bestDist <= maxSnap,
       progressM: bestProgress.clamp(0.0, _routeLen),
       bearingDeg: bestBearing,
       distM: bestDist,

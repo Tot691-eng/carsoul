@@ -8759,14 +8759,20 @@ class _MainScreenState extends State<MainScreen>
     });
   }
 
-  Future<void> _stopHubVoice() async {
+  Future<void> _stopHubVoice({bool silent = false}) async {
     final wasHub = _hubVoiceLoop;
     _voiceGate.stop();
     _hubVoiceContinueToken = _voiceGate.generation;
     VoiceTrace.session = _voiceGate.generation;
     if (wasHub) {
-      VoiceTrace.event('voice_session_stopped', reason: 'user');
-      VoiceTrace.event('mic_stop_requested', reason: 'user');
+      VoiceTrace.event(
+        'voice_session_stopped',
+        reason: silent ? 'map_nav' : 'user',
+      );
+      VoiceTrace.event(
+        'mic_stop_requested',
+        reason: silent ? 'map_nav' : 'user',
+      );
     }
     _carSpeech.releaseEngineLock();
     _hubVoiceLoop = false;
@@ -8787,13 +8793,17 @@ class _MainScreenState extends State<MainScreen>
       _cancelAllSpeechListening(),
     ]).timeout(const Duration(seconds: 4), onTimeout: () => const []);
     if (wasHub) {
-      VoiceTrace.event('mic_stopped', reason: 'user', result: 'ok');
+      VoiceTrace.event(
+        'mic_stopped',
+        reason: silent ? 'map_nav' : 'user',
+        result: 'ok',
+      );
     }
     CarVoiceWave.instance.idle();
     _proactiveDelivery.resume();
     if (mounted) {
       setState(() {});
-      if (wasHub) {
+      if (wasHub && !silent) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Голосовой диалог выключен'),
@@ -9731,6 +9741,10 @@ class _MainScreenState extends State<MainScreen>
   }
 
   void _goToMainSection(int index) {
+    // На карте мик хаба блокирует STT композера и музыку по голосу.
+    if (index == 1 && _hubVoiceLoop) {
+      unawaited(_stopHubVoice(silent: true));
+    }
     setState(() {
       _currentIndex = index;
       _chatOpen = false;

@@ -1976,6 +1976,10 @@ extension _MainScreenChatHandlers on _MainScreenState {
       }
       return navReply;
     }
+    // Мик хаба держит STT — на карте команды и «включи музыку» молчат.
+    if (_hubVoiceLoop) {
+      unawaited(_stopHubVoice(silent: true));
+    }
     // Навигация сбрасывает «липкие» зоны: рассказ, музыку, pending-уточнения.
     if (_car.id > 0) {
       await CarMemoryService.setAwaiting(navPrefs, _car.id, '');

@@ -360,6 +360,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
   List<GeocodeResult> _geocodeCandidates = const [];
   bool _geocodeBusy = false;
+  /// initialRouteQuery уже разобран — chrome не должен гонять геокодер второй раз.
+  bool _initialRouteQueryHandled = false;
   /// Задел: сегменты пробок пока не рисуем.
   // ignore: unused_field
   TrafficOverlayModel _trafficOverlay = TrafficOverlayModel.empty;
@@ -407,7 +409,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool _mapCameraDetached = false;
   /// После жеста на маршруте — снова heading-up (как в Я.Навигаторе).
   Timer? _navFollowResumeTimer;
-  static const Duration _kNavFollowResumeAfter = Duration(milliseconds: 800);
+  static const Duration _kNavFollowResumeAfter = Duration(milliseconds: 450);
   final TextEditingController _mapComposerController = TextEditingController();
   final FocusNode _mapComposerFocus = FocusNode();
   /// «Маршрут отсюда»: ждём точку/адрес назначения.
@@ -598,11 +600,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     return const Icon(Icons.directions_car, color: Colors.red, size: 32);
   }
 
+  /// Короткая подпись в UI (маркер / чип). Для матчинга — [_placeMatchKey].
   String _normalizePlaceName(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return trimmed;
     return trimmed.length <= 10 ? trimmed : trimmed.substring(0, 10);
   }
+
+  /// Полное имя места для поиска («путь дом каскад» не режем до 10 символов).
+  static String _placeMatchKey(String raw) =>
+      raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
 
   String _carPanelTitle() {
     final name = widget.car.getDisplayName().trim();
@@ -899,7 +906,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _loadSavedPlaces();
     unawaited(_loadParkCase());
     _restoreMapState();
     _loadCarAvatarPath().then((_) async {
@@ -939,18 +945,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         _searchNearby(q, q).then((_) => widget.onSearchStoDone?.call());
       });
     }
-    final routeQ = widget.initialRouteQuery?.trim();
-    if (routeQ != null && routeQ.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final dest = _extractRouteDestination(routeQ);
-        unawaited(
-          _handleMapRouteQuery(dest.isNotEmpty ? dest : routeQ).then((_) {
-            widget.onSearchStoDone?.call();
-          }),
-        );
-      });
-    }
 
     PhoneRouteRecorder.instance.addListener(_onPhoneRouteRecorderUpdate);
     PhoneRouteRecorder.instance.liveFix.addListener(_onRecorderLiveFix);
@@ -958,8 +952,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     VehiclePositionSettings.instance.addListener(_onPositionSettingsChanged);
     _navMotion.addListener(_onNavMotionTick);
     _markerMorph.addListener(_onMarkerMorphTick);
-    unawaited(_loadNavigationChrome());
-    unawaited(_loadDestinationHistory());
+    // Сначала места/история, потом chrome и initialRoute — иначе «домой»
+    // уходит в геокодер при пустом _savedPlaces.
+    unawaited(_bootstrapNavPlacesAndRoute());
     unawaited(_initNavSpeech());
     unawaited(_initNowPlaying());
     MusicPlayerUi.instance.addListener(_onMusicPlayerUiChanged);
@@ -1256,11 +1251,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _navFollowResumeTimer?.cancel();
     _navFollowResumeTimer = null;
     if (!mounted || !_navRouteActive || !_navRouteConfirmed) return;
+    if (_mapPointers > 0) {
+      // Палец ещё на карте — отложим, иначе сразу снова сорвёмся.
+      _scheduleNavFollowResume();
+      return;
+    }
     final fix = _navMotion.displayFix;
     final last = _navCam.lastPose;
     var far = forceSnap;
     if (!far && fix != null && last != null) {
-      far = RouteRibbon.haversineM(last.lat, last.lon, fix.lat, fix.lon) > 180;
+      far = RouteRibbon.haversineM(last.lat, last.lon, fix.lat, fix.lon) > 120;
     }
     setState(() {
       _navCameraDetached = false;
@@ -1274,6 +1274,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _yxCamSent = null;
       _yxCamPending = null;
       _yxCamPreparing = false;
+      _yxCamBusy = false;
     }
     _pumpNav();
   }
@@ -2432,6 +2433,24 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     setState(() => _savedPlaces = places);
   }
 
+  /// Места → история → chrome → «поехали домой» из чата (без гонки с пустым списком).
+  Future<void> _bootstrapNavPlacesAndRoute() async {
+    await Future.wait([
+      _loadSavedPlaces(),
+      _loadDestinationHistory(),
+    ]);
+    if (!mounted) return;
+    await _loadNavigationChrome();
+    if (!mounted) return;
+    final routeQ = widget.initialRouteQuery?.trim();
+    if (routeQ == null || routeQ.isEmpty) return;
+    if (_initialRouteQueryHandled) return;
+    _initialRouteQueryHandled = true;
+    final dest = _extractRouteDestination(routeQ);
+    await _handleMapRouteQuery(dest.isNotEmpty ? dest : routeQ);
+    widget.onSearchStoDone?.call();
+  }
+
   Future<void> _loadParkCase() async {
     final prefs = await SharedPreferences.getInstance();
     final c = await CarParkCaseService.loadPending(prefs, widget.car.id);
@@ -3463,8 +3482,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         resumeProgressM: restoredSession ? session.progressMeters : null,
       );
     }
-    // Чат положил waiting(text) без координат — запускаем геокодер.
-    if (task != null &&
+    // Чат положил waiting(text) без координат — резолвим ярлык/геокодер.
+    // Если есть initialRouteQuery, его разберёт _bootstrapNavPlacesAndRoute.
+    final hasInitialRoute =
+        (widget.initialRouteQuery?.trim().isNotEmpty ?? false);
+    if (!_initialRouteQueryHandled &&
+        !hasInitialRoute &&
+        task != null &&
         task.phase == NavigationTaskPhase.waiting &&
         !task.hasDestination &&
         task.title.trim().isNotEmpty) {
@@ -3694,15 +3718,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _pumpNav();
   }
 
-  /// «К машине» в композере — только при активном маршруте, если камера ушла с ведения.
+  /// «К машине» в композере — при активном маршруте, если камера не на стрелке.
   bool _shouldShowReturnToCarFab(bool show3d) {
     if (!_navRouteActive) return false;
     if (_telemetryPanelVisible || _listExpanded || _carsPickerExpanded) {
       return false;
     }
     if (show3d && !_follow3d) return true;
-    if (_navCameraDetached) return true;
-    if (!show3d && _mapCameraDetached) return true;
+    if (_navCameraDetached || _mapCameraDetached) return true;
+    // Follow ещё не зацепился (или сорвался без detach-флага) — кнопка видна.
+    if (_navRouteConfirmed && _navMotion.hasPose && !_navCam.engaged) {
+      return true;
+    }
     return false;
   }
 
@@ -5464,11 +5491,28 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         break;
       case VoiceActionKind.musicOpen:
         if (!mounted) return;
+        // Уже есть сессия плеера — жми play, не только «открой приложение».
+        final openSnap = media.snapshot;
+        if (openSnap.playing || openSnap.hasTrack) {
+          if (!openSnap.playing) await media.play();
+          setState(() {
+            _nowPlaying = media.snapshot;
+            _showMusicUi();
+          });
+          await _speakNav('$name: включаю музыку.');
+          unawaited(_syncMediaPollInterval());
+          return;
+        }
         final openReply = await MusicVoiceActions.openMusic(
           carName: name,
           context: context,
         );
         await _speakNav(openReply);
+        setState(() {
+          _nowPlaying = media.snapshot;
+          _showMusicUi();
+        });
+        unawaited(_syncMediaPollInterval());
         break;
       default:
         break;
@@ -5560,8 +5604,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         caseSensitive: false,
       ),
       // «едем домой» / «поехали домой» — без отдельного «до ».
+      // `\b` в Dart ломает кириллицу — конец токена через пробел/пунктуацию.
       RegExp(
-        r'^(поехали|едем|веди|давай|погнали)\s+(домой|на\s+работу|до\s+мой|к\s+дому)\b',
+        r'^(поехали|едем|веди|давай|погнали)\s+(домой|на\s+работу|до\s+мой|к\s+дому)(?:\s|$|[.,!?…])',
         caseSensitive: false,
       ),
       RegExp(r'^(поехали|едем|веди)\s+(до|к|на)\s+', caseSensitive: false),
@@ -5570,7 +5615,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     ];
     // Специальный захват группы для «едем домой».
     final homeLike = RegExp(
-      r'^(поехали|едем|веди|давай|погнали)\s+(домой|на\s+работу)\b',
+      r'^(поехали|едем|веди|давай|погнали)\s+(домой|на\s+работу)(?:\s|$|[.,!?…])',
       caseSensitive: false,
     ).firstMatch(t);
     if (homeLike != null) {
@@ -5623,8 +5668,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         if (p.iconId == SavedPlaceIcons.home) return p;
       }
       for (final p in _savedPlaces) {
-        final n = _normalizePlaceName(p.name).toLowerCase();
-        if (n == 'дом' || n == 'домой' || n.startsWith('домой ') || n.contains(' дом')) {
+        final n = _placeMatchKey(p.name);
+        if (n == 'дом' ||
+            n == 'домой' ||
+            n.startsWith('домой ') ||
+            n.startsWith('дом ') ||
+            n.endsWith(' дом') ||
+            n.contains(' дом ') ||
+            n.contains('домой')) {
           return p;
         }
       }
@@ -5634,7 +5685,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         if (p.iconId == SavedPlaceIcons.work) return p;
       }
       for (final p in _savedPlaces) {
-        final n = _normalizePlaceName(p.name).toLowerCase();
+        final n = _placeMatchKey(p.name);
         if (n.contains('работ') || n.contains('офис')) return p;
       }
     }
@@ -5723,8 +5774,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
 
     final matches = _savedPlaces.where((p) {
-      final name = _normalizePlaceName(p.name).toLowerCase();
-      final ql = q.toLowerCase();
+      final name = _placeMatchKey(p.name);
+      final ql = _placeMatchKey(q);
       return name == ql ||
           name.contains(ql) ||
           ql.contains(name) ||
@@ -5950,8 +6001,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
     }
     SavedPlace? place;
+    final want = _placeMatchKey(name);
     for (final p in _savedPlaces) {
-      if (_normalizePlaceName(p.name) == name) {
+      final key = _placeMatchKey(p.name);
+      if (key == want ||
+          _normalizePlaceName(p.name) == name ||
+          key.contains(want) ||
+          want.contains(key)) {
         place = p;
         break;
       }

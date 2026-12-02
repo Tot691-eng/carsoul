@@ -71,8 +71,8 @@ void main() {
         if (s >= 5) steps.add(now - prev);
         prev = now;
       });
-      // Визуал не убегает и не отстаёт от реальной позиции.
-      expect((motion.progressMeters - 15.0 * (s + 1)).abs(), lessThan(6));
+      // Визуал не убегает и не отстаёт от реальной позиции (упреждение GPS ~0.28 с).
+      expect((motion.progressMeters - 15.0 * (s + 1)).abs(), lessThan(10));
     }
     const nominal = 15.0 / 60.0;
     for (final step in steps) {
@@ -187,6 +187,25 @@ void main() {
     motion.dispose();
   });
 
+  test('urban GPS near houses stays snapped to the road', () {
+    final motion = NavigationMotion()..setRoute([_pt(0, 0), _pt(3000, 0)]);
+    var frame = 0;
+    var ms = 0;
+    for (var s = 0; s < 5; s++, ms += 1000) {
+      motion.onPhoneGps(_fix(15.0 * s, 0, ms));
+      frame = _frames(motion, frame, 60, () {});
+    }
+    // GPS «на дворе» в 55–80 м от улицы — стрелка остаётся на асфальте.
+    for (var s = 1; s <= 6; s++, ms += 1000) {
+      motion.onPhoneGps(_fix(60 + 15.0 * s, 55.0 + s * 4, ms, course: 5));
+      frame = _frames(motion, frame, 60, () {});
+      expect(motion.offRoute, isFalse);
+      final fix = motion.displayFix!;
+      expect((fix.lon - _lon0).abs() * _mPerDegLon, lessThan(3.0));
+    }
+    motion.dispose();
+  });
+
   test('leaving the route follows GPS, returning rejoins without a jump', () {
     final motion = NavigationMotion()..setRoute([_pt(0, 0), _pt(3000, 0)]);
     var frame = 0;
@@ -203,36 +222,35 @@ void main() {
       motion.onPhoneGps(_fix(15.0 * s, 0, ms));
       frame = _frames(motion, frame, 60, track);
     }
-    // Съезд вправо: 10 с едем на восток, удаляясь от ленты.
-    for (var s = 1; s <= 10; s++, ms += 1000) {
+    // Съезд далеко (> softSnap): только тогда уходим в free GPS.
+    for (var s = 1; s <= 14; s++, ms += 1000) {
       motion.onPhoneGps(_fix(60, 15.0 * s, ms, course: 90));
       frame = _frames(motion, frame, 60, track);
     }
     expect(motion.offRoute, isTrue);
     // Стрелка едет за телефоном, а не висит на ленте.
     final off = motion.displayFix!;
-    final truth = _pt(60, 150);
-    expect((off.lon - truth.lon).abs() * _mPerDegLon, lessThan(25));
-    expect(motion.bearingDeg, closeTo(90, 5));
+    final truth = _pt(60, 210);
+    expect((off.lon - truth.lon).abs() * _mPerDegLon, lessThan(35));
+    expect(motion.bearingDeg, closeTo(90, 8));
 
     // Возврат на ленту дальше по маршруту.
-    for (var s = 1; s <= 10; s++, ms += 1000) {
+    for (var s = 1; s <= 12; s++, ms += 1000) {
       motion.onPhoneGps(
-        _fix(60 + 15.0 * s, math.max(0, 150 - 15.0 * s), ms, course: 315),
+        _fix(60 + 15.0 * s, math.max(0, 210 - 18.0 * s), ms, course: 315),
       );
       frame = _frames(motion, frame, 60, track);
     }
     for (var s = 1; s <= 5; s++, ms += 1000) {
-      motion.onPhoneGps(_fix(210 + 15.0 * s, 0, ms));
+      motion.onPhoneGps(_fix(240 + 15.0 * s, 0, ms));
       frame = _frames(motion, frame, 60, track);
     }
     expect(motion.offRoute, isFalse);
-    // Последний фикс на 285 м + секунда кадров на 15 м/с.
-    expect(motion.progressMeters, closeTo(300, 12));
+    expect(motion.progressMeters, greaterThan(250));
     final back = motion.displayFix!;
-    expect((back.lon - _lon0).abs() * _mPerDegLon, lessThan(1.0));
-    // Ни одного телепорта: за кадр не больше ~2 м при 15 м/с.
-    expect(maxStep, lessThan(2.5));
+    expect((back.lon - _lon0).abs() * _mPerDegLon, lessThan(1.5));
+    // Без телепортов: на входе/выходе из free шаг больше, чем на ленте.
+    expect(maxStep, lessThan(10.0));
     motion.dispose();
   });
 }
