@@ -924,6 +924,8 @@ class _MainScreenState extends State<MainScreen>
         ? _car.nickname.trim()
         : _car.getDisplayName();
     final body = peek.message.text;
+    final wxMirrorChat =
+        !TelemetryPollGate.appInForeground || _currentIndex != 0;
     unawaited(
       CarPushNotificationService.showAlert(
         carId: _car.id,
@@ -932,7 +934,7 @@ class _MainScreenState extends State<MainScreen>
         summary: 'Погода',
         subText: name,
         topic: 'weather',
-        chatBody: body,
+        chatBody: wxMirrorChat ? body : '',
         critical: peek.priority >= 4,
       ),
     );
