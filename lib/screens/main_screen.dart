@@ -118,6 +118,7 @@ import '../utils/feature_flags.dart';
 import '../utils/distance_format.dart';
 import '../utils/chat_thread_context.dart';
 import '../utils/chat_intent.dart';
+import '../utils/voice_text.dart';
 import '../utils/chat_emotion_tags.dart';
 import '../utils/money_parse.dart';
 import 'tracker_benefits_screen.dart';
@@ -1652,16 +1653,28 @@ class _MainScreenState extends State<MainScreen>
       );
       if (!mounted) return;
       setState(() => _hubInsights = ins);
-      // Юбилей / сезон / итог недели — через очередь, без пачки с одним timestamp.
-      for (final (line, topic, type) in [
-        ((ins.eventText ?? '').trim(), FeedTopic.history, FeedType.memory),
-        ((ins.weeklyText ?? '').trim(), FeedTopic.trips, FeedType.information),
+      // Юбилей / сезон / итог недели — через очередь + policy (не в quiet/tour).
+      for (final (line, topic, type, kind) in [
+        (
+          (ins.eventText ?? '').trim(),
+          FeedTopic.history,
+          FeedType.memory,
+          CasualEngagementKind.contentDigest,
+        ),
+        (
+          (ins.weeklyText ?? '').trim(),
+          FeedTopic.trips,
+          FeedType.information,
+          CasualEngagementKind.contentDigest,
+        ),
       ]) {
         if (line.isEmpty) continue;
+        if (!CarEngagementPolicy.canSend(prefs, _car.id, kind)) continue;
         final dup = _messages.any(
           (m) => !m.isUserMessage && m.text.trim() == line,
         );
         if (dup) continue;
+        await CarEngagementPolicy.markSent(prefs, _car.id, kind);
         _proactiveDelivery.enqueueMessage(
           ChatMessage.ai(
             line,
@@ -2518,14 +2531,15 @@ class _MainScreenState extends State<MainScreen>
       longitude: lon,
     );
     if (msg == null || !mounted) return;
-    await _pushEngagementMessage(
+    // Геозона — свой слот: не жжём daily-fact («факт дня»).
+    _proactiveDelivery.enqueueEngagement(
       msg.tagged(
         topic: FeedTopic.care,
         feedType: FeedType.dailyCare,
         source: 'places',
         ttl: const Duration(hours: 3),
       ),
-      speakAloud: true,
+      speak: true,
     );
   }
 
@@ -2832,13 +2846,7 @@ class _MainScreenState extends State<MainScreen>
         await onDelivered?.call();
       }
 
-      // За один заход — максимум одно сообщение (остальное через 5+ мин).
-      await pushOne(
-        () => CarChatDigestService.maybeDailyCarMessage(car: _car, prefs: prefs),
-        CasualEngagementKind.contentDigest,
-        onDelivered: () => CarChatDigestService.markDailyDelivered(prefs, _car.id),
-      );
-      if (!CarEngagementPolicy.canSendCasualGap(prefs, _car.id)) return;
+      // Новости/поездки раньше digest — dedicated не зависит от casual gap.
       await pushOne(
         () => CarAutoNewsService.maybeBuildNewsMessage(car: _car, prefs: prefs),
         CasualEngagementKind.contentNews,
@@ -2851,7 +2859,6 @@ class _MainScreenState extends State<MainScreen>
         ),
         CasualEngagementKind.contentTravel,
       );
-      if (!CarEngagementPolicy.canSendCasualGap(prefs, _car.id)) return;
       await pushOne(
         () => CarTravelIdeasService.maybeBuildFortnightTripNudge(
           car: _car,
@@ -2860,6 +2867,11 @@ class _MainScreenState extends State<MainScreen>
         CasualEngagementKind.contentTravel,
         onDelivered: () =>
             CarTravelIdeasService.markFortnightNudgeDelivered(prefs, _car.id),
+      );
+      await pushOne(
+        () => CarChatDigestService.maybeDailyCarMessage(car: _car, prefs: prefs),
+        CasualEngagementKind.contentDigest,
+        onDelivered: () => CarChatDigestService.markDailyDelivered(prefs, _car.id),
       );
       if (!CarEngagementPolicy.canSendCasualGap(prefs, _car.id)) return;
       await pushOne(
@@ -8218,6 +8230,10 @@ class _MainScreenState extends State<MainScreen>
           });
         }
       },
+      onVoiceOpenCommand: (raw) async {
+        if (!mounted) return null;
+        return _handleVoiceOpenScreen(raw);
+      },
     );
   }
 
@@ -8596,7 +8612,8 @@ class _MainScreenState extends State<MainScreen>
       },
       localeId: 'ru_RU',
       listenFor: const Duration(seconds: 40),
-      pauseFor: const Duration(milliseconds: 1600),
+      // Как на карте: иначе диктовка обрывается на полуслове.
+      pauseFor: const Duration(seconds: 12),
       listenOptions: SpeechListenOptions(
         partialResults: true,
         cancelOnError: true,
@@ -8819,15 +8836,32 @@ class _MainScreenState extends State<MainScreen>
       final prompt = intent.clarificationPrompt?.trim().isNotEmpty == true
           ? intent.clarificationPrompt!.trim()
           : 'Уточни, пожалуйста, $name.';
-      if (mounted && _hubVoiceLoop) {
-        unawaited(_speakResponse(prompt));
+      // Всегда показать подсказку (не только в voice loop) — иначе typed
+      // «включи что-нибудь» оставляет silent pending.
+      if (mounted) {
+        if (_hubVoiceLoop) {
+          unawaited(_speakResponse(prompt));
+        }
+        if (!_chatOpen) _openChatFromHub();
+        setState(() {
+          _messages.add(
+            ChatMessage.ai(prompt, emotion: ChatMessageEmotion.care),
+          );
+        });
+        _scrollToBottom();
+        _schedulePersistChat();
       }
       return true;
     }
     if (intent.kind == VoiceIntentKind.cancelledClarification) {
       final reply = 'Хорошо, $name.';
-      if (mounted && _hubVoiceLoop) {
-        unawaited(_speakResponse(reply));
+      if (mounted) {
+        if (_hubVoiceLoop) {
+          unawaited(_speakResponse(reply));
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(reply)),
+        );
       }
       return true;
     }
@@ -8849,6 +8883,10 @@ class _MainScreenState extends State<MainScreen>
   }
 
   Future<bool> _tryHandleHubMusicCommand(String text) async {
+    // Составная фраза («музыка и заправка») — в ChatMessageRouter.plan, не сюда.
+    if (VoiceText.isMixed(text, carName: _car.getDisplayName())) {
+      return false;
+    }
     // Сначала диалоговые уточнения (не уводить «что-нибудь» в musicOpen).
     if (await _tryHandleHubVoiceDialog(text)) return true;
 

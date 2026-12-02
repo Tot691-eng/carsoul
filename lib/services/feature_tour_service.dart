@@ -15,7 +15,7 @@ class FeatureTourService {
         description:
             'На главном экране машина со своим настроением. Настроение меняет её выражение и то, как она с вами говорит.',
         highlight:
-            'CarSoul — цифровая личность этого автомобиля, а не набор кнопок.',
+            'CarSoul — окно в мир твоего автомобиля, а не набор кнопок.',
       ),
       FeatureTourStep(
         id: 'wave',
@@ -80,7 +80,11 @@ class FeatureTourService {
     ];
   }
 
+  static const _firstOfferMsPrefix = 'feature_tour_first_offer_ms_';
+  static const _softTimeout = Duration(days: 3);
+
   /// Показывать обучение этому пользователю (новый аккаунт на том же телефоне — снова да).
+  /// Soft-timeout: через 3 дня без завершения тур не блокирует routine/casual.
   static Future<bool> shouldShow({int? userId}) async {
     final prefs = await SharedPreferences.getInstance();
     if (userId == null || userId <= 0) {
@@ -90,6 +94,16 @@ class FeatureTourService {
     final doneUid = prefs.getInt(AppConstants.featureTourCompletedUserIdKey);
     if (doneUid == userId) return false;
     // Не наследуем «пройдено» от другого аккаунта на этом устройстве.
+    final key = '$_firstOfferMsPrefix$userId';
+    final firstMs = prefs.getInt(key);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (firstMs == null || firstMs <= 0) {
+      await prefs.setInt(key, nowMs);
+      return true;
+    }
+    if (nowMs - firstMs >= _softTimeout.inMilliseconds) {
+      return false;
+    }
     return true;
   }
 

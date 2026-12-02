@@ -28,15 +28,21 @@ extension _MapScreenNavLayer on _MapScreenState {
       return cached;
     }
     final ribbon = RouteRibbon.forPlan(sel);
+    final prevSig = cached?.signature;
     final geomChanged =
         cached == null || (ribbon.length - (cached.length)).abs() > 2.0;
+    final sameGeomKey = prevSig != null &&
+        ribbon.signature.startsWith(nextSig) &&
+        prevSig.startsWith(nextSig);
     _navRibbonCache = ribbon;
     _navRibbonPlan = sel;
     // Геометрия сменилась мимо sync: motion обязан ехать по этой же линии.
-    // Только цвета пробок — ленту не пересобираем в motion (без белых дыр).
+    // Resume метров — только при том же geomKey (не чужой коридор).
     if (geomChanged &&
         (ribbon.length - _navMotion.routeLengthMeters).abs() > 0.5) {
-      final keep = _navMotion.hasPose ? _navMotion.progressMeters : null;
+      final keep = sameGeomKey && _navMotion.hasPose
+          ? _navMotion.progressMeters
+          : null;
       scheduleMicrotask(() {
         if (mounted) {
           _syncNavMotionFromTask(
@@ -594,8 +600,17 @@ extension _MapScreenNavLayer on _MapScreenState {
   /// Вход в ведение: узнаём, где камера сейчас, и подлетаем к стрелке.
   void _engageYandexFollow(ym.YandexMapController c) {
     _yxCamPreparing = true;
+    // Если getCameraPosition завис — не оставляем follow «мёртвым».
+    Timer? prepareTimeout;
+    prepareTimeout = Timer(const Duration(milliseconds: 900), () {
+      if (!_yxCamPreparing || !mounted) return;
+      _yxCamPreparing = false;
+      _navCam.engageNow();
+      _requestNavFrame();
+    });
     c.getCameraPosition().then<void>(
       (cam) {
+        prepareTimeout?.cancel();
         if (!mounted || !_yandexNavFollowActive) return;
         final fix = _navMotion.displayFix;
         // Далеко от текущей камеры (после фона / телепорта) — сразу snap
@@ -630,9 +645,11 @@ extension _MapScreenNavLayer on _MapScreenState {
         );
       },
       onError: (Object _) {
+        prepareTimeout?.cancel();
         if (mounted) _navCam.engageNow();
       },
     ).whenComplete(() {
+      prepareTimeout?.cancel();
       _yxCamPreparing = false;
       _yxCamManualWas = _manualCameraPose;
       _yxCalibAt = null;

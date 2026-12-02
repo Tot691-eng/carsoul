@@ -936,6 +936,10 @@ class ChatIntent {
     final t = norm(text);
     if (t.isEmpty) return false;
     if (isRemoteCommand(text)) return false;
+    // Музыка / артист после «найди» — не POI.
+    if (_containsAny(t, ['музык', 'песн', 'трек', 'альбом', 'плейлист'])) {
+      return false;
+    }
     final asksNearby = _containsAny(t, [
       'ближайш',
       'рядом',
@@ -959,6 +963,15 @@ class ChatIntent {
       return false;
     }
     if (nearbyPoiKind(text) != null) return true;
+    // Нужен явный «ближайший/рядом» или известный POI-бренд —
+    // голое «найди X» без этого ловит артистов («найди Rammstein»).
+    final hasNearbyCue = _containsAny(t, [
+      'ближайш',
+      'рядом',
+      'поблизости',
+      'недалеко',
+    ]);
+    if (!hasNearbyCue) return false;
     // Короткое имя после очистки префиксов.
     var q = t;
     for (final p in [
@@ -993,21 +1006,51 @@ class ChatIntent {
   }
 
   /// Нужен полный /ai/command с actions и всеми вкладками.
+  /// Голые «добавь/отметь» без расходного контекста — не сюда
+  /// («добавь Metallica», «отметь на карте»).
   static bool needsFullAiCommand(String text) {
     if (isPlanOrReminder(text)) return false;
     if (isEconomyEntryRequest(text)) return true;
     final l = norm(text);
-    if (l.contains('запиши') ||
+    final write = l.contains('запиши') ||
         l.contains('добавь') ||
         l.contains('внеси') ||
-        l.contains('отметь')) {
-      return true;
+        l.contains('отметь');
+    if (!write) {
+      if (RegExp(r'\d').hasMatch(l) &&
+          (l.contains('руб') ||
+              l.contains('₽') ||
+              l.contains('литр') ||
+              l.contains(' заправ'))) {
+        return true;
+      }
+      return false;
     }
-    if (RegExp(r'\d').hasMatch(l) &&
-        (l.contains('руб') ||
-            l.contains('₽') ||
-            l.contains('литр') ||
-            l.contains(' заправ'))) {
+    // Музыка / карта / плейлист — не расход.
+    if (_containsAny(text, [
+      'плейлист',
+      'музык',
+      'песн',
+      'трек',
+      'альбом',
+      'на карте',
+      'на карту',
+      'маршрут',
+      'точку',
+      'метку',
+    ])) {
+      return false;
+    }
+    // Нужен расходный/сервисный контекст или сумма.
+    if (isFuelEntryContext(text) ||
+        economyCategoryFromText(text) != null ||
+        isServiceMaintenanceEntry(text) ||
+        l.contains('расход') ||
+        l.contains('трату') ||
+        l.contains('траты') ||
+        l.contains('трата') ||
+        (RegExp(r'\d').hasMatch(l) &&
+            (l.contains('руб') || l.contains('₽') || l.contains('литр')))) {
       return true;
     }
     return false;

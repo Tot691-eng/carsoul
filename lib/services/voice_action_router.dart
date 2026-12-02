@@ -142,6 +142,20 @@ class VoiceActionRouter {
         musicQuery: q,
       );
     }
+    // В активном music-контексте голые transport/volume работают.
+    final ft = ChatIntent.norm(text);
+    if (ft == 'пауза') {
+      return VoiceAction(VoiceActionKind.musicPause, raw: text);
+    }
+    if (ft == 'дальше' || ft == 'следующая') {
+      return VoiceAction(VoiceActionKind.musicNext, raw: text);
+    }
+    if (ft == 'громче' || ft == 'погромче') {
+      return VoiceAction(VoiceActionKind.musicLouder, raw: text);
+    }
+    if (ft == 'тише' || ft == 'потише') {
+      return VoiceAction(VoiceActionKind.musicQuieter, raw: text);
+    }
     return null;
   }
 
@@ -174,14 +188,20 @@ class VoiceActionRouter {
         _has(t, ['песн', 'трек', 'музык', 'композ'])) {
       return VoiceAction(VoiceActionKind.musicPrevious, raw: raw);
     }
-    if (_has(t, ['погромче', 'громче', 'прибавь звук'])) {
+    // «погромче/потише» — однозначные; голые «громче/тише/дальше» — через follow-up.
+    if (_has(t, ['погромче', 'прибавь звук', 'сделай погромче'])) {
       return VoiceAction(VoiceActionKind.musicLouder, raw: raw);
     }
-    if (_has(t, ['потише', 'тише', 'убавь звук'])) {
+    if (_has(t, ['потише', 'убавь звук', 'сделай потише'])) {
+      return VoiceAction(VoiceActionKind.musicQuieter, raw: raw);
+    }
+    if (_has(t, ['громче']) && _has(t, ['музык', 'песн', 'трек', 'звук'])) {
+      return VoiceAction(VoiceActionKind.musicLouder, raw: raw);
+    }
+    if (_has(t, ['тише']) && _has(t, ['музык', 'песн', 'трек', 'звук'])) {
       return VoiceAction(VoiceActionKind.musicQuieter, raw: raw);
     }
     if (_has(t, [
-      'пауза',
       'поставь на паузу',
       'останови музык',
       'выключи музык',
@@ -195,8 +215,13 @@ class VoiceActionRouter {
     if (_has(t, ['переключи песн', 'другую песн', 'следующую песн'])) {
       return VoiceAction(VoiceActionKind.musicNext, raw: raw);
     }
-    if (t == 'пауза' || t == 'дальше' || t == 'следующая') {
-      if (t == 'пауза') return VoiceAction(VoiceActionKind.musicPause, raw: raw);
+    // «пауза» однозначно; «дальше/следующая» — только с music stem
+    // (иначе во время навигации листают трек).
+    if (t == 'пауза') {
+      return VoiceAction(VoiceActionKind.musicPause, raw: raw);
+    }
+    if ((t == 'дальше' || t == 'следующая') &&
+        _has(t, ['музык', 'песн', 'трек'])) {
       return VoiceAction(VoiceActionKind.musicNext, raw: raw);
     }
 

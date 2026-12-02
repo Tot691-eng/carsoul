@@ -279,19 +279,18 @@ class CarEngagementPolicy {
       await markContentSent(prefs, carId);
       return;
     }
-    await markCasualGap(prefs, carId);
-    // Утро/вечер НЕ сжигают daily-fact — иначе после «доброе утро» машина молчит сутки.
-    if (isRoutine(kind)) return;
-    if (!_isDedicatedContent(kind)) {
-      await markDailyFact(prefs, carId);
-    }
-    final ymd = _ymd(DateTime.now());
+    // Новости/поездки — свой интервал; не жгут casual gap для hints/digest.
     if (_isDedicatedContent(kind)) {
+      final ymd = _ymd(DateTime.now());
       final key = _dedicatedContentKey(carId, kind, ymd);
       final n = prefs.getInt(key) ?? 0;
       await prefs.setInt(key, n + 1);
       return;
     }
+    await markCasualGap(prefs, carId);
+    // Утро/вечер НЕ сжигают daily-fact — иначе после «доброе утро» машина молчит сутки.
+    if (isRoutine(kind)) return;
+    await markDailyFact(prefs, carId);
     await markContentSent(prefs, carId);
   }
 

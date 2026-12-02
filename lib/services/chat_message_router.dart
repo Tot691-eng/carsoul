@@ -270,7 +270,13 @@ class ChatMessageRouter {
           primaryRoute: whole,
           composite: false,
         );
-    if (raw.isEmpty || _wholeTextRoutes.contains(whole)) return single();
+    if (raw.isEmpty) return single();
+    // Расход/запись целиком — только если в фразе нет второго дела
+    // («включи музыку и запиши заправку» → music + expense).
+    if (_wholeTextRoutes.contains(whole) &&
+        !VoiceText.isMixed(raw, carName: ctx.carName)) {
+      return single();
+    }
 
     final parts = VoiceText.splitClauses(raw, carName: ctx.carName);
     if (parts.length <= 1) {
@@ -425,22 +431,32 @@ class ChatMessageRouter {
       return ChatMessageRoute.serviceIntervalUpdate;
     }
 
-    // Навигация / АЗС / СТО раньше музыки (иначе «маршрут до…» уходит в Яндекс Музыку).
-    if (NavigationVoice.looksLikeRouteRequest(text) ||
+    final isNavAsk = NavigationVoice.looksLikeRouteRequest(text) ||
         NavigationVoice.cancels(text) ||
-        NavigationVoice.asksRemaining(text)) {
-      return ChatMessageRoute.navigationAsk;
+        NavigationVoice.asksRemaining(text);
+
+    // Экраны раньше remote: «открой экономику» ≠ команда машине.
+    // Но «покажи на карте улицу …» — навигация, не вкладка карты.
+    final openCmd = CarsoulCommandRegistry.matchOpenOrAction(text);
+    if (openCmd != null && !isNavAsk) {
+      return ChatMessageRoute.openScreen;
     }
 
-    // Команда машине раньше музыки: «включи прогрев», «запусти двигатель» — не трек.
-    if (isDriveCommand(text)) {
+    // Команда машине раньше bare-place: «прогрей салон до 20» ≠ дом 20.
+    // Рассказ/отказ («не надо глушить», «сосед заблокировал») — не remote.
+    if (!VoiceText.isStoryOrRefusal(text) &&
+        (isDriveCommand(text) || ChatIntent.isRemoteCommand(text))) {
       return ChatMessageRoute.localRemoteCommand;
     }
 
-    // Экраны раньше small-talk: «где дешевле заправиться» не должно стать чатом.
-    final openCmd = CarsoulCommandRegistry.matchOpenOrAction(text);
-    if (openCmd != null) {
-      return ChatMessageRoute.openScreen;
+    // Погода раньше bare-place: «на улице 5 градусов» ≠ улица.
+    if (!VoiceText.isStoryOrRefusal(text) && ChatIntent.isWeatherQuery(text)) {
+      return ChatMessageRoute.localWeather;
+    }
+
+    // Навигация / АЗС / СТО раньше музыки.
+    if (isNavAsk) {
+      return ChatMessageRoute.navigationAsk;
     }
 
     // Отчёты раньше записи: «сколько потратил» ≠ «запиши расход».
@@ -512,11 +528,6 @@ class ChatMessageRouter {
     final live = !VoiceText.isStoryOrRefusal(text);
     if (live && ChatIntent.isRemoteCommand(text)) {
       return ChatMessageRoute.localRemoteCommand;
-    }
-
-    // «Вчера заводил машину на морозе» — рассказ, прогноз тут не нужен.
-    if (live && ChatIntent.isWeatherQuery(text)) {
-      return ChatMessageRoute.localWeather;
     }
 
     // «Найди колодки» — запчасть, а не место на карте.

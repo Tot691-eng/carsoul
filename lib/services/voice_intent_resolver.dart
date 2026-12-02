@@ -1,6 +1,7 @@
 import '../navigation/navigation_voice.dart';
 import '../services/carsoul_command_registry.dart';
 import '../services/music_voice_query.dart';
+import '../services/service_interval_voice.dart';
 import '../services/voice_action_router.dart';
 import '../services/voice_dialog_context.dart';
 import '../utils/chat_intent.dart';
@@ -85,9 +86,10 @@ class VoiceIntentResolver {
 
   static bool _looksLikeCancel(String t) {
     if (t.isEmpty) return false;
+    if (ServiceIntervalVoice.isCancel(t)) return true;
     return RegExp(
       '^(отмена|отмени|не надо|не нужно|передумал|забудь|хватит|стоп|отстань|'
-      'ладно не надо|ничего)${_tokEnd.pattern}',
+      'ладно не надо|ничего|нет)${_tokEnd.pattern}',
     ).hasMatch(t);
   }
 
@@ -111,10 +113,15 @@ class VoiceIntentResolver {
         CarsoulCommandRegistry.isTripStop(raw)) {
       return true;
     }
+    if (ServiceIntervalVoice.looksLike(raw) &&
+        ServiceIntervalVoice.parse(raw) != null) {
+      return true;
+    }
     if (ChatIntent.isEconomyEntryRequest(raw) ||
         ChatIntent.needsFullAiCommand(raw) ||
         ChatIntent.isRemoteCommand(raw) ||
-        ChatIntent.isExpenseReportQuery(raw)) {
+        ChatIntent.isExpenseReportQuery(raw) ||
+        ChatIntent.isWeatherQuery(raw)) {
       return true;
     }
     if (NavigationVoice.looksLikeRouteRequest(raw) ||
@@ -329,19 +336,11 @@ class VoiceIntentResolver {
         case VoicePendingKind.musicVague:
           final chatNotMusic = MusicVoiceParse.looksLikeChatNotMusic(raw) ||
               ChatIntent.isWeatherQuery(raw);
+          // Только явный разбор / follow-up — без artist-fallback на любое короткое.
           final q = chatNotMusic
               ? null
               : (MusicVoiceParse.parsePlayQuery(raw) ??
-                  MusicVoiceParse.parseFollowUp(raw) ??
-                  (t.length <= 48 &&
-                          !_isVagueMusicOn(t) &&
-                          !MusicVoiceParse.looksLikeGeneralConversation(raw)
-                      ? MusicVoiceQuery(
-                          kind: MusicQueryKind.artist,
-                          query: t,
-                          artist: t,
-                        )
-                      : null));
+                  MusicVoiceParse.parseFollowUp(raw));
           if (q != null && q.query.trim().isNotEmpty) {
             ctx.clear();
             return VoiceIntentResult(
@@ -354,6 +353,40 @@ class VoiceIntentResolver {
               ),
               reason: 'pending_music_vague_filled',
             );
+          }
+          // Короткое имя артиста без глагола — ок; служебные слова — нет.
+          if (!chatNotMusic &&
+              t.length <= 48 &&
+              !_isVagueMusicOn(t) &&
+              !MusicVoiceParse.looksLikeGeneralConversation(raw) &&
+              !_has(t, [
+                'штраф',
+                'кафе',
+                'заправ',
+                'масл',
+                'сервис',
+                'погод',
+                'градус',
+              ])) {
+            final looksLikeName = RegExp(r'^[a-zа-я0-9][a-zа-я0-9\s.\-]{0,46}$')
+                .hasMatch(t);
+            if (looksLikeName && t.split(' ').length <= 4) {
+              ctx.clear();
+              return VoiceIntentResult(
+                kind: VoiceIntentKind.action,
+                confidence: VoiceConfidence.medium,
+                action: VoiceAction(
+                  VoiceActionKind.musicPlayQuery,
+                  raw: raw,
+                  musicQuery: MusicVoiceQuery(
+                    kind: MusicQueryKind.artist,
+                    query: t,
+                    artist: t,
+                  ),
+                ),
+                reason: 'pending_music_vague_filled',
+              );
+            }
           }
           if (_isVagueMusicOn(t)) {
             return VoiceIntentResult(
@@ -391,6 +424,31 @@ class VoiceIntentResolver {
               reason: 'pending_music_or_info_info:$seed',
             );
           }
+          // Повтор seed / короткое имя сущности → музыка (не бесконечный re-ask).
+          final seedPlain = ChatIntent.norm(pending.seed);
+          final seedEntity = seedPlain
+              .replaceFirst(
+                RegExp(r'^(найди|найти|поищи|покажи)\s+'),
+                '',
+              )
+              .trim();
+          if (t.length < 40 &&
+              seedEntity.isNotEmpty &&
+              (t == seedEntity ||
+                  seedEntity.contains(t) ||
+                  t.contains(seedEntity))) {
+            ctx.clear();
+            return VoiceIntentResult(
+              kind: VoiceIntentKind.action,
+              confidence: VoiceConfidence.medium,
+              action: VoiceAction(
+                VoiceActionKind.musicPlayQuery,
+                raw: raw,
+                musicQuery: _queryFromSeed(seedEntity),
+              ),
+              reason: 'pending_music_or_info_music',
+            );
+          }
           if (t.length < 40 && !_has(t, ['навигац', 'маршрут', 'построй'])) {
             return VoiceIntentResult(
               kind: VoiceIntentKind.needsClarification,
@@ -403,6 +461,12 @@ class VoiceIntentResolver {
           break;
 
         case VoicePendingKind.placesVague:
+          // Музыка / play — не название места.
+          if (MusicVoiceParse.hasPlayImperativePublic(raw) ||
+              VoiceActionRouter.resolve(raw).isMusic) {
+            ctx.clear();
+            break;
+          }
           if (ChatIntent.isNearbyPoiQuery(raw) ||
               NavigationVoice.looksLikeRouteRequest(raw)) {
             ctx.clear();
@@ -419,7 +483,7 @@ class VoiceIntentResolver {
           }
           if (t.length <= 40 &&
               !MusicVoiceParse.looksLikeGeneralConversation(t) &&
-              !_has(t, ['музык', 'песн'])) {
+              !_has(t, ['музык', 'песн', 'трек', 'альбом'])) {
             ctx.clear();
             return VoiceIntentResult(
               kind: VoiceIntentKind.action,

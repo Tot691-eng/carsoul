@@ -37,6 +37,8 @@ import '../navigation/route_from_pending_store.dart';
 import '../navigation/route_plan.dart';
 import '../navigation/route_ribbon.dart';
 import '../services/carsoul_command_registry.dart';
+import '../services/voice_screen_launcher.dart';
+import '../utils/chat_intent.dart';
 import '../navigation/route_traffic_colors.dart';
 import '../navigation/traffic_overlay_model.dart';
 import '../navigation/vehicle_position.dart';
@@ -198,6 +200,9 @@ class MapScreen extends StatefulWidget {
   /// Вкладка карты на экране. В фоне слой «я» Яндекса выключается, запись поездки не трогается.
   final bool active;
 
+  /// Голос «открой экономику» и т.п. — вкладки/экраны с главной.
+  final Future<String?> Function(String raw)? onVoiceOpenCommand;
+
   const MapScreen({
     super.key,
     required this.car,
@@ -207,6 +212,7 @@ class MapScreen extends StatefulWidget {
     this.initialRouteQuery,
     this.onSearchStoDone,
     this.focusParkCase = false,
+    this.onVoiceOpenCommand,
   });
 
   @override
@@ -4084,10 +4090,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             (lat: p.lat, lon: p.lon),
         ],
       );
-      final sameGeom = keepRoutes.isNotEmpty &&
-          (response.routes.first.distanceM - keepRoutes[keepIndex.clamp(0, keepRoutes.length - 1)].distanceM)
-                  .abs() <
-              120;
+      // Тот же коридор только по fingerprint геометрии, не по Δdistance
+      // (иначе другой путь той же длины тащит старый progress).
+      final prevSel = keepRoutes.isNotEmpty
+          ? keepRoutes[keepIndex.clamp(0, keepRoutes.length - 1)]
+          : null;
+      final sameGeom = prevSel != null &&
+          RouteTrafficColors.fingerprint(response.routes.first) ==
+              RouteTrafficColors.fingerprint(prevSel);
       setState(() {
         _navTask = ready;
         _invalidateYandexMapObjectsCache();
@@ -4199,15 +4209,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         ));
         return;
       }
-      final keepProgress =
-          _navMotion.hasPose ? _navMotion.progressMeters : null;
       final response = await _routing().fetchRoute(
         origin: origin,
         destination: RouteLatLon(
           lat: task.destinationLat!,
           lon: task.destinationLon!,
         ),
-        alternatives: true,
+        alternatives: false,
       );
       if (!mounted) return;
       // За время запроса снова на маршруте или сменили цель.
@@ -4248,11 +4256,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         _mapCameraDetached = false;
         _invalidateYandexMapObjectsCache();
       });
+      // Новый коридор после off-route — не тащить метры со старой линии.
       RouteTrafficColors.resetProgress();
-      _syncNavMotionFromTask(
-        resumeProgressM:
-            keepProgress != null && keepProgress > 1 ? keepProgress : null,
-      );
+      _syncNavMotionFromTask(resumeProgressM: null);
       _reengageNavFollow(forceSnap: true);
       unawaited(_persistNavTask(ready));
       final selected = ready.selectedRoute;
@@ -5213,9 +5219,55 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
       return;
     }
+    // Не геокодить болтовню / погоду / расходы / команды машине.
+    if (_mapComposerIsNonRouteUtterance(raw)) {
+      _mapComposerController.clear();
+      final handoff = widget.onVoiceOpenCommand;
+      if (CarsoulCommandRegistry.matchOpenOrAction(raw) != null &&
+          handoff != null) {
+        final reply = await handoff(raw);
+        if (reply != null && reply.trim().isNotEmpty && mounted) {
+          unawaited(_speakNav(reply));
+        }
+        return;
+      }
+      if (mounted) {
+        unawaited(_speakNav(
+          '${widget.car.nickname}: это лучше сказать на главной — '
+          'здесь я строю маршруты и включаю музыку.',
+        ));
+      }
+      return;
+    }
     final dest = _extractRouteDestination(raw);
     _mapComposerController.clear();
     await _handleMapRouteQuery(dest);
+  }
+
+  /// Фраза для карты, но не адрес/маршрут (не слать в геокодер).
+  bool _mapComposerIsNonRouteUtterance(String raw) {
+    if (NavigationVoice.looksLikeRouteRequest(raw) ||
+        NavigationVoice.cancels(raw) ||
+        NavigationVoice.asksRemaining(raw)) {
+      return false;
+    }
+    if (ChatIntent.isWeatherQuery(raw) ||
+        ChatIntent.isRemoteCommand(raw) ||
+        ChatIntent.isEconomyEntryRequest(raw) ||
+        ChatIntent.needsFullAiCommand(raw) ||
+        ChatIntent.isExpenseReportQuery(raw) ||
+        MusicVoiceParse.looksLikeGeneralConversation(raw) ||
+        CarsoulCommandRegistry.matchOpenOrAction(raw) != null) {
+      return true;
+    }
+    // Короткое приветствие / болтовня без адреса.
+    final t = ChatIntent.norm(raw);
+    if (t.length < 40 &&
+        !NavigationVoice.looksLikeBarePlaceQuery(t) &&
+        RegExp(r'^(привет|здравств|как дела|спасибо|пока|ладно)').hasMatch(t)) {
+      return true;
+    }
+    return false;
   }
 
   Future<void> _handleVoiceAction(VoiceAction action) async {
@@ -5314,11 +5366,33 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         );
         return;
       case VoiceActionKind.sos:
+        await _onSosFabTap();
+        return;
       case VoiceActionKind.openScreen:
-        // Полный SOS / вкладки — на главной (SosClient + MainScreen tabs).
-        await _speakNav(
+        final handoff = widget.onVoiceOpenCommand;
+        if (handoff != null) {
+          final reply = await handoff(action.raw);
+          if (reply != null && reply.trim().isNotEmpty) {
+            unawaited(_speakNav(reply));
+          }
+          return;
+        }
+        final entry = CarsoulCommandRegistry.matchOpenOrAction(action.raw);
+        final appAction = entry?.app;
+        if (appAction != null) {
+          final opened = await VoiceScreenLauncher.run(
+            context,
+            appAction,
+            car: widget.car,
+          );
+          if (opened != null) {
+            unawaited(_speakNav('${widget.car.nickname}: $opened'));
+            return;
+          }
+        }
+        unawaited(_speakNav(
           '${widget.car.nickname}: скажи это на главной — так надёжнее.',
-        );
+        ));
         return;
       case VoiceActionKind.none:
         return;
@@ -5466,7 +5540,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     // Сначала точное место из общего разбора («найди адрес …»).
     final precise = NavigationVoice.destination(raw);
     if (precise != null && precise.destination.trim().isNotEmpty) {
-      return precise.destination.trim();
+      final d = precise.destination.trim();
+      final dl = d.toLowerCase();
+      if (_wantsHomeShortcut(dl)) return 'домой';
+      if (_wantsWorkShortcut(dl)) return 'на работу';
+      return d;
     }
     final patterns = <RegExp>[
       RegExp(
@@ -5504,14 +5582,19 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     return t.trim().isEmpty ? raw.trim() : t.trim();
   }
 
-  static bool _wantsHomeShortcut(String ql) =>
-      ql == 'домой' ||
-      ql == 'дом' ||
-      ql == 'к дому' ||
-      ql == 'до мой' ||
-      ql == 'до дома' ||
-      ql.startsWith('домой ') ||
-      ql.endsWith(' домой');
+  static bool _wantsHomeShortcut(String ql) {
+    final n = ql.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    return n == 'домой' ||
+        n == 'дом' ||
+        n == 'дома' ||
+        n == 'дому' ||
+        n == 'к дому' ||
+        n == 'до мой' ||
+        n == 'до дома' ||
+        n == 'к дома' ||
+        n.startsWith('домой ') ||
+        n.endsWith(' домой');
+  }
 
   static bool _wantsWorkShortcut(String ql) =>
       ql == 'работа' ||
@@ -5582,11 +5665,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         }
       }
     }
+    // Exact / prefix — без широкого contains на коротких фрагментах.
     for (final e in _destinationHistory) {
       final n = e.label.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
-      if (n == ql || n.contains(ql) || (ql.length >= 3 && ql.contains(n))) {
+      if (n == ql || n.startsWith('$ql ') || ql.startsWith('$n ')) {
         return e;
       }
+      if (ql.length >= 6 && n.contains(ql)) return e;
+      if (n.length >= 6 && ql.contains(n)) return e;
     }
     return null;
   }
@@ -5893,8 +5979,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _mapVoiceListening = false);
       return;
     }
-    // Не сбрасываем music follow-up при открытии мика — только при маршруте.
-    VoiceDialogContext.instance.clear();
+    // Не чистить pending (musicOrInfo / placesVague) при открытии мика.
     var submitted = false;
     Future<void> submitOnce() async {
       if (submitted) return;

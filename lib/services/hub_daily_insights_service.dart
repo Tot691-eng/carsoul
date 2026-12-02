@@ -230,12 +230,32 @@ class HubDailyInsightsService {
       daySketch = await _todayTripSketch();
     } catch (_) {}
 
+    // Утро уже сказало про ТО/масло — не дублируем softened forecast / progress.
+    final morningLow = (morning ?? '').toLowerCase();
+    final morningHasService = morningLow.isNotEmpty &&
+        (morningLow.contains('до замены') ||
+            morningLow.contains('масло') ||
+            morningLow.contains('прогноз') ||
+            morningLow.contains('обслужив') ||
+            ((serviceRaw ?? '').isNotEmpty && morning!.contains(serviceRaw!)));
+    final forecastOut = forecast == null || morningHasService
+        ? null
+        : _softenServiceLine(forecast!);
+    String? progressOut = progress;
+    if (morningHasService && (serviceRaw ?? '').isNotEmpty) {
+      final softened = _softenServiceLine(serviceRaw!);
+      if (progressOut == softened ||
+          (progressOut ?? '').toLowerCase().contains('на горизонте обслужив')) {
+        progressOut = null;
+      }
+    }
+
     return HubInsights(
       summaryText: summary,
       docsHint: docsHint,
       eventText: event,
-      progressText: progress,
-      forecastText: forecast == null ? null : _softenServiceLine(forecast!),
+      progressText: progressOut,
+      forecastText: forecastOut,
       weeklyText: weekly,
       morningText: morning,
       careText: care,
