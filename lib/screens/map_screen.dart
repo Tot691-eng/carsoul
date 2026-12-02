@@ -401,7 +401,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool _mapCameraDetached = false;
   /// После жеста на маршруте — снова heading-up (как в Я.Навигаторе).
   Timer? _navFollowResumeTimer;
-  static const Duration _kNavFollowResumeAfter = Duration(milliseconds: 350);
+  static const Duration _kNavFollowResumeAfter = Duration(milliseconds: 800);
   final TextEditingController _mapComposerController = TextEditingController();
   final FocusNode _mapComposerFocus = FocusNode();
   /// «Маршрут отсюда»: ждём точку/адрес назначения.
@@ -3343,7 +3343,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (_navRouteActive && phone != null) {
       _navMotion.onPhoneGps(phone);
       _maybeJoinFixedOriginRoute();
-      if (_navRouteConfirmed) _maybeAutoReroute();
+      // Reroute только из _onNavMotionTick (~4 Гц) — не на каждый GPS-пакет.
       // Дальше — кадры motion: слой ведения и камера (экран не перестраиваем).
       return;
     }
@@ -3592,7 +3592,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     RouteTrafficColors.resetProgress();
     // Стрелка едет по той же сглаженной линии, что нарисована на карте:
     // остаток ленты начинается ровно в её позе, без хвоста и забегания.
-    final ribbon = RouteRibbon.forPlan(sel, softBlends: false);
+    final ribbon = RouteRibbon.forPlan(sel);
     _navRibbonCache = ribbon;
     _navRibbonPlan = sel;
     final session = ActiveRouteSession.instance;
@@ -4158,20 +4158,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       return;
     }
     if (!_navRouteConfirmed || _autoRerouteBusy) {
-      if (!_navMotion.offRoute) {
-        if (_offRouteSince != null) {
-          _offRouteSince = null;
-          _reengageNavFollow(forceSnap: true);
-        }
-      }
+      if (!_navMotion.offRoute) _offRouteSince = null;
       return;
     }
     if (!_navMotion.offRoute) {
-      if (_offRouteSince != null) {
-        _offRouteSince = null;
-        // Вернулись на линию — сразу настреливаем камеру на стрелку.
-        _reengageNavFollow(forceSnap: true);
-      }
+      _offRouteSince = null;
       return;
     }
     if (_navMotion.gpsStale) return;
