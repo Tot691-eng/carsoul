@@ -3227,6 +3227,8 @@ class _MainScreenState extends State<MainScreen>
     final carLabel = _car.nickname.trim().isNotEmpty
         ? _car.nickname.trim()
         : _car.getDisplayName();
+    final svcMirrorChat =
+        !TelemetryPollGate.appInForeground || _currentIndex != 0;
     await CarPushNotificationService.showAlert(
       carId: _car.id,
       title: carLabel,
@@ -3234,7 +3236,7 @@ class _MainScreenState extends State<MainScreen>
       summary: 'Пора менять ${pick.title}',
       subText: carLabel,
       topic: 'service',
-      chatBody: body,
+      chatBody: svcMirrorChat ? body : '',
     );
     await markSentTodayFor(pick.componentId);
   }
