@@ -4300,10 +4300,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     });
     if (_navRouteConfirmed) {
       await _selectNavRoute(index, keepConfirmed: true);
-      await _speakNav(
+      unawaited(_speakNav(
         '${widget.car.nickname}: переключаюсь на '
         '${index == 0 ? 'основной' : 'альтернативный'} маршрут.',
-      );
+      ));
     } else {
       await _onNavRouteChipTap(index);
     }
@@ -4698,10 +4698,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       await _selectNavRoute(index, keepConfirmed: true);
       final selected = _navTask?.selectedRoute;
       if (selected != null) {
-        await _speakNav(
+        unawaited(_speakNav(
           '${widget.car.nickname}: переключаюсь на '
           '${index == 0 ? 'основной' : 'альтернативный'} маршрут.',
-        );
+        ));
       }
       return;
     }
@@ -4763,13 +4763,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _pumpNav();
     final selected = _navTask?.selectedRoute;
     if (selected != null) {
-      await _speakNav(
+      unawaited(_speakNav(
         NavigationVoice.routeChosenSpeech(
           carName: widget.car.nickname,
           selected: selected,
           destinationLabel: _navTask?.destinationLabel ?? _navTask?.title,
         ),
-      );
+      ));
       // Баннер/голос «машина далеко от телефона» убраны: навигация всегда
       // по GPS телефона; трекер — только для истории, без сообщений.
     }
@@ -5275,9 +5275,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       case VoiceActionKind.searchResultsDismiss:
         if (_mapRouteSuggestions.isNotEmpty) {
           _dismissSearchSuggestions();
-          await _speakNav(
+          unawaited(_speakNav(
             '${widget.car.nickname}: список закрыла.',
-          );
+          ));
         }
         return;
       case VoiceActionKind.navigationCancel:
@@ -5285,26 +5285,26 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         if (_mapRouteSuggestions.isNotEmpty &&
             !_navRouteConfirmed) {
           _dismissSearchSuggestions();
-          await _speakNav(
+          unawaited(_speakNav(
             '${widget.car.nickname}: список закрыла.',
-          );
+          ));
           return;
         }
         await _closeNavigationTask();
-        await _speakNav(
+        unawaited(_speakNav(
           NavigationVoice.reply(
             text: action.raw,
             carName: widget.car.nickname,
           ),
-        );
+        ));
         return;
       case VoiceActionKind.navigationRemaining:
-        await _speakNav(
+        unawaited(_speakNav(
           NavigationVoice.reply(
             text: action.raw,
             carName: widget.car.nickname,
           ),
-        );
+        ));
         return;
       case VoiceActionKind.navigationAlt:
         final task = _navTask;
@@ -5316,10 +5316,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             _navDialogExpanded = true;
           });
           await _selectNavRoute(next);
-          await _speakNav(
+          unawaited(_speakNav(
             '${widget.car.nickname}: смотрим вариант ${next + 1}. '
             'Нажми ещё раз, если едем им.',
-          );
+          ));
         }
         return;
       case VoiceActionKind.navigationAsk:
@@ -5787,10 +5787,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         _geocodeCandidates = const [];
         _navDialogExpanded = _mapRouteSuggestions.isEmpty;
       });
-      await _speakNav(
+      unawaited(_speakNav(
         '${widget.car.nickname}: ${_wantsHomeShortcut(q.toLowerCase()) ? "дом не сохранён" : "работа не сохранена"}. '
         'Выбери из списка или долго нажми точку на карте.',
-      );
+      ));
       return;
     }
 
@@ -5835,7 +5835,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               .map((p) => _normalizePlaceName(p.name))
               .toList();
         });
-        await _speakNav(msg);
+        unawaited(_speakNav(msg));
         return;
       }
       // «Ближайший» при нескольких кандидатах — всегда список с км, без auto HQ.
@@ -5881,9 +5881,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           originLon: pendingOrigin?.lon,
         );
       });
-      await _speakNav(
+      unawaited(_speakNav(
         NavigationVoice.pickAddress(widget.car.nickname),
-      );
+      ));
     } on GeocodeException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -5896,7 +5896,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             .map((p) => _normalizePlaceName(p.name))
             .toList();
       });
-      await _speakNav(e.message);
+      unawaited(_speakNav(e.message));
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -9111,6 +9111,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                             _mapCameraDetached = true;
                             if (_navRouteActive) _navCameraDetached = true;
                           });
+                          // Как Yandex: после pan снова follow через таймер.
+                          if (_navRouteActive && _navRouteConfirmed) {
+                            _scheduleNavFollowResume();
+                          }
                         }
                       },
                       onLeave: () => mapSettings.setShow3d(false),

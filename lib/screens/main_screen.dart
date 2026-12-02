@@ -1024,6 +1024,8 @@ class _MainScreenState extends State<MainScreen>
           : 'Идея поездки';
       final topic =
           kind == CasualEngagementKind.contentNews ? 'news' : 'travel';
+      // Уже в чате — chatBody пустой, иначе тап по push дублирует строку.
+      final mirrorChat = !TelemetryPollGate.appInForeground || _currentIndex != 0;
       unawaited(
         CarPushNotificationService.showAlert(
           carId: _car.id,
@@ -1032,7 +1034,7 @@ class _MainScreenState extends State<MainScreen>
           summary: summary,
           subText: name,
           topic: topic,
-          chatBody: text,
+          chatBody: mirrorChat ? text : '',
         ),
       );
     }
