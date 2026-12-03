@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../api_client.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
+import '../utils/telemetry_link.dart';
 
 /// Живая телематика хаба (скорость / напряжение / связь).
+/// Паритет Android HubMetrics: нет подмены null→0; устаревшая точка ≠ «на связи».
 class LiveTelematicsStrip extends StatefulWidget {
   const LiveTelematicsStrip({super.key});
 
@@ -16,16 +20,25 @@ class LiveTelematicsStrip extends StatefulWidget {
 class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
   String _speed = '— км/ч';
   String _volt = '— V';
-  String _state = 'нет связи';
+  String _state = 'нет данных';
   bool _ok = false;
+  Timer? _poll;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _refresh());
+    _poll = Timer.periodic(const Duration(seconds: 30), (_) => _refresh());
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
   }
 
   Future<void> _refresh() async {
+    if (!mounted) return;
     final session = context.read<Session>();
     final rawId = session.selectedCar?['id'];
     final id = rawId is int ? rawId : int.tryParse('$rawId');
@@ -33,6 +46,13 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
     try {
       final loc = await session.api.carLocation(id);
       final sensors = await session.api.carSensors(id);
+      final now = DateTime.now();
+      final pointAt = TelemetryLink.parsePointTime(
+            loc?['timestamp'],
+          ) ??
+          TelemetryLink.parsePointTime(sensors?['timestamp']);
+      final link = TelemetryLink.classify(pointAt, now: now);
+
       final (lat, lon) = ApiClient.parseLatLon(loc);
       final speed = _pickNum(loc, const [
             'speed',
@@ -53,23 +73,37 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
           ]);
       final ign = loc?['ignition'] == true ||
           loc?['ignition_on'] == true ||
-          sensors?['ignition'] == true;
+          sensors?['ignition'] == true ||
+          sensors?['ignition_on'] == true;
+
+      final movement = TelemetryLink.movementLabel(
+        speedKmh: speed,
+        ignitionOn: ign,
+      );
+      final state = TelemetryLink.homeStatus(
+        movement: movement,
+        kind: link,
+        pointAt: pointAt,
+        now: now,
+      );
+
       if (!mounted) return;
       setState(() {
-        _speed = speed == null ? '0 км/ч' : '${speed.round()} км/ч';
-        _volt = volt == null ? '— V' : '${volt.toStringAsFixed(1)} V';
-        if (lat != null && lon != null) {
-          _state = ign ? 'На холостых' : 'Припаркован';
-          _ok = true;
-        } else {
-          _state = 'нет связи';
-          _ok = false;
-        }
+        // Android Hub: speed == null → «—», не «0 км/ч».
+        _speed = speed == null ? '— км/ч' : '${speed.round()} км/ч';
+        _volt = (volt == null || volt <= 0)
+            ? '— V'
+            : '${volt.toStringAsFixed(1)} V';
+        _state = state;
+        // Зелёный только при свежей точке с координатами (не тишина трекера).
+        _ok = link == TelemetryLinkKind.fresh && lat != null && lon != null;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _state = 'нет связи';
+        _speed = '— км/ч';
+        _volt = '— V';
+        _state = 'нет данных';
         _ok = false;
       });
     }
