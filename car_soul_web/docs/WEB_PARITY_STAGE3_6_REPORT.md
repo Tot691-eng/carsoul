@@ -1,7 +1,7 @@
 # WEB_PARITY_STAGE3_6_REPORT
 
 **Дата:** 2026-12-03 (Europe/Moscow)  
-**Статус:** Audit DONE · **3.6.1 DONE** · **3.6.2 DONE** · далее 3.6.3  
+**Статус:** Audit DONE · **3.6.1–3.6.3 DONE** · далее 3.6.4  
 **Аудит:** `WEB_PARITY_STAGE3_6_AUDIT.md` · Roadmap: `WEB_PARITY_MASTER_ROADMAP.md`
 
 ---
@@ -53,3 +53,24 @@ Tow/charge alerts, полный CarTelemetryCache, EngineRun (3.6.3), virtual od
 | `flutter test` | **63/63** |
 | `flutter build web --release` | **OK** |
 | Real tracker | **Не E2E** |
+
+---
+
+## Stage 3.6.3 — EngineRun confirmation (drive sheet)
+
+### Перенесено
+- `engine_run_state.dart` (Android logic as-is)
+- `engine_run_web.dart` — evidence из location/sensors + store
+- Drive sheet: UI title/status по `EngineRunLogic.display`; команда start/stop не переключает UI «вслепую»
+
+### LIMIT
+SMS fallback = BROWSER_LIMIT; chat transition texts не вшиты в sheet.
+
+### Verify
+| Check | Result |
+|-------|--------|
+| `engine_run_parity_test` | passed |
+| `flutter analyze lib test` | **No issues** |
+| `flutter test` | **66/66** |
+| `flutter build web --release` | **OK** |
+| Real tracker engine confirm | **Не E2E** |

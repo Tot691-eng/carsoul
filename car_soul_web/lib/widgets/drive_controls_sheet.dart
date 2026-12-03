@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../api_client.dart';
+import '../services/engine_run_web.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
 
@@ -51,6 +52,7 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
   var engineRunning = false;
   var menuLoaded = false;
   String? statusLine;
+  String engineStatus = 'Сейчас: нет свежих данных о двигателе';
   Set<String> menu = {};
 
   static const _sosRed = Color(0xFFB71C1C);
@@ -58,7 +60,10 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadMenu());
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await _loadMenu();
+      await _refreshEngineDisplay();
+    });
   }
 
   Future<void> _loadMenu() async {
@@ -74,6 +79,33 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
       menu = cmds.map((e) => e.toLowerCase()).toSet();
       menuLoaded = true;
     });
+  }
+
+  Future<void> _refreshEngineDisplay() async {
+    final session = context.read<Session>();
+    final id = session.selectedCarId;
+    if (id == null) return;
+    final loc = await session.api.carLocation(id);
+    final sensors = await session.api.carSensors(id);
+    final supply = _supplyFromCar(session.selectedCar);
+    final display = await EngineRunWeb.refreshDisplay(
+      carId: id,
+      location: loc,
+      sensors: sensors,
+      supplyVoltageV: supply,
+    );
+    if (!mounted) return;
+    setState(() {
+      engineRunning = display.tapStops;
+      engineStatus = display.status;
+    });
+  }
+
+  int _supplyFromCar(Map<String, dynamic>? car) {
+    final v = car?['supply_voltage_v'] ?? car?['supplyVoltageV'];
+    if (v is num && v >= 24) return 24;
+    final p = int.tryParse('$v');
+    return (p != null && p >= 24) ? 24 : 12;
   }
 
   bool get _hasEngine =>
@@ -128,7 +160,23 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
   }
 
   Future<void> _toggleEngine() async {
-    final start = !engineRunning;
+    final session = context.read<Session>();
+    final id = session.selectedCarId;
+    if (id == null) {
+      _toast('Авто не выбрано');
+      return;
+    }
+    final loc = await session.api.carLocation(id);
+    final sensors = await session.api.carSensors(id);
+    final supply = _supplyFromCar(session.selectedCar);
+    // Актуальный display (не устаревший engineRunning из setState).
+    final display = await EngineRunWeb.refreshDisplay(
+      carId: id,
+      location: loc,
+      sensors: sensors,
+      supplyVoltageV: supply,
+    );
+    final start = !display.tapStops;
     final ok = await _send(
       start ? 'start' : 'stop',
       okLabel: start
@@ -136,7 +184,24 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
           : 'Команда остановки отправлена',
     );
     if (!mounted || !ok) return;
-    setState(() => engineRunning = start);
+    await EngineRunWeb.applyCommand(
+      carId: id,
+      start: start,
+      location: loc,
+      sensors: sensors,
+      supplyVoltageV: supply,
+    );
+    final after = await EngineRunWeb.refreshDisplay(
+      carId: id,
+      location: loc,
+      sensors: sensors,
+      supplyVoltageV: supply,
+    );
+    if (!mounted) return;
+    setState(() {
+      engineRunning = after.tapStops;
+      engineStatus = after.status;
+    });
   }
 
   Future<void> _applyWarm() async {
@@ -373,11 +438,7 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
                   title: engineRunning
                       ? 'Заглушить двигатель'
                       : 'Запуск двигателя',
-                  status: sending
-                      ? 'Отправка…'
-                      : (engineRunning
-                          ? 'Двигатель запущен'
-                          : 'Сейчас: заглушен'),
+                  status: sending ? 'Отправка…' : engineStatus,
                   onTap: sending ? null : _toggleEngine,
                 ),
               if (_hasWarmup)
