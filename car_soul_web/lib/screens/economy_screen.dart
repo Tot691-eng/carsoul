@@ -7,7 +7,9 @@ import '../session.dart';
 import '../ui/hub_theme.dart';
 import '../widgets/car_documents_sheet.dart';
 import 'economy_save_sheet.dart';
+import 'parking_screen.dart';
 import 'scan_screen.dart';
+import 'toll_roads_screen.dart';
 
 class EconomyScreen extends StatefulWidget {
   const EconomyScreen({super.key});
@@ -223,6 +225,21 @@ class _EconomyScreenState extends State<EconomyScreen> {
                             child: InkWell(
                               borderRadius: BorderRadius.circular(16),
                               onTap: () => _addExpense(c.id),
+                              onLongPress: () {
+                                if (c.id == 'парковка') {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => const ParkingScreen(),
+                                    ),
+                                  );
+                                } else if (c.id == 'дороги') {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => const TollRoadsScreen(),
+                                    ),
+                                  );
+                                }
+                              },
                               child: Container(
                                 padding: const EdgeInsets.all(12),
                                 decoration: BoxDecoration(

@@ -3,7 +3,10 @@ import 'package:provider/provider.dart';
 
 import '../session.dart';
 import '../ui/hub_theme.dart';
+import '../utils/feature_flags.dart';
+import 'economy_fuel_deals_screen.dart';
 import 'economy_insurance_deals_screen.dart';
+import 'economy_savings_screen.dart';
 
 Future<void> showEconomySaveSheet(BuildContext context) {
   return showModalBottomSheet<void>(
@@ -27,36 +30,49 @@ Future<void> showEconomySaveSheet(BuildContext context) {
         );
       }
 
-      void open(String title, String body) {
-        showDialog<void>(
-          context: context,
-          builder: (d) => AlertDialog(
-            title: Text(title),
-            content: Text(body),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(d),
-                child: const Text('Закрыть'),
-              ),
-            ],
-          ),
-        );
-      }
-
-      void openInsurance() {
+      Map<String, dynamic>? requireCar() {
         final car = context.read<Session>().selectedCar;
         if (car == null) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Сначала выберите автомобиль')),
           );
-          return;
+          return null;
         }
+        return car;
+      }
+
+      void openFuel() {
+        final car = requireCar();
+        if (car == null) return;
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => EconomyFuelDealsScreen(car: car),
+          ),
+        );
+      }
+
+      void openInsurance() {
+        final car = requireCar();
+        if (car == null) return;
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => EconomyInsuranceDealsScreen(car: car),
           ),
         );
       }
+
+      void openSavings() {
+        final car = requireCar();
+        if (car == null) return;
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => EconomySavingsScreen(car: car),
+          ),
+        );
+      }
+
+      final showFuel = FeatureFlags.showEconomyFuelDeals(context);
+      final showSavings = FeatureFlags.showEconomySavings(context);
 
       return SafeArea(
         child: Column(
@@ -76,30 +92,26 @@ Future<void> showEconomySaveSheet(BuildContext context) {
                 ),
               ),
             ),
-            row(
-              Icons.local_gas_station_outlined,
-              'Заправки',
-              'Цены рядом и выгодные предложения',
-              () => open(
+            if (showFuel)
+              row(
+                Icons.local_gas_station_outlined,
                 'Заправки',
-                'Открой Карту и найди АЗС рядом. Сравнение цен подтянем с сервера, как в Android.',
+                'АЗС рядом (до 15 км)',
+                openFuel,
               ),
-            ),
             row(
               Icons.shield_outlined,
               'ОСАГО и страховки',
               'Расчёт и продление полиса',
               openInsurance,
             ),
-            row(
-              Icons.savings_outlined,
-              'Экономия',
-              'Советы по расходу и привычкам',
-              () => open(
+            if (showSavings)
+              row(
+                Icons.savings_outlined,
                 'Экономия',
-                'Смотри расход в Экономике и записывай заправки — Птичка подскажет, где сэкономить.',
+                'Диаграмма расходов и ориентир выгоды',
+                openSavings,
               ),
-            ),
           ],
         ),
       );

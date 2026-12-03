@@ -1,7 +1,7 @@
 # WEB_PARITY_STAGE3_6_REPORT
 
 **Дата:** 2026-12-03 (Europe/Moscow)  
-**Статус:** Audit DONE · **3.6.1–3.6.5c DONE** · далее 3.6.6 economy depth  
+**Статус:** Audit DONE · **3.6.1–3.6.6 DONE** · далее 3.6.7 garage depth  
 **Аудит:** `WEB_PARITY_STAGE3_6_AUDIT.md` · Roadmap: `WEB_PARITY_MASTER_ROADMAP.md`
 
 ---
@@ -157,3 +157,24 @@ Story/GPT acquaintance, contact match, bond counters, full foreign-profile shop 
 | `flutter analyze` / `flutter test` | **No issues** / **81/81** |
 | `flutter build web --release` | **OK** |
 | Live friends / filled Our Path | **Не E2E** |
+
+---
+
+## Stage 3.6.6 — Economy depth
+
+### Перенесено
+- `NearbyPoiService` (Overpass/Nominatim) + `EconomyFuelDealsScreen`
+- `EconomySavingsScreen` (LocalStore pie или тест-диаграмма; flag preview)
+- `ParkingScreen` / `TollRoadsScreen` stubs; long-press на категориях Экономики
+- Save sheet: реальные экраны вместо AlertDialog stubs
+
+### Не в scope
+Оплата парковки/дорога, серверные цены АЗС, native yandexnavi deep links.
+
+### Verify
+| Check | Result |
+|-------|--------|
+| `economy_depth_parity_test` | **4/4** |
+| `flutter analyze` / `flutter test` | **No issues** / **85/85** |
+| `flutter build web --release` | **OK** |
+| Live geolocation + OSM | **Не E2E** (CORS LIMIT возможен) |

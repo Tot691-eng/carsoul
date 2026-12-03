@@ -25,6 +25,14 @@ class FeatureFlags {
   /// «ОСАГО и страховки» — доступны всем.
   static bool showEconomyInsurance(BuildContext context) => true;
 
+  /// «Заправки» рядом — всем (как Android showEconomyFuelDeals).
+  static bool showEconomyFuelDeals(BuildContext context) => true;
+
+  /// «Экономия» (тестовая аналитика) — preview_whitelist.
+  static bool showEconomySavings(BuildContext context) {
+    return showIncompleteFeaturesWatch(context);
+  }
+
   /// Расчёт КБМ — только тестировщики (preview_whitelist).
   static bool showKbmCheck(BuildContext context) {
     return showIncompleteFeaturesWatch(context);

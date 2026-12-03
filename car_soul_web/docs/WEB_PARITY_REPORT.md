@@ -1,6 +1,6 @@
 # WEB_PARITY_REPORT — соответствие Web ↔ Android
 
-**Дата обновления:** 2026-12-03 (Europe/Moscow) — **Stage 3.6.5c**  
+**Дата обновления:** 2026-12-03 (Europe/Moscow) — **Stage 3.6.6**  
 **Web:** `car_soul_web` **1.0.17+19**  
 **Эталон:** `car_soul_flutter`  
 **Статус:** частичный перенос — **не** полный parity.  
@@ -25,7 +25,8 @@
 | Garage DM + Friends | полный | DM + friends/search | PARTIAL | contacts BROWSER_LIMIT |
 | Parts ZZap | search/lookup | PartsSearchScreen | FULL (core) | live VERIFY |
 | **OSAGO / KASKO / Docs** | полный | 3.5.1–3.5.4 | **FULL (core)** | live Polis VERIFY |
-| Car Memory / Our Path | полный | local prefs screens | PARTIAL | no story/GPT; ledger needs trips |
+| Economy depth | fuel/park/toll/save | 3.6.6 screens | PARTIAL | payment stubs; OSM VERIFY |
+| Car Memory / Our Path | полный | local prefs | PARTIAL | no story/GPT |
 | Telematics Hub/Map | полный | trust+motion+odo+inputs | PARTIAL | panel MISSING; hardware VERIFY |
 | Push | полный | LIMIT | BLOCKED | нужен WebPush backend |
 
@@ -33,5 +34,4 @@
 
 ## Stage 3.6 кратко
 
-Сделано: **3.6.1–3.6.5c** (telematics + family + friends/memory/path).  
-Далее: **3.6.6** economy depth. Push остаётся BLOCKED.
+Сделано: **3.6.1–3.6.6**. Далее: **3.6.7** garage/community depth. Push BLOCKED.
