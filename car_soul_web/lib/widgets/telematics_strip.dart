@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../api_client.dart';
+import '../services/car_telemetry_motion.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
 import '../utils/telemetry_link.dart';
@@ -47,12 +48,15 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
       final loc = await session.api.carLocation(id);
       final sensors = await session.api.carSensors(id);
       final now = DateTime.now();
-      final pointAt = TelemetryLink.parsePointTime(
-            loc?['timestamp'],
-          ) ??
-          TelemetryLink.parsePointTime(sensors?['timestamp']);
+      await CarTelemetryMotion.ingest(
+        carId: id,
+        location: loc,
+        sensors: sensors,
+        now: now,
+      );
+      final pointAt = await CarTelemetryMotion.lastPointAt(id) ??
+          TelemetryLink.parsePointTime(loc?['timestamp']);
       final link = TelemetryLink.classify(pointAt, now: now);
-
       final (lat, lon) = ApiClient.parseLatLon(loc);
       final speed = _pickNum(loc, const [
             'speed',
@@ -71,21 +75,7 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
             'voltage_v',
             'power_voltage_v',
           ]);
-      final ign = loc?['ignition'] == true ||
-          loc?['ignition_on'] == true ||
-          sensors?['ignition'] == true ||
-          sensors?['ignition_on'] == true;
-
-      final movement = TelemetryLink.movementLabel(
-        speedKmh: speed,
-        ignitionOn: ign,
-      );
-      final state = TelemetryLink.homeStatus(
-        movement: movement,
-        kind: link,
-        pointAt: pointAt,
-        now: now,
-      );
+      final state = await CarTelemetryMotion.hubStateLine(id, now: now);
 
       if (!mounted) return;
       setState(() {

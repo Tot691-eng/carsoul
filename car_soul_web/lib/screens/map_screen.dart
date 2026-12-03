@@ -10,9 +10,11 @@ import 'package:provider/provider.dart';
 import '../api_client.dart';
 import '../local_store.dart';
 import '../map_tiles.dart';
+import '../services/car_telemetry_motion.dart';
 import '../session.dart';
 import '../ui/car_name_hint.dart';
 import '../ui/hub_theme.dart';
+import '../utils/telemetry_link.dart';
 import '../widgets/hub_voice_wave.dart';
 import '../widgets/map_markers.dart';
 import 'app_settings_screen.dart';
@@ -203,17 +205,33 @@ class _MapScreenState extends State<MapScreen> {
     final id = carId is int ? carId : int.tryParse('$carId');
     if (id == null) return;
     final loc = await session.api.carLocation(id);
+    final sensors = await session.api.carSensors(id);
     final (lat, lon) = ApiClient.parseLatLon(loc);
+    final pointAt = TelemetryLink.parsePointTime(loc?['timestamp']) ??
+        TelemetryLink.parsePointTime(sensors?['timestamp']);
+    await CarTelemetryMotion.ingest(
+      carId: id,
+      location: loc,
+      sensors: sensors,
+    );
+    final linkLine = await CarTelemetryMotion.mapLinkLine(
+      carId: id,
+      pointAt: pointAt,
+    );
+    if (!mounted) return;
     if (lat != null && lon != null) {
       final next = LatLng(lat, lon);
-      if (!mounted) return;
       setState(() {
         _car = next;
-        _linkStatus = null;
+        // Даже с координатами: если точка старше 45 мин — «нет связи N».
+        _linkStatus =
+            TelemetryLink.classify(pointAt, now: DateTime.now()) ==
+                    TelemetryLinkKind.fresh
+                ? null
+                : linkLine;
       });
     } else if (!silent) {
-      if (!mounted) return;
-      setState(() => _linkStatus = 'нет связи с авто');
+      setState(() => _linkStatus = linkLine);
     }
   }
 

@@ -95,6 +95,7 @@ void main() {
     expect(src.contains("'0 км/ч'"), isFalse);
     expect(src, contains("'— км/ч'"));
     expect(src, contains('TelemetryLink.classify'));
-    expect(src, contains('TelemetryLink.homeStatus'));
+    expect(src, contains('CarTelemetryMotion.hubStateLine'));
+    expect(src, contains('CarTelemetryMotion.ingest'));
   });
 }
