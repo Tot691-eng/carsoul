@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../session.dart';
 import '../ui/hub_theme.dart';
+import 'garage_user_profile_screen.dart';
 
 /// Тред DM — паритет Android GarageChatThreadScreen (poll + reply + search).
 class GarageChatThreadScreen extends StatefulWidget {
@@ -207,68 +208,85 @@ class _GarageChatThreadScreenState extends State<GarageChatThreadScreen> {
                   border: InputBorder.none,
                 ),
               )
-            : Row(
-                children: [
-                  Stack(
-                    children: [
-                      CircleAvatar(
-                        radius: 16,
-                        backgroundColor:
-                            HubTheme.primary.withValues(alpha: 0.12),
-                        backgroundImage:
-                            avatar.isNotEmpty ? NetworkImage(avatar) : null,
-                        child: avatar.isEmpty
-                            ? Text(
-                                widget.peerName.isNotEmpty
-                                    ? widget.peerName[0].toUpperCase()
-                                    : '?',
-                                style: const TextStyle(
-                                  color: HubTheme.primary,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              )
-                            : null,
+            : InkWell(
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => GarageUserProfileScreen(
+                        userId: widget.peerUserId,
+                        initialName: widget.peerName,
                       ),
-                      if (widget.peerOnline)
-                        Positioned(
-                          right: 0,
-                          bottom: 0,
-                          child: Container(
-                            width: 10,
-                            height: 10,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF2E7D32),
-                              shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white, width: 1.5),
+                    ),
+                  );
+                },
+                borderRadius: BorderRadius.circular(10),
+                child: Row(
+                  children: [
+                    Stack(
+                      children: [
+                        CircleAvatar(
+                          radius: 16,
+                          backgroundColor:
+                              HubTheme.primary.withValues(alpha: 0.12),
+                          backgroundImage: avatar.isNotEmpty
+                              ? NetworkImage(avatar)
+                              : null,
+                          child: avatar.isEmpty
+                              ? Text(
+                                  widget.peerName.isNotEmpty
+                                      ? widget.peerName[0].toUpperCase()
+                                      : '?',
+                                  style: const TextStyle(
+                                    color: HubTheme.primary,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                )
+                              : null,
+                        ),
+                        if (widget.peerOnline)
+                          Positioned(
+                            right: 0,
+                            bottom: 0,
+                            child: Container(
+                              width: 10,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF2E7D32),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white,
+                                  width: 1.5,
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          widget.peerName,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          widget.peerOnline ? 'в сети' : 'не в сети',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: HubTheme.mutedTextOf(context),
-                          ),
-                        ),
                       ],
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.peerName,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            widget.peerOnline ? 'в сети' : 'не в сети',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: HubTheme.mutedTextOf(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
         actions: [
           IconButton(

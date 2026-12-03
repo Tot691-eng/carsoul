@@ -1,7 +1,7 @@
 # WEB_PARITY_STAGE3_6_REPORT
 
 **Дата:** 2026-12-03 (Europe/Moscow)  
-**Статус:** Audit DONE · **3.6.1–3.6.6 DONE** · далее 3.6.7 garage depth  
+**Статус:** Audit DONE · **3.6.1–3.6.7 DONE** · далее 3.6.8 design polish  
 **Аудит:** `WEB_PARITY_STAGE3_6_AUDIT.md` · Roadmap: `WEB_PARITY_MASTER_ROADMAP.md`
 
 ---
@@ -178,3 +178,24 @@ Story/GPT acquaintance, contact match, bond counters, full foreign-profile shop 
 | `flutter analyze` / `flutter test` | **No issues** / **85/85** |
 | `flutter build web --release` | **OK** |
 | Live geolocation + OSM | **Не E2E** (CORS LIMIT возможен) |
+
+---
+
+## Stage 3.6.7 — Garage / community depth
+
+### Перенесено
+- `AddGaragePostScreen` (фото 1–5 + uploadMedia) / `AddShopListingScreen` (kind/category, 0–3 фото)
+- `createSocialPost(photos)` + `createMarketplaceListing`
+- Feed: фото, author → profile; DM AppBar → profile
+- Client filters: лента (all/stories/mine + sort), магазин (kind/category)
+
+### Не в scope
+Route/GPX posts, likes/comments CRUD, favorites sync, 5-й tab «Мои истории».
+
+### Verify
+| Check | Result |
+|-------|--------|
+| `garage_community_parity_test` | **4/4** |
+| `flutter analyze` / `flutter test` | **No issues** / **89/89** |
+| `flutter build web --release` | **OK** |
+| Live post/listing publish | **Не E2E** |

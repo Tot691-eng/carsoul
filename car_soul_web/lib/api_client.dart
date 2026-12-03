@@ -942,12 +942,31 @@ class ApiClient {
 
   Future<void> createSocialPost({
     required String content,
+    List<String> photos = const [],
     int? carId,
   }) async {
     await post('/social/posts', {
       'content': content,
-      'photos': <String>[],
+      'photos': photos,
       if (carId != null) 'car_id': carId,
+    });
+  }
+
+  Future<Map<String, dynamic>> createMarketplaceListing({
+    required String title,
+    required String description,
+    required String priceLabel,
+    required String kind,
+    String category = 'part',
+    List<String> photos = const [],
+  }) async {
+    return await post('/listings', {
+      'title': title,
+      'description': description,
+      'price_label': priceLabel,
+      'kind': kind,
+      'category': category,
+      'photos': photos,
     });
   }
 
