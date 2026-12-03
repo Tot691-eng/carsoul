@@ -138,4 +138,87 @@ void main() {
     expect(find.text('Предложения ОСАГО'), findsOneWidget);
     expect(find.text('Ингосстрах'), findsOneWidget);
   });
+
+  test('payment session survives prefs restore without new calculation', () async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'osago_bg_job_v1',
+      jsonEncode({
+        'phase': 'done',
+        'draftHash': 'draftHashABCDEF',
+        'carId': 7,
+        'completedAt': DateTime.now().toIso8601String(),
+        'selectedInsurance': 'ingos',
+        'selectedName': 'Ингосстрах',
+        'selectedPriceLabel': '5500 ₽',
+        'boundInsurance': 'ingos',
+        'lastPaymentLink': 'https://pay.example/osago',
+        'paymentOpened': true,
+        'offers': [
+          {
+            'polis_online_code': 'ingos',
+            'name': 'Ингосстрах',
+            'price': 5500,
+            'isSuccess': true,
+          },
+        ],
+      }),
+    );
+    await OsagoCalculationJobService.instance.restore();
+    final job = OsagoCalculationJobService.instance;
+    expect(job.phase, OsagoJobPhase.done);
+    expect(job.selectedInsurance, 'ingos');
+    expect(job.lastPaymentLink, 'https://pay.example/osago');
+    expect(job.paymentOpened, isTrue);
+    expect(job.hasReusableOffersForCar(7), isTrue);
+  });
+
+  testWidgets('offers screen hydrates selected insurer after restore',
+      (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'osago_bg_job_v1',
+      jsonEncode({
+        'phase': 'done',
+        'draftHash': 'draftHashABCDEF',
+        'carId': 7,
+        'completedAt': DateTime.now().toIso8601String(),
+        'selectedInsurance': 'vsk',
+        'selectedName': 'ВСК',
+        'selectedPriceLabel': '4800 ₽',
+        'paymentOpened': false,
+        'offers': [
+          {
+            'polis_online_code': 'ingos',
+            'name': 'Ингосстрах',
+            'price': 5500,
+            'isSuccess': true,
+          },
+          {
+            'polis_online_code': 'vsk',
+            'name': 'ВСК',
+            'price': 4800,
+            'isSuccess': true,
+          },
+        ],
+      }),
+    );
+    await OsagoCalculationJobService.instance.restore();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OsagoOffersScreen(
+          car: {'id': 7, 'brand': 'Kia', 'model': 'Rio'},
+          draftHash: 'draftHashABCDEF',
+          offers: List<PolisOsagoOffer>.from(
+            OsagoCalculationJobService.instance.offers,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Перейти к оплате'), findsOneWidget);
+    expect(find.textContaining('ВСК'), findsWidgets);
+    expect(find.text('4800 ₽'), findsWidgets);
+  });
 }

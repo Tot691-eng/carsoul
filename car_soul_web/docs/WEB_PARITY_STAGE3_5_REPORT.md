@@ -94,7 +94,7 @@ Web интегрирует реальный Backend `/partners/polis-online/*` +
 
 **Оплата:** выбор `isSelectable` (≥1200 ₽) → `waitUntilInsurerReady` → `finalizeOsagoOfferWithRetry` → `fetchPaymentLink` → `openUrl`. Записи в документы нет.
 
-## 6. Verify 3.5.2
+## 6. Verify 3.5.2 (initial)
 
 | Check | Result |
 |-------|--------|
@@ -102,6 +102,54 @@ Web интегрирует реальный Backend `/partners/polis-online/*` +
 | `flutter test` 351+352 | **14 passed** |
 | Docs write after pay | **нет** |
 
-## 7. Следующий шаг
+---
 
-**3.5.3** — KASKO request screen.
+## 7. Финальный аудит Stage 3.5.2 (2026-12-03, Europe/Moscow)
+
+**Scope:** только дефекты 3.5.2 · commit/push **не** делались · 3.5.3 не начинали · Backend/Android не меняли.
+
+### 7.1 Найденные дефекты и исправления
+
+| # | Дефект | Исправление |
+|---|--------|-------------|
+| D1 | Двойной тап «Перейти к оплате» мог стартовать параллельный finalize (гонка до `setState`) | `_payInFlight` + early return; кнопка disabled при busy |
+| D2 | После F5 / re-login терялись выбранная СК, `boundInsurance`, `lastPaymentLink`, `paymentOpened` | Поля payment-session в `osago_bg_job_v1`; hydrate в `OsagoOffersScreen` |
+| D3 | Ссылка оплаты не писалась в prefs до `openUrl` | `_persistPaymentUi()` сразу после получения link |
+
+### 7.2 Сценарии: автотесты vs code review
+
+| Сценарий | Как проверен |
+|----------|----------------|
+| Build `flutter build web --release` | **Выполнен** (OK до и после правок) |
+| `analyze` / `flutter test` | **Выполнены** |
+| Выбор СК ≥1200, UI offers | **Автотест** widget |
+| Deals → Offers без нового расчёта | **Автотест** widget |
+| Payment-session в prefs после restore | **Автотест** unit |
+| Hydrate выбранной СК на Offers после restore | **Автотест** widget |
+| F5 после выбора СК до payment-link | **Code review** + автотест hydrate (не браузер E2E) |
+| Возврат из внешней вкладки оплаты | **Code review**: reuse `openUrl(lastPaymentLink)` без finalize |
+| Повторное нажатие оплаты той же СК | **Code review**: ветка `_paymentOpened && bound && link` |
+| Re-login + restore job | **Code review** (`Session.login` → `restore`) + unit prefs |
+| Нет лишнего draft при продолжении | **Code review**: `_draftHashForPayment` / recreate только при смене СК после open или 502+mustRecreate |
+| Нет «успешной оплаты» без страховщика | **Code review**: только `openUrl` + SnackBar «внешняя страница»; нет записи в документы |
+| Android parity: finalize → 502 retry → recreate → waitAfterFinalize → payment-link → openUrl | **Code review** vs Android `osago_offers_screen.dart` |
+
+**Не называем E2E:** ни один сценарий не прогонялся вручную во вкладке браузера с живым Polis.
+
+### 7.3 Ограничения (соблюдены)
+
+- Stage 3.5.1 не ломали без нужды (job service расширен полями UI оплаты в том же prefs-ключе).
+- Документы / KASKO / Backend / Android — без изменений.
+- Commit и push — **не** выполнялись по запросу аудита.
+
+### 7.4 Verify после аудита
+
+| Check | Result |
+|-------|--------|
+| `flutter analyze lib test` | **No issues** |
+| `flutter test` | **39/39 passed** |
+| `flutter build web --release` | **OK** (повтор после правок) |
+
+## 8. Следующий шаг
+
+После вашей приёмки аудита 3.5.2 → **3.5.3** KASKO request (отдельный локальный commit).

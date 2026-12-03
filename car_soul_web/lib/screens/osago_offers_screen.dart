@@ -47,6 +47,8 @@ class _OsagoOffersScreenState extends State<OsagoOffersScreen> {
   String? _boundInsurance;
   String? _lastPaymentLink;
   bool _paymentOpened = false;
+  /// Жёсткий guard против параллельных finalize/payment (двойной тап).
+  bool _payInFlight = false;
 
   String _userMessage(Object e) =>
       e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
@@ -61,6 +63,7 @@ class _OsagoOffersScreenState extends State<OsagoOffersScreen> {
     _draftHash = widget.draftHash;
     _offers = List<PolisOsagoOffer>.from(widget.offers);
     _bannerNotice = widget.initialNotice;
+    _hydrateFromJob();
     if (_offers.isEmpty &&
         PolisOnlineService.jobWasNotStarted(widget.initialNotice)) {
       _autoRestartDone = true;
@@ -68,6 +71,41 @@ class _OsagoOffersScreenState extends State<OsagoOffersScreen> {
         if (mounted && _autoRestartDone) _restartCalculation();
       });
     }
+  }
+
+  /// После F5 / re-login: тот же draftHash + выбранная СК / ссылка, без нового расчёта.
+  void _hydrateFromJob() {
+    final job = OsagoCalculationJobService.instance;
+    final carId = OsagoOffersScreen.carIdOf(widget.car);
+    final jobHash = (job.draftHash ?? '').trim();
+    if (carId == null || job.carId != carId) return;
+    if (jobHash.length >= 8) {
+      _draftHash = jobHash;
+    }
+    if ((job.selectedInsurance ?? '').trim().isEmpty) return;
+    final code = job.selectedInsurance!.trim();
+    final stillValid = _offers.any(
+      (o) => o.insuranceCode == code && o.isSelectable,
+    );
+    if (!stillValid) return;
+    _selectedInsurance = code;
+    _selectedName = job.selectedName;
+    _finalPrice = job.selectedPriceLabel;
+    _boundInsurance = job.boundInsurance;
+    _lastPaymentLink = job.lastPaymentLink;
+    _paymentOpened = job.paymentOpened;
+  }
+
+  Future<void> _persistPaymentUi() async {
+    await OsagoCalculationJobService.instance.savePaymentSession(
+      selectedInsurance: _selectedInsurance,
+      selectedName: _selectedName,
+      selectedPriceLabel: _finalPrice,
+      boundInsurance: _boundInsurance,
+      lastPaymentLink: _lastPaymentLink,
+      paymentOpened: _paymentOpened,
+      draftHash: _draftHash,
+    );
   }
 
   Future<void> _refreshOffers() async {
@@ -147,6 +185,7 @@ class _OsagoOffersScreenState extends State<OsagoOffersScreen> {
       _finalPrice = offer.displayPrice;
       _busyCode = null;
     });
+    unawaited(_persistPaymentUi());
   }
 
   Future<String> _draftHashForPayment(String insurance) async {
@@ -184,6 +223,7 @@ class _OsagoOffersScreenState extends State<OsagoOffersScreen> {
   }
 
   Future<void> _pay() async {
+    if (_payInFlight || _busyCode == 'pay') return;
     final insurance = (_selectedInsurance ?? '').trim();
     if (!PolisOsagoOffer.isValidInsuranceCode(insurance)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -194,9 +234,11 @@ class _OsagoOffersScreenState extends State<OsagoOffersScreen> {
     final previousBound = _boundInsurance;
     final previousLink = _lastPaymentLink;
     final previousOpened = _paymentOpened;
+    _payInFlight = true;
     setState(() => _busyCode = 'pay');
     try {
       _bindApi();
+      // Возврат из вкладки оплаты / повторное нажатие: только openUrl, без finalize.
       if (_paymentOpened &&
           _boundInsurance == insurance &&
           (_lastPaymentLink ?? '').isNotEmpty) {
@@ -206,6 +248,7 @@ class _OsagoOffersScreenState extends State<OsagoOffersScreen> {
         final ok = await PolisOnlineService.openUrl(reused);
         if (ok && mounted) {
           _paymentOpened = true;
+          unawaited(_persistPaymentUi());
           _showExternalPaymentSnack();
         } else if (!ok && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -334,9 +377,12 @@ class _OsagoOffersScreenState extends State<OsagoOffersScreen> {
         _lastPaymentLink = link;
         _paymentOpened = false;
       });
+      // Ссылку сохраняем до openUrl: при F5 между finalize и open можно продолжить.
+      await _persistPaymentUi();
       final ok = await PolisOnlineService.openUrl(link);
       if (ok) {
         _paymentOpened = true;
+        await _persistPaymentUi();
         if (mounted) _showExternalPaymentSnack();
       }
       if (!ok && mounted) {
@@ -352,9 +398,15 @@ class _OsagoOffersScreenState extends State<OsagoOffersScreen> {
         _lastPaymentLink = previousLink;
         _paymentOpened = previousOpened;
       });
+      unawaited(_persistPaymentUi());
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(_userMessage(e))),
       );
+    } finally {
+      _payInFlight = false;
+      if (mounted && _busyCode == 'pay') {
+        setState(() => _busyCode = null);
+      }
     }
   }
 

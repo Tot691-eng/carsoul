@@ -34,6 +34,15 @@ class OsagoCalculationJobService extends ChangeNotifier {
   DateTime? completedAt;
   Map<String, dynamic>? formData;
 
+  /// UI оплаты (3.5.2): переживает F5 / re-login вместе с `osago_bg_job_v1`.
+  /// Не означает, что полис куплен — только выбранная СК и последняя ссылка.
+  String? selectedInsurance;
+  String? selectedName;
+  String? selectedPriceLabel;
+  String? boundInsurance;
+  String? lastPaymentLink;
+  bool paymentOpened = false;
+
   /// Не запускать второй poll при повторном [restore] (login / F5).
   bool _pollInFlight = false;
 
@@ -128,6 +137,7 @@ class OsagoCalculationJobService extends ChangeNotifier {
               )
               .toList();
         }
+        _restorePaymentSession(m);
         if (!hasReusableOffers) {
           await clear();
           return;
@@ -166,6 +176,7 @@ class OsagoCalculationJobService extends ChangeNotifier {
     notice = null;
     draftHash = null;
     completedAt = null;
+    _clearPaymentSession();
     this.formData = Map<String, dynamic>.from(formData);
     carId = carIdInt;
     carLabel = label;
@@ -252,9 +263,60 @@ class OsagoCalculationJobService extends ChangeNotifier {
     carLabel = null;
     completedAt = null;
     formData = null;
+    _clearPaymentSession();
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_prefsKey);
+  }
+
+  void _clearPaymentSession() {
+    selectedInsurance = null;
+    selectedName = null;
+    selectedPriceLabel = null;
+    boundInsurance = null;
+    lastPaymentLink = null;
+    paymentOpened = false;
+  }
+
+  void _restorePaymentSession(Map<String, dynamic> m) {
+    selectedInsurance = _nonEmpty(m['selectedInsurance']);
+    selectedName = _nonEmpty(m['selectedName']);
+    selectedPriceLabel = _nonEmpty(m['selectedPriceLabel']);
+    boundInsurance = _nonEmpty(m['boundInsurance']);
+    lastPaymentLink = _nonEmpty(m['lastPaymentLink']);
+    paymentOpened = m['paymentOpened'] == true;
+  }
+
+  static String? _nonEmpty(Object? v) {
+    final s = (v ?? '').toString().trim();
+    return s.isEmpty ? null : s;
+  }
+
+  /// Сохранить выбор СК / ссылку оплаты без нового расчёта.
+  Future<void> savePaymentSession({
+    String? selectedInsurance,
+    String? selectedName,
+    String? selectedPriceLabel,
+    String? boundInsurance,
+    String? lastPaymentLink,
+    bool? paymentOpened,
+    String? draftHash,
+  }) async {
+    if (selectedInsurance != null) {
+      this.selectedInsurance = selectedInsurance;
+    }
+    if (selectedName != null) this.selectedName = selectedName;
+    if (selectedPriceLabel != null) {
+      this.selectedPriceLabel = selectedPriceLabel;
+    }
+    if (boundInsurance != null) this.boundInsurance = boundInsurance;
+    if (lastPaymentLink != null) this.lastPaymentLink = lastPaymentLink;
+    if (paymentOpened != null) this.paymentOpened = paymentOpened;
+    if (draftHash != null && draftHash.trim().length >= 8) {
+      this.draftHash = draftHash.trim();
+    }
+    notifyListeners();
+    await _persist();
   }
 
   Future<void> persistNow() => _persist();
@@ -273,6 +335,12 @@ class OsagoCalculationJobService extends ChangeNotifier {
         'error': error,
         'completedAt': completedAt?.toIso8601String(),
         if (formData != null) 'formData': formData,
+        'selectedInsurance': selectedInsurance,
+        'selectedName': selectedName,
+        'selectedPriceLabel': selectedPriceLabel,
+        'boundInsurance': boundInsurance,
+        'lastPaymentLink': lastPaymentLink,
+        'paymentOpened': paymentOpened,
         'offers': offers
             .map(
               (o) => <String, dynamic>{
