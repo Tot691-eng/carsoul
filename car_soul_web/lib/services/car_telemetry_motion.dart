@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../utils/telemetry_fields.dart';
 import '../utils/telemetry_link.dart';
 import '../utils/telemetry_time_utils.dart';
 import 'virtual_odometer_service.dart';
@@ -32,17 +33,13 @@ class CarTelemetryMotion {
   }) async {
     final clock = now ?? DateTime.now();
     final sp = await SharedPreferences.getInstance();
-    final pointAt = TelemetryTimeUtils.parseUtc(location?['timestamp']) ??
-        TelemetryTimeUtils.parseUtc(sensors?['timestamp']);
+    final merged = TelemetryFields.merge(location, sensors);
+    final pointAt = TelemetryTimeUtils.parseUtc(merged['timestamp']);
 
-    final speed = _num(location, const ['speed', 'speed_kmh', 'speedKmh']) ??
-        _num(sensors, const ['speed', 'speed_kmh']);
-    final lat = _num(location, const ['latitude', 'lat']);
-    final lon = _num(location, const ['longitude', 'lon', 'lng']);
-    final ign = location?['ignition'] == true ||
-        location?['ignition_on'] == true ||
-        sensors?['ignition'] == true ||
-        sensors?['ignition_on'] == true;
+    final speed = TelemetryFields.resolveSpeed(merged);
+    final lat = _num(merged, const ['latitude', 'lat']);
+    final lon = _num(merged, const ['longitude', 'lon', 'lng']);
+    final ign = TelemetryFields.resolveIgnition(merged) ?? false;
 
     var inferred = speed;
     if ((speed == null || speed < kMovingSpeedKmh) &&

@@ -1,5 +1,6 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../utils/telemetry_fields.dart';
 import '../utils/telemetry_time_utils.dart';
 import 'car_telemetry_motion.dart';
 import 'engine_run_state.dart';
@@ -13,26 +14,17 @@ class EngineRunWeb {
     Map<String, dynamic>? sensors,
     int supplyVoltageV = 12,
   }) {
-    double? volt = _num(location, const [
-          'voltage',
-          'voltage_v',
-          'power_voltage_v',
-          'battery_voltage_v',
-        ]) ??
-        _num(sensors, const ['voltage', 'voltage_v', 'power_voltage_v']);
-    final speed = _num(location, const ['speed', 'speed_kmh']) ??
-        _num(sensors, const ['speed', 'speed_kmh']);
-    final ign = location?['ignition'] == true ||
-        location?['ignition_on'] == true ||
-        sensors?['ignition'] == true ||
-        sensors?['ignition_on'] == true;
-    final at = TelemetryTimeUtils.parseUtc(location?['timestamp']) ??
-        TelemetryTimeUtils.parseUtc(sensors?['timestamp']);
+    final merged = TelemetryFields.merge(location, sensors);
+    final volt = TelemetryFields.resolveVoltage(merged);
+    final speed = TelemetryFields.resolveSpeed(merged);
+    final ign = TelemetryFields.resolveIgnition(merged) ?? false;
+    final at = TelemetryTimeUtils.parseUtc(merged['timestamp']);
     return EngineEvidence(
-      voltageV: (volt != null && volt > 0) ? volt : null,
+      voltageV: volt,
       ignitionOn: ign,
       speedKmh: speed,
-      motionConfirmed: speed != null && speed >= CarTelemetryMotion.kMovingSpeedKmh,
+      motionConfirmed:
+          speed != null && speed >= CarTelemetryMotion.kMovingSpeedKmh,
       observedAt: at,
       supplyVoltageV: supplyVoltageV >= 24 ? 24 : 12,
     );
@@ -83,14 +75,4 @@ class EngineRunWeb {
     return null;
   }
 
-  static double? _num(Map<String, dynamic>? m, List<String> keys) {
-    if (m == null) return null;
-    for (final k in keys) {
-      final v = m[k];
-      if (v is num) return v.toDouble();
-      final p = double.tryParse('$v'.replaceAll(',', '.'));
-      if (p != null) return p;
-    }
-    return null;
-  }
 }

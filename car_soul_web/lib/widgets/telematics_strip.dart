@@ -7,6 +7,7 @@ import '../api_client.dart';
 import '../services/car_telemetry_motion.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
+import '../utils/telemetry_fields.dart';
 import '../utils/telemetry_link.dart';
 
 /// Живая телематика хаба (скорость / напряжение / связь).
@@ -54,36 +55,20 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
         sensors: sensors,
         now: now,
       );
+      final merged = TelemetryFields.merge(loc, sensors);
       final pointAt = await CarTelemetryMotion.lastPointAt(id) ??
-          TelemetryLink.parsePointTime(loc?['timestamp']);
+          TelemetryLink.parsePointTime(merged['timestamp']);
       final link = TelemetryLink.classify(pointAt, now: now);
       final (lat, lon) = ApiClient.parseLatLon(loc);
-      final speed = _pickNum(loc, const [
-            'speed',
-            'speed_kmh',
-            'speedKmh',
-          ]) ??
-          _pickNum(sensors, const ['speed', 'speed_kmh']);
-      final volt = _pickNum(loc, const [
-            'voltage',
-            'voltage_v',
-            'power_voltage_v',
-            'battery_voltage_v',
-          ]) ??
-          _pickNum(sensors, const [
-            'voltage',
-            'voltage_v',
-            'power_voltage_v',
-          ]);
+      final speed = TelemetryFields.resolveSpeed(merged);
+      final volt = TelemetryFields.resolveVoltage(merged);
       final state = await CarTelemetryMotion.hubStateLine(id, now: now);
 
       if (!mounted) return;
       setState(() {
         // Android Hub: speed == null → «—», не «0 км/ч».
         _speed = speed == null ? '— км/ч' : '${speed.round()} км/ч';
-        _volt = (volt == null || volt <= 0)
-            ? '— V'
-            : '${volt.toStringAsFixed(1)} V';
+        _volt = volt == null ? '— V' : '${volt.toStringAsFixed(1)} V';
         _state = state;
         // Зелёный только при свежей точке с координатами (не тишина трекера).
         _ok = link == TelemetryLinkKind.fresh && lat != null && lon != null;
@@ -97,30 +82,6 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
         _ok = false;
       });
     }
-  }
-
-  double? _pickNum(Map<String, dynamic>? m, List<String> keys) {
-    if (m == null) return null;
-    for (final k in keys) {
-      final v = m[k];
-      if (v is num) return v.toDouble();
-      final p = double.tryParse('$v'.replaceAll(',', '.'));
-      if (p != null) return p;
-    }
-    final sensors = m['sensors'];
-    if (sensors is List) {
-      for (final s in sensors) {
-        if (s is! Map) continue;
-        final type = '${s['sensor_type'] ?? s['type'] ?? ''}'.toLowerCase();
-        for (final k in keys) {
-          if (type.contains(k.replaceAll('_', ''))) {
-            final v = s['value'] ?? s['val'];
-            if (v is num) return v.toDouble();
-          }
-        }
-      }
-    }
-    return null;
   }
 
   @override

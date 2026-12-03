@@ -127,7 +127,7 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
     });
     try {
       final res = await session.api.sendTelemetryCommand(id, command);
-      final st = (res['status'] ?? res['state'] ?? 'ok').toString().toLowerCase();
+      var st = (res['status'] ?? res['state'] ?? 'ok').toString().toLowerCase();
       final okFlag = res['ok'];
       final failed = okFlag == false ||
           st.contains('fail') ||
@@ -141,8 +141,24 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
         _toast(msg);
         return false;
       }
-      setState(() => statusLine = '$okLabel ($st)');
-      _toast(okLabel);
+      // Не считаем queued/ok «двигатель заведён» — опрос статуса как Android.
+      final cmdId = (res['id'] as num?)?.toInt() ??
+          (res['command_id'] as num?)?.toInt() ??
+          int.tryParse('${res['id'] ?? res['command_id'] ?? ''}');
+      if (cmdId != null && cmdId > 0) {
+        setState(() => statusLine = 'В очереди… #$cmdId');
+        st = await _pollCommandStatus(session.api, id, cmdId) ?? st;
+      }
+      final reached = st.contains('reach') ||
+          st.contains('done') ||
+          st.contains('ok') ||
+          st.contains('sent') ||
+          st.contains('success');
+      final line = reached
+          ? '$okLabel ($st)'
+          : 'Команда принята ($st). Ждём подтверждение с машины.';
+      setState(() => statusLine = line);
+      _toast(line);
       return true;
     } on ApiException catch (e) {
       if (!mounted) return false;
@@ -157,6 +173,44 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
     } finally {
       if (mounted) setState(() => sending = false);
     }
+  }
+
+  Future<String?> _pollCommandStatus(
+    ApiClient api,
+    int carId,
+    int commandId,
+  ) async {
+    String? last;
+    for (var i = 0; i < 8; i++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      try {
+        final s = await api.getTelemetryCommandStatus(carId, commandId);
+        last = (s['status'] ?? s['state'] ?? s['result'] ?? '')
+            .toString()
+            .toLowerCase();
+        final reached = s['reached_device'] == true ||
+            last.contains('reach') ||
+            last.contains('done') ||
+            last.contains('success') ||
+            last.contains('ack');
+        final failed = last.contains('fail') ||
+            last.contains('error') ||
+            last.contains('timeout') ||
+            last.contains('denied');
+        if (!mounted) return last;
+        setState(() {
+          statusLine = failed
+              ? 'Команда: $last'
+              : (reached
+                  ? 'Доставлено на устройство ($last)'
+                  : 'Статус: $last');
+        });
+        if (reached || failed) return last;
+      } catch (_) {
+        break;
+      }
+    }
+    return last;
   }
 
   Future<void> _toggleEngine() async {

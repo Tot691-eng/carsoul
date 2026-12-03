@@ -734,6 +734,14 @@ class ApiClient {
     return await post('/telemetry/$carId/command', {'command': command});
   }
 
+  /// Статус очереди команды (Android `getTelemetryCommandStatus`).
+  Future<Map<String, dynamic>> getTelemetryCommandStatus(
+    int carId,
+    int commandId,
+  ) async {
+    return await get('/telemetry/$carId/commands/$commandId');
+  }
+
   Future<List<String>> driveMenuCommands(int carId) async {
     try {
       final res = await get('/telemetry/$carId/menu-commands');

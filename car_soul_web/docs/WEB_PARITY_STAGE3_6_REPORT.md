@@ -1,7 +1,7 @@
 # WEB_PARITY_STAGE3_6_REPORT
 
 **Дата:** 2026-12-03 (Europe/Moscow)  
-**Статус:** Audit DONE · **3.6.1–3.6.5a DONE** · далее friends/memory + 3.6.6  
+**Статус:** Audit DONE · **3.6.1–3.6.5b DONE** · далее friends/memory + 3.6.6  
 **Аудит:** `WEB_PARITY_STAGE3_6_AUDIT.md` · Roadmap: `WEB_PARITY_MASTER_ROADMAP.md`
 
 ---
@@ -117,3 +117,21 @@ Garage friends, car memory / our path — следующий коммит.
 | `flutter test` | **71/71** |
 | analyze / build | **OK** |
 | Live share redeem | **Не E2E** |
+
+---
+
+## Stage 3.6.5b — Telematics inputs + command status (audit follow-up)
+
+Закрывает топ-рекомендации аудита телематики без Backend:
+
+1. `TelemetryFields` — `inputs.power_voltage_v` / speed / DTM `pin` ignition  
+2. Strip + EngineRun + Motion используют merge(location, sensors)  
+3. `GET /telemetry/{id}/commands/{commandId}` + poll в drive sheet (не путать queued с «завёлся»)
+
+### Verify
+| Check | Result |
+|-------|--------|
+| `telemetry_fields_parity_test` | **4/4** |
+| `flutter analyze` / `flutter test` | **No issues** / **75/75** |
+| `flutter build web --release` | **OK** |
+| Real tracker ACK | **Не E2E** |
