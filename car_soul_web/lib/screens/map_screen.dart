@@ -24,10 +24,16 @@ class MapScreen extends StatefulWidget {
     super.key,
     this.embedInShell = false,
     this.onBackToHub,
+    this.initialTrack,
+    this.trackLabel,
   });
 
   final bool embedInShell;
   final VoidCallback? onBackToHub;
+
+  /// Реальный трек поездки (из `/telemetry/{id}/track`), без demo.
+  final List<LatLng>? initialTrack;
+  final String? trackLabel;
 
   @override
   State<MapScreen> createState() => _MapScreenState();
@@ -54,21 +60,55 @@ class _MapScreenState extends State<MapScreen> {
   Timer? _carPoll;
   List<LatLng> _communityPoints = const [];
   List<LatLng> _routeLine = const [];
+  LatLng? _trackStart;
+  LatLng? _trackEnd;
   String _cardText =
       'Нажми точку на карте или спроси Птичку. Долгое нажатие — метка.';
 
   @override
   void initState() {
     super.initState();
+    final seed = widget.initialTrack;
+    if (seed != null && seed.length >= 2) {
+      _routeLine = List<LatLng>.from(seed);
+      _trackStart = seed.first;
+      _trackEnd = seed.last;
+      _center = seed[seed.length ~/ 2];
+      _cardOpen = true;
+      _cardText = widget.trackLabel?.trim().isNotEmpty == true
+          ? widget.trackLabel!.trim()
+          : 'Трек поездки · ${seed.length} точек';
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       _provider = await LocalStore.loadMapProvider();
       if (mounted) setState(() {});
       await _load();
+      if (_routeLine.length >= 2) {
+        _fitTrack();
+      }
       _carPoll = Timer.periodic(const Duration(seconds: 20), (_) {
         if (!mounted) return;
         unawaited(_locateCar(context.read<Session>(), silent: true));
       });
     });
+  }
+
+  void _fitTrack() {
+    final pts = _routeLine;
+    if (pts.length < 2) return;
+    try {
+      _map.fitCamera(
+        CameraFit.bounds(
+          bounds: LatLngBounds.fromPoints(pts),
+          padding: const EdgeInsets.all(48),
+          maxZoom: 16,
+        ),
+      );
+    } catch (_) {
+      try {
+        _map.move(_center, 13);
+      } catch (_) {}
+    }
   }
 
   @override
@@ -100,6 +140,11 @@ class _MapScreenState extends State<MapScreen> {
     ]);
     if (!mounted) return;
     setState(() => _loading = false);
+    // Если уже показан трек поездки — не перебиваем камеру на авто/я.
+    if (_routeLine.length >= 2 && widget.initialTrack != null) {
+      _startPositionStream();
+      return;
+    }
     final target = _car ?? _me ?? _center;
     _center = target;
     try {
@@ -532,6 +577,8 @@ class _MapScreenState extends State<MapScreen> {
             if (!mounted) return;
             setState(() {
               _routeLine = pts.isEmpty ? [origin, dest] : pts;
+              _trackStart = _routeLine.first;
+              _trackEnd = _routeLine.last;
               _cardText = 'Маршрут: $title';
               _center = dest;
             });
@@ -629,6 +676,31 @@ class _MapScreenState extends State<MapScreen> {
           height: 78,
           alignment: Alignment.center,
           child: MapCarMarker(label: _carLabel),
+        ),
+      if (_trackStart != null)
+        Marker(
+          point: _trackStart!,
+          width: 36,
+          height: 36,
+          alignment: Alignment.center,
+          child: _EndpointDot(
+            color: const Color(0xFF2E7D32),
+            label: 'А',
+          ),
+        ),
+      if (_trackEnd != null &&
+          (_trackStart == null ||
+              _trackEnd!.latitude != _trackStart!.latitude ||
+              _trackEnd!.longitude != _trackStart!.longitude))
+        Marker(
+          point: _trackEnd!,
+          width: 36,
+          height: 36,
+          alignment: Alignment.center,
+          child: _EndpointDot(
+            color: HubTheme.primary,
+            label: 'Б',
+          ),
         ),
       if (_communityOn)
         for (final p in _communityPoints)
@@ -1160,6 +1232,36 @@ class _MapScreenState extends State<MapScreen> {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _EndpointDot extends StatelessWidget {
+  const _EndpointDot({required this.color, required this.label});
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: color,
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white, width: 2),
+        boxShadow: const [
+          BoxShadow(color: Color(0x33000000), blurRadius: 4, offset: Offset(0, 1)),
+        ],
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.w800,
+          fontSize: 12,
+        ),
       ),
     );
   }

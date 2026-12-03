@@ -172,6 +172,35 @@ class ApiClient {
     );
   }
 
+  /// HTTP PUT — как Android `http.put` для `/cars/{id}` и local-sync.
+  Future<Map<String, dynamic>> put(
+    String path,
+    Map<String, dynamic> body, {
+    bool auth = true,
+    Duration timeout = const Duration(seconds: 30),
+    int authAttempt = 0,
+  }) async {
+    final res = await http
+        .put(
+          Uri.parse('$_api$path'),
+          headers: _headers(auth: auth),
+          body: jsonEncode(body),
+        )
+        .timeout(timeout);
+    return _decode(
+      res,
+      auth: auth,
+      authAttempt: authAttempt,
+      retry: () => put(
+        path,
+        body,
+        auth: auth,
+        timeout: timeout,
+        authAttempt: authAttempt + 1,
+      ),
+    );
+  }
+
   Future<Map<String, dynamic>> _decode(
     http.Response res, {
     required bool auth,
@@ -287,11 +316,63 @@ class ApiClient {
     return await post('/cars/', body);
   }
 
+  /// Обновление авто: backend `PUT /cars/{id}` + `CarUpdate` (все поля optional).
+  /// Передавать только изменённые ключи — как Android `updateCarProfile`.
+  /// Не использовать PATCH: на `/cars/{id}` его нет.
   Future<Map<String, dynamic>> updateCar(
     int carId,
     Map<String, dynamic> body,
   ) async {
-    return await patch('/cars/$carId', body);
+    return await put('/cars/$carId', body);
+  }
+
+  /// GET /telemetry/{carId}/track?from=&to=&limit=
+  /// Ответ: `{ car_id, items: [{ timestamp, latitude, longitude, ... }] }`.
+  Future<Map<String, dynamic>> telemetryTrack(
+    int carId, {
+    String? fromIso,
+    String? toIso,
+    int limit = 2500,
+  }) async {
+    final q = <String, String>{'limit': '$limit'};
+    if (fromIso != null && fromIso.isNotEmpty) q['from'] = fromIso;
+    if (toIso != null && toIso.isNotEmpty) q['to'] = toIso;
+    final qs = q.entries
+        .map((e) => '${Uri.encodeQueryComponent(e.key)}='
+            '${Uri.encodeQueryComponent(e.value)}')
+        .join('&');
+    return await get(
+      '/telemetry/$carId/track?$qs',
+      timeout: const Duration(seconds: 45),
+    );
+  }
+
+  /// Точки трека в порядке ответа API (без demo). Пустые/битые отбрасываются.
+  static List<({double lat, double lon, DateTime? ts})> parseTrackItems(
+    dynamic items,
+  ) {
+    if (items is! List) return const [];
+    final out = <({double lat, double lon, DateTime? ts})>[];
+    for (final raw in items) {
+      if (raw is! Map) continue;
+      final m = Map<String, dynamic>.from(raw);
+      final latRaw = m['latitude'] ?? m['lat'];
+      final lonRaw = m['longitude'] ?? m['lon'] ?? m['lng'];
+      final lat = latRaw is num
+          ? latRaw.toDouble()
+          : double.tryParse('$latRaw');
+      final lon = lonRaw is num
+          ? lonRaw.toDouble()
+          : double.tryParse('$lonRaw');
+      if (lat == null || lon == null) continue;
+      if (lat.abs() > 90 || lon.abs() > 180) continue;
+      out.add((
+        lat: lat,
+        lon: lon,
+        ts: DateTime.tryParse('${m['timestamp'] ?? ''}'),
+      ));
+    }
+    return out;
   }
 
   Future<String> chat(

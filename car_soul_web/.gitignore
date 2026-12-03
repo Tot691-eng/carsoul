@@ -12,6 +12,11 @@
 .swiftpm/
 migrate_working_dir/
 
+# Local secrets for Live E2E (never commit)
+.env
+.env.*
+!.env.example
+
 # IntelliJ related
 *.iml
 *.ipr

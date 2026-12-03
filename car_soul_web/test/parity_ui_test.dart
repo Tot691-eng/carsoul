@@ -1,3 +1,4 @@
+import 'package:car_soul_web/api_client.dart';
 import 'package:car_soul_web/main.dart';
 import 'package:car_soul_web/screens/login_screen.dart';
 import 'package:car_soul_web/session.dart';
@@ -10,6 +11,18 @@ void main() {
   test('accusative hint for female nicknames', () {
     expect(carNameAccusativeHint('Ласточка'), 'Спроси Ласточку...');
     expect(carNameAccusativeHint('Малыш'), 'Спроси Малыш...');
+  });
+
+  test('parseTrackItems keeps order and drops bad points', () {
+    final pts = ApiClient.parseTrackItems([
+      {'latitude': 55.75, 'longitude': 37.61, 'timestamp': '2026-01-01T10:00:00Z'},
+      {'latitude': null, 'longitude': 37.62},
+      {'lat': 55.76, 'lon': 37.63, 'timestamp': '2026-01-01T10:05:00Z'},
+      {'latitude': 200, 'longitude': 37.64},
+    ]);
+    expect(pts.length, 2);
+    expect(pts.first.lat, 55.75);
+    expect(pts.last.lon, 37.63);
   });
 
   testWidgets('login shows Android labels', (tester) async {

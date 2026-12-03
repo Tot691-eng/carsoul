@@ -1,8 +1,13 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
+import '../api_client.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
+import 'map_screen.dart';
 
 class TripHistoryScreen extends StatefulWidget {
   const TripHistoryScreen({super.key, this.embedInParent = false});
@@ -17,6 +22,7 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
   bool _loading = true;
   String? _error;
   List<_TripItem> _items = const [];
+  int? _openingIndex;
 
   @override
   void initState() {
@@ -72,7 +78,14 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
           if (dur.isNotEmpty) dur,
           src,
         ];
-        parsed.add(_TripItem(when: when, meta: metaParts.join(' • ')));
+        parsed.add(
+          _TripItem(
+            when: when,
+            meta: metaParts.join(' • '),
+            startedAt: started,
+            endedAt: ended,
+          ),
+        );
       }
       if (!mounted) return;
       setState(() {
@@ -90,6 +103,55 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
         _items = const [];
       });
     }
+  }
+
+  Future<void> _openAsRoute(_TripItem trip, int index) async {
+    final session = context.read<Session>();
+    final carId = session.selectedCarId;
+    if (carId == null) {
+      _toast('Авто не выбрано');
+      return;
+    }
+    if (trip.startedAt == null || trip.endedAt == null) {
+      _toast('У поездки нет интервала времени — трек недоступен');
+      return;
+    }
+    setState(() => _openingIndex = index);
+    try {
+      // Как Android TelemetryTrackLoader: from/to ISO UTC + limit.
+      final res = await session.api.telemetryTrack(
+        carId,
+        fromIso: trip.startedAt!.toUtc().toIso8601String(),
+        toIso: trip.endedAt!.toUtc().toIso8601String(),
+        limit: 2500,
+      );
+      final parsed = ApiClient.parseTrackItems(res['items']);
+      if (!mounted) return;
+      if (parsed.isEmpty) {
+        _toast('Координат за эту поездку нет');
+        return;
+      }
+      final points = [
+        for (final p in parsed) LatLng(p.lat, p.lon),
+      ];
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => MapScreen(
+            initialTrack: points,
+            trackLabel: 'Поездка ${trip.when}',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      _toast('Не удалось загрузить трек: $e');
+    } finally {
+      if (mounted) setState(() => _openingIndex = null);
+    }
+  }
+
+  void _toast(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
   @override
@@ -131,6 +193,7 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
           separatorBuilder: (_, __) => const SizedBox(height: 12),
           itemBuilder: (context, i) {
             final trip = _items[i];
+            final opening = _openingIndex == i;
             return Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -215,28 +278,28 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: text,
-                            side: BorderSide(
-                              color: HubTheme.hairlineOf(context),
-                            ),
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: HubTheme.primary,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14),
                             ),
                             visualDensity: VisualDensity.compact,
                           ),
-                          onPressed: () {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  '«Как маршрут»: отрисовка трека на карте — следующий шаг parity',
-                                ),
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.route_outlined, size: 18),
-                          label: const Text('Как маршрут'),
+                          onPressed: opening
+                              ? null
+                              : () => _openAsRoute(trip, i),
+                          icon: opening
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.route_outlined, size: 18),
+                          label: Text(opening ? 'Загрузка…' : 'Как маршрут'),
                         ),
                       ),
                     ],
@@ -264,9 +327,16 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
 }
 
 class _TripItem {
-  const _TripItem({required this.when, required this.meta});
+  const _TripItem({
+    required this.when,
+    required this.meta,
+    this.startedAt,
+    this.endedAt,
+  });
   final String when;
   final String meta;
+  final DateTime? startedAt;
+  final DateTime? endedAt;
 }
 
 class _MiniRoutePainter extends CustomPainter {
@@ -276,7 +346,7 @@ class _MiniRoutePainter extends CustomPainter {
       ..color = HubTheme.primary.withValues(alpha: 0.35)
       ..strokeWidth = 2.2
       ..style = PaintingStyle.stroke;
-    final path = Path()
+    final path = ui.Path()
       ..moveTo(size.width * 0.15, size.height * 0.7)
       ..quadraticBezierTo(
         size.width * 0.4,
