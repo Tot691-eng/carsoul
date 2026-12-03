@@ -9,6 +9,7 @@ import '../services/osago_calculation_job_service.dart';
 import '../services/polis_online_service.dart';
 import '../ui/hub_theme.dart';
 import '../utils/feature_flags.dart';
+import 'kasko_request_screen.dart';
 import 'osago_calculator_screen.dart';
 import 'osago_offers_screen.dart';
 
@@ -113,10 +114,10 @@ class _EconomyInsuranceDealsScreenState
     );
   }
 
-  void _openKaskoDeferred() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Заявка КАСКО будет в этапе 3.5.3'),
+  void _openKaskoRequest() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => KaskoRequestScreen(car: widget.car),
       ),
     );
   }
@@ -324,7 +325,7 @@ class _EconomyInsuranceDealsScreenState
                     subtitle: 'Заявка в приложении — расчёт придёт на email',
                     icon: Icons.security_outlined,
                     enabled: true,
-                    onTap: _openKaskoDeferred,
+                    onTap: _openKaskoRequest,
                   ),
                   if (FeatureFlags.showKbmCheck(context)) ...[
                     _SectionCard(

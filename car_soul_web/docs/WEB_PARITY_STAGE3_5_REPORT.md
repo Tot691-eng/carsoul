@@ -1,6 +1,6 @@
 # WEB_PARITY_STAGE3_5_REPORT — OSAGO + KASKO + Documents
 
-**Статус документа:** 3.5.1 DONE · 3.5.2 DONE · 3.5.3–3.5.4 NOT STARTED  
+**Статус документа:** 3.5.1 DONE · 3.5.2 DONE · 3.5.3 DONE · 3.5.4 NOT STARTED  
 **Дата:** 2026-12-03 (Europe/Moscow)  
 **База:** Stage 3.4 `e308b3bb1af200055d48b50774b19f303fa5ee37` · Web **1.0.16+18**  
 **Локальные commits 3.5.1–3.5.2** на `cursor/web-parity-audit-934b` · push не выполнялся  
@@ -38,7 +38,7 @@ Web интегрирует реальный Backend `/partners/polis-online/*` +
 
 **Сознательно отложено (не 3.5.1):**
 - `OsagoOffersScreen` / payment-link → **3.5.2 DONE**
-- KASKO form → 3.5.3 (SnackBar)
+- ~~KASKO form → 3.5.3 (SnackBar)~~ → **3.5.3 DONE**
 - Documents editor → 3.5.4
 - previous-osago UI
 - KBM без `preview_whitelist`
@@ -67,7 +67,7 @@ Web интегрирует реальный Backend `/partners/polis-online/*` +
 |---------|--------|
 | 3.5.1 Economy + Calculator | **DONE** (локальный commit) |
 | 3.5.2 Offers + Payment | **DONE** |
-| 3.5.3 KASKO Request | **NOT STARTED** |
+| 3.5.3 KASKO Request | **DONE** |
 | 3.5.4 Car Documents | **NOT STARTED** |
 
 ---
@@ -150,6 +150,40 @@ Web интегрирует реальный Backend `/partners/polis-online/*` +
 | `flutter test` | **39/39 passed** |
 | `flutter build web --release` | **OK** (повтор после правок) |
 
-## 8. Следующий шаг
+## 8. Stage 3.5.3 — KASKO Request (mid-office)
 
-После вашей приёмки аудита 3.5.2 → **3.5.3** KASKO request (отдельный локальный commit).
+| Компонент | Файл | Статус |
+|-----------|------|--------|
+| API `POST /support/kasko-request` | `lib/api_client.dart` → `sendKaskoRequest` | DONE |
+| Форма + валидация (паритет Android) | `lib/screens/kasko_request_screen.dart` | DONE |
+| Вход с хаба страховок | `economy_insurance_deals_screen.dart` → `KaskoRequestScreen` | DONE |
+| Тесты 3.5.3 | `test/osago_stage353_kasko_parity_test.dart` | DONE |
+
+**Не в scope:** Polis КАСКО, калькулятор, оплата, фейковые тарифы; документы (3.5.4).
+
+**API body keys (snake_case, как Android `ApiService.sendKaskoRequest`):**  
+`full_name`, `phone`, `email`, `city`, `owner_region`, `plate`, `brand`, `model`, `year`, `vin`, `mileage_km`, `horsepower`, `vehicle_value_rub`, `client_type`, `org_inn`, `policyholder_name`, `drivers_info`, `previous_kasko_insurer`, `credit_info`, `purpose`, `coverage`, `franchise`, `comment`, `car_id`, `app_version` — optional/nullable поля опускаются так же, как на Android.
+
+**Успех:** после ответа API экран заменяется на `_SuccessView` («Заявка отправлена», email, опционально `ref_code` → `[CS-KASKO-…]`, кнопка «Готово» → `pop(true)`). Ошибки — SnackBar; без авторизации — SnackBar с `carsoul@ewaz-m.ru`. Double-submit: `_busy` / `_sent` guard + disabled кнопка и спиннер.
+
+### 8.1 Verify 3.5.3 (автотесты vs code review)
+
+| Сценарий | Как проверен |
+|----------|----------------|
+| Метод API и ключи тела | **Автотест** (чтение `api_client.dart`) |
+| Deals → KASKO экран | **Автотест** widget |
+| Подписи полей | **Автотест** widget |
+| Валидация обязательных полей | **Автотест** widget |
+| Живой POST mid-office | **Не E2E** — только code review vs Android |
+| Успех с реальным `ref_code` | **Code review** (логика `_SuccessView`) |
+
+### 8.2 Verify 3.5.3 (run)
+
+| Check | Result |
+|-------|--------|
+| `flutter analyze lib test` | **No issues** |
+| `flutter test test/osago_stage353_kasko_parity_test.dart` | **5/5 passed** |
+
+## 9. Следующий шаг
+
+**3.5.4** Car Documents — отдельный этап; KASKO/OSAGO payment logic не трогаем.

@@ -1091,4 +1091,62 @@ class ApiClient {
       if (metaJson != null) 'meta_json': metaJson,
     });
   }
+
+  /// Заявка КАСКО: данные клиента → backend → mid-office / carsoul@ → ответ клиенту.
+  /// Тело зеркалит Android `ApiService.sendKaskoRequest`.
+  Future<Map<String, dynamic>> sendKaskoRequest({
+    String fullName = '',
+    String phone = '',
+    String email = '',
+    String city = '',
+    String ownerRegion = '',
+    String plate = '',
+    String brand = '',
+    String model = '',
+    int? year,
+    String vin = '',
+    int? mileageKm,
+    int? horsepower,
+    int? vehicleValueRub,
+    String clientType = 'fl',
+    String orgInn = '',
+    String policyholderName = '',
+    String driversInfo = '',
+    String previousKaskoInsurer = '',
+    String creditInfo = '',
+    String purpose = '',
+    String coverage = '',
+    String franchise = '',
+    String comment = '',
+    int? carId,
+    String? appVersion,
+  }) async {
+    return await post('/support/kasko-request', {
+      'full_name': fullName,
+      'phone': phone,
+      'email': email,
+      'city': city,
+      'owner_region': ownerRegion.isNotEmpty ? ownerRegion : city,
+      'plate': plate,
+      'brand': brand,
+      'model': model,
+      if (year != null) 'year': year,
+      'vin': vin,
+      if (mileageKm != null) 'mileage_km': mileageKm,
+      if (horsepower != null) 'horsepower': horsepower,
+      if (vehicleValueRub != null) 'vehicle_value_rub': vehicleValueRub,
+      'client_type': clientType,
+      'org_inn': orgInn,
+      'policyholder_name': policyholderName,
+      'drivers_info': driversInfo,
+      'previous_kasko_insurer': previousKaskoInsurer,
+      'credit_info': creditInfo,
+      'purpose': purpose,
+      'coverage': coverage,
+      'franchise': franchise,
+      'comment': comment,
+      if (carId != null) 'car_id': carId,
+      if (appVersion != null && appVersion.isNotEmpty) 'app_version': appVersion,
+    });
+  }
 }
