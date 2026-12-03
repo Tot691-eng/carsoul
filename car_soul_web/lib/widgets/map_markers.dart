@@ -2,16 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../ui/hub_theme.dart';
 
-/// Маркер авто: круг с ласточкой + подпись с красной обводкой (как Android).
+/// Маркер авто: белый круг, красная обводка, иконка машины + подпись (как Android).
 class MapCarMarker extends StatelessWidget {
   const MapCarMarker({
     super.key,
     required this.label,
-    this.avatarAsset = 'assets/swallow.png',
   });
 
   final String label;
-  final String avatarAsset;
 
   @override
   Widget build(BuildContext context) {
@@ -34,14 +32,10 @@ class MapCarMarker extends StatelessWidget {
             ],
           ),
           clipBehavior: Clip.antiAlias,
-          child: Image.asset(
-            avatarAsset,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => const Icon(
-              Icons.directions_car_rounded,
-              color: HubTheme.primary,
-              size: 26,
-            ),
+          child: const Icon(
+            Icons.directions_car_rounded,
+            color: HubTheme.primary,
+            size: 26,
           ),
         ),
         const SizedBox(height: 3),
@@ -77,7 +71,7 @@ class MapCarMarker extends StatelessWidget {
   }
 }
 
-/// Маркер «я»: синий круг с человеком + подпись.
+/// Маркер «я»: синий круг с человеком + подпись (без glow, как Android).
 class MapMeMarker extends StatelessWidget {
   const MapMeMarker({super.key, this.label = 'Я'});
 
@@ -98,9 +92,9 @@ class MapMeMarker extends StatelessWidget {
             border: Border.all(color: accent, width: 2),
             boxShadow: [
               BoxShadow(
-                color: accent.withValues(alpha: 0.35),
-                blurRadius: 8,
-                spreadRadius: 1,
+                color: Colors.black.withValues(alpha: 0.16),
+                blurRadius: 4,
+                offset: const Offset(0, 2),
               ),
             ],
           ),
@@ -119,7 +113,7 @@ class MapMeMarker extends StatelessWidget {
             style: const TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w700,
-              color: accent,
+              color: Color(0xFF232326),
             ),
           ),
         ),
@@ -166,8 +160,7 @@ class MapSideFab extends StatelessWidget {
               width: active ? 2.2 : 1.35,
             ),
           ),
-          child: child ??
-              Icon(icon, color: HubTheme.primary, size: 22),
+          child: child ?? Icon(icon, color: HubTheme.primary, size: 22),
         ),
       ),
     );

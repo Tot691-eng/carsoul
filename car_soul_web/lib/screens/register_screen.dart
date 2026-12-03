@@ -72,7 +72,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Регистрация')),
+      appBar: AppBar(title: const Text('Car Soul Free')),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -84,17 +84,22 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    Text(
+                      'Создай аккаунт Free — тот же backend, что в Android.',
+                      style: TextStyle(color: HubTheme.mutedTextOf(context)),
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: _name,
+                      decoration: const InputDecoration(labelText: 'Имя'),
+                    ),
+                    const SizedBox(height: 12),
                     TextFormField(
                       controller: _email,
                       keyboardType: TextInputType.emailAddress,
                       decoration: const InputDecoration(labelText: 'Email'),
                       validator: (v) =>
                           (v == null || v.trim().isEmpty) ? 'Email' : null,
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _name,
-                      decoration: const InputDecoration(labelText: 'Имя'),
                     ),
                     const SizedBox(height: 12),
                     TextFormField(
@@ -108,7 +113,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     if (_codeSent)
                       TextFormField(
                         controller: _code,
-                        decoration: const InputDecoration(labelText: 'Код'),
+                        decoration:
+                            const InputDecoration(labelText: 'Код из письма'),
                         validator: (v) =>
                             (v == null || v.trim().isEmpty) ? 'Код' : null,
                       ),
@@ -116,13 +122,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     if (!_codeSent)
                       FilledButton(
                         onPressed: _busy ? null : _sendCode,
-                        child: const Text('Получить код'),
+                        child: const Text('Прислать код на почту'),
                       )
                     else
                       FilledButton(
                         onPressed: _busy ? null : _submit,
-                        child: const Text('Зарегистрироваться'),
+                        child: const Text('Создать аккаунт Free'),
                       ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('Уже есть аккаунт — войти'),
+                    ),
                   ],
                 ),
               ),

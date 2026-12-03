@@ -41,7 +41,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       if (!mounted) return;
       setState(() => _codeSent = true);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Код отправлен на email')),
+        const SnackBar(
+          content: Text('Если аккаунт есть — код отправлен на почту'),
+        ),
       );
     } catch (e) {
       if (!mounted) return;
@@ -79,7 +81,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Сброс пароля')),
+      appBar: AppBar(title: const Text('Восстановление пароля')),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -89,6 +91,11 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  Text(
+                    'Если аккаунт есть — код придёт на почту.',
+                    style: TextStyle(color: HubTheme.mutedTextOf(context)),
+                  ),
+                  const SizedBox(height: 16),
                   TextField(
                     controller: _email,
                     keyboardType: TextInputType.emailAddress,
@@ -98,7 +105,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                     const SizedBox(height: 12),
                     TextField(
                       controller: _code,
-                      decoration: const InputDecoration(labelText: 'Код'),
+                      decoration:
+                          const InputDecoration(labelText: 'Код из письма'),
                     ),
                     const SizedBox(height: 12),
                     TextField(
@@ -113,7 +121,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                     onPressed: _busy
                         ? null
                         : (_codeSent ? _reset : _send),
-                    child: Text(_codeSent ? 'Сохранить пароль' : 'Получить код'),
+                    child: Text(
+                      _codeSent ? 'Сохранить пароль' : 'Отправить код',
+                    ),
                   ),
                 ],
               ),

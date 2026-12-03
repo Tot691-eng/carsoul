@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../local_store.dart';
 import '../map_tiles.dart';
 import '../session.dart';
+import '../ui/car_name_hint.dart';
 import '../ui/hub_theme.dart';
 import '../widgets/drive_controls_sheet.dart';
 import '../widgets/hub_voice_wave.dart';
@@ -49,7 +50,7 @@ class _HubScreenState extends State<HubScreen> {
   bool _chatOpen = false;
   bool _sending = false;
   bool _micActive = false;
-  bool _night = false;
+  bool _ttsMuted = false;
 
   static const _moodLabel = 'Мне спокойно';
 
@@ -502,7 +503,6 @@ class _HubScreenState extends State<HubScreen> {
   }
 
   Color _sceneColor(BuildContext context) {
-    if (_night) return const Color(0xFF1A1A1E);
     final hour = DateTime.now().hour;
     final tint = hour < 10 ? const Color(0xFFE7D7B8) : const Color(0xFF8AA0B8);
     return Color.alphaBlend(
@@ -515,7 +515,6 @@ class _HubScreenState extends State<HubScreen> {
   Widget build(BuildContext context) {
     final session = context.watch<Session>();
     final name = session.carTitle;
-    final dark = _night;
 
     return ColoredBox(
       color: _sceneColor(context),
@@ -523,7 +522,7 @@ class _HubScreenState extends State<HubScreen> {
         children: [
           _HubAppBar(
             title: name,
-            dark: dark,
+            dark: false,
             showBack: _chatOpen,
             onBack: () => setState(() => _chatOpen = false),
             onProfile: () => _openAchievements(tab: 0),
@@ -557,6 +556,16 @@ class _HubScreenState extends State<HubScreen> {
                       ),
                       child: _FeedCard(
                         carName: name,
+                        preview: () {
+                          if (_bubbles.isEmpty) {
+                            return 'Привет. Я $name. Чем помочь?';
+                          }
+                          final last = _bubbles.lastWhere(
+                            (b) => !b.mine,
+                            orElse: () => _bubbles.last,
+                          );
+                          return last.text;
+                        }(),
                         onOpenChat: () => setState(() {
                           _chatOpen = true;
                           _ensureGreeting();
@@ -575,9 +584,22 @@ class _HubScreenState extends State<HubScreen> {
                       controller: _input,
                       sending: _sending,
                       micActive: _micActive,
+                      ttsMuted: _ttsMuted,
                       chatMode: _chatOpen,
                       onPlus: _openPlus,
                       onMic: _toggleMic,
+                      onToggleTts: () {
+                        setState(() => _ttsMuted = !_ttsMuted);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              _ttsMuted
+                                  ? 'Озвучка ответов выключена'
+                                  : 'Озвучка ответов включена',
+                            ),
+                          ),
+                        );
+                      },
                       onSend: _send,
                     ),
                   ),
@@ -615,136 +637,75 @@ class _HubScreenState extends State<HubScreen> {
         // Не сжимаем по ширине: высота из доступного места, ширина — contain.
         final carH = (constraints.maxHeight * (short ? 0.38 : 0.46))
             .clamp(150.0, 280.0);
-        return Stack(
-          children: [
-            SingleChildScrollView(
-              physics: const ClampingScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(
-                HubTheme.sideInset,
-                4,
-                HubTheme.sideInset,
-                8,
+        // Как Android HomeHub: без боковых FAB музыки/уведомлений/ночи.
+        return SingleChildScrollView(
+          physics: const ClampingScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(
+            HubTheme.sideInset,
+            4,
+            HubTheme.sideInset,
+            8,
+          ),
+          child: Column(
+            children: [
+              const LiveTelematicsStrip(),
+              SizedBox(height: short ? 4 : 10),
+              SizedBox(
+                height: carH,
+                width: double.infinity,
+                child: FittedBox(
+                  fit: BoxFit.contain,
+                  child: Image.asset(
+                    'assets/mood/mood_calm.png',
+                    filterQuality: FilterQuality.high,
+                    errorBuilder: (_, __, ___) => Icon(
+                      Icons.directions_car_filled_rounded,
+                      size: carH * 0.7,
+                      color: HubTheme.primary,
+                    ),
+                  ),
+                ),
               ),
-              child: Column(
-                children: [
-                  const LiveTelematicsStrip(),
-                  SizedBox(height: short ? 4 : 10),
-                  SizedBox(
-                    height: carH,
-                    width: double.infinity,
-                    child: FittedBox(
-                      fit: BoxFit.contain,
-                      child: Image.asset(
-                        'assets/mood/mood_calm.png',
-                        filterQuality: FilterQuality.high,
-                        errorBuilder: (_, __, ___) => Icon(
-                          Icons.directions_car_filled_rounded,
-                          size: carH * 0.7,
-                          color: HubTheme.primary,
-                        ),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: HubTheme.panelOf(context).withValues(alpha: 0.95),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: HubTheme.hairlineOf(context)),
+                  boxShadow: HubTheme.softShadowOf(context),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.spa_outlined,
+                      size: 16,
+                      color: HubTheme.mutedTextOf(context),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _moodLabel,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w500,
+                        color: HubTheme.textOf(context),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: HubTheme.panelOf(context).withValues(alpha: 0.95),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: HubTheme.hairlineOf(context)),
-                      boxShadow: HubTheme.softShadowOf(context),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.spa_outlined,
-                          size: 16,
-                          color: HubTheme.mutedTextOf(context),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          _moodLabel,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w500,
-                            color: HubTheme.textOf(context),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  HubVoiceWave(
-                    moodKey: 'calm',
-                    voiceDialogueActive: _micActive,
-                    onTap: _toggleMic,
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            Positioned(
-              left: 10,
-              top: constraints.maxHeight * 0.28,
-              child: _SideRound(
-                color: const Color(0xFF1A73E8),
-                icon: Icons.music_note_rounded,
-                onTap: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Плеер Android на Web ещё не перенесён — без имитации',
-                      ),
-                    ),
-                  );
-                },
+              const SizedBox(height: 4),
+              HubVoiceWave(
+                moodKey: 'calm',
+                voiceDialogueActive: _micActive,
+                onTap: _toggleMic,
               ),
-            ),
-            Positioned(
-              right: 10,
-              top: constraints.maxHeight * 0.18,
-              child: Column(
-                children: [
-                  _VolumePill(
-                    onTap: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Громкость TTS/плеера — после переноса аудио-слоя',
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  _SideRound(
-                    color: const Color(0xFF1A73E8),
-                    icon: Icons.notifications_none_rounded,
-                    onTap: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Push-уведомления — ограничение браузера / следующий этап',
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  _SideRound(
-                    color: const Color(0xFF5A5A60),
-                    icon: _night
-                        ? Icons.wb_sunny_outlined
-                        : Icons.nightlight_round,
-                    onTap: () => setState(() => _night = !_night),
-                  ),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         );
       },
     );
@@ -973,9 +934,14 @@ class _HubAppBar extends StatelessWidget {
 }
 
 class _FeedCard extends StatelessWidget {
-  const _FeedCard({required this.carName, required this.onOpenChat});
+  const _FeedCard({
+    required this.carName,
+    required this.preview,
+    required this.onOpenChat,
+  });
 
   final String carName;
+  final String preview;
   final VoidCallback onOpenChat;
 
   @override
@@ -987,71 +953,53 @@ class _FeedCard extends StatelessWidget {
         borderRadius: HubTheme.panelRadius,
         onTap: onOpenChat,
         child: Container(
-          padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
           decoration: BoxDecoration(
             borderRadius: HubTheme.panelRadius,
             border: Border.all(color: HubTheme.hairlineOf(context)),
             boxShadow: HubTheme.softShadowOf(context),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ClipOval(
-                    child: Image.asset(
-                      'assets/swallow.png',
-                      width: 44,
-                      height: 44,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => CircleAvatar(
-                        radius: 22,
-                        backgroundColor:
-                            HubTheme.primary.withValues(alpha: 0.12),
-                        child:
-                            const Icon(Icons.pets, color: HubTheme.primary),
+              ClipOval(
+                child: Image.asset(
+                  'assets/mood/mood_calm.png',
+                  width: 44,
+                  height: 44,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => CircleAvatar(
+                    radius: 22,
+                    backgroundColor: HubTheme.primary.withValues(alpha: 0.12),
+                    child: const Icon(Icons.pets, color: HubTheme.primary),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      carName,
+                      style: const TextStyle(
+                        color: HubTheme.primary,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Деньги и расход',
-                          style: TextStyle(
-                            color: HubTheme.primary,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 15,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'У меня нет данных о расходах. Хочешь, запишу пробег? '
-                          'Я всегда рада помочь тебе в пути. 🤝',
-                          maxLines: 4,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: HubTheme.textOf(context),
-                            height: 1.35,
-                            fontSize: 14,
-                          ),
-                        ),
-                      ],
+                    const SizedBox(height: 4),
+                    Text(
+                      preview,
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: HubTheme.textOf(context),
+                        height: 1.35,
+                        fontSize: 14,
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(999),
-                child: LinearProgressIndicator(
-                  value: 0.12,
-                  minHeight: 3,
-                  backgroundColor: HubTheme.hairlineOf(context),
-                  color: HubTheme.primary,
+                  ],
                 ),
               ),
             ],
@@ -1068,9 +1016,11 @@ class _Composer extends StatelessWidget {
     required this.controller,
     required this.sending,
     required this.micActive,
+    required this.ttsMuted,
     required this.chatMode,
     required this.onPlus,
     required this.onMic,
+    required this.onToggleTts,
     required this.onSend,
   });
 
@@ -1078,9 +1028,11 @@ class _Composer extends StatelessWidget {
   final TextEditingController controller;
   final bool sending;
   final bool micActive;
+  final bool ttsMuted;
   final bool chatMode;
   final VoidCallback onPlus;
   final VoidCallback onMic;
+  final VoidCallback onToggleTts;
   final Future<void> Function() onSend;
 
   @override
@@ -1089,9 +1041,12 @@ class _Composer extends StatelessWidget {
       children: [
         if (chatMode) ...[
           IconButton(
-            onPressed: () {},
+            tooltip: ttsMuted ? 'Включить озвучку' : 'Выключить озвучку',
+            onPressed: onToggleTts,
             icon: Icon(
-              Icons.volume_off_outlined,
+              ttsMuted
+                  ? Icons.volume_off_outlined
+                  : Icons.volume_up_outlined,
               color: HubTheme.mutedTextOf(context),
             ),
           ),
@@ -1102,67 +1057,104 @@ class _Composer extends StatelessWidget {
               color: HubTheme.panelOf(context),
               borderRadius: BorderRadius.circular(28),
               boxShadow: HubTheme.softShadowOf(context),
-              border: Border.all(color: HubTheme.hairlineOf(context)),
             ),
             padding: const EdgeInsets.fromLTRB(6, 2, 4, 2),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: controller,
-                    minLines: 1,
-                    maxLines: 4,
-                    textInputAction: TextInputAction.send,
-                    onSubmitted: (_) => onSend(),
-                    decoration: InputDecoration(
-                      hintText: chatMode
-                          ? '«Заправка 500 ₽» — запиши'
-                          : 'Спроси $carName...',
-                      hintStyle: TextStyle(
-                        color: HubTheme.secondaryText.withValues(alpha: 0.55),
-                        fontWeight: FontWeight.w400,
-                        fontSize: 15,
-                      ),
-                      filled: false,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
+            child: AnimatedBuilder(
+              animation: controller,
+              builder: (context, _) {
+                final hasText = controller.text.trim().isNotEmpty;
+                return Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: controller,
+                        minLines: 1,
+                        maxLines: 4,
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: (_) => onSend(),
+                        decoration: InputDecoration(
+                          hintText: chatMode
+                              ? '«Заправка 500 ₽» — запиши'
+                              : carNameAccusativeHint(carName),
+                          hintStyle: TextStyle(
+                            color: HubTheme.secondaryText
+                                .withValues(alpha: 0.55),
+                            fontWeight: FontWeight.w400,
+                            fontSize: 15,
+                          ),
+                          filled: false,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: micActive
-                      ? 'Выключить голосовой разговор'
-                      : 'Голосовой разговор',
-                  onPressed: onMic,
-                  icon: Icon(
-                    micActive ? Icons.graphic_eq_rounded : Icons.mic_none_rounded,
-                    color: HubTheme.primary,
-                  ),
-                ),
-                if (chatMode)
-                  IconButton(
-                    onPressed: sending ? null : () => onSend(),
-                    icon: sending
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.send_rounded),
-                    color: HubTheme.primary,
-                  )
-                else
-                  IconButton(
-                    onPressed: onPlus,
-                    icon: const Icon(Icons.add_rounded),
-                    color: HubTheme.textOf(context),
-                  ),
-              ],
+                    if (chatMode) ...[
+                      IconButton(
+                        tooltip: micActive
+                            ? 'Выключить голосовой разговор'
+                            : 'Голосовой разговор',
+                        onPressed: onMic,
+                        icon: Icon(
+                          micActive
+                              ? Icons.graphic_eq_rounded
+                              : Icons.mic_none_rounded,
+                          color: HubTheme.primary,
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: sending ? null : () => onSend(),
+                        icon: sending
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.send_rounded),
+                        color: HubTheme.primary,
+                      ),
+                    ] else ...[
+                      if (hasText)
+                        IconButton(
+                          onPressed: sending ? null : () => onSend(),
+                          icon: sending
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.send_rounded),
+                          color: HubTheme.primary,
+                        )
+                      else
+                        IconButton(
+                          tooltip: micActive
+                              ? 'Выключить голосовой разговор'
+                              : 'Голосовой разговор',
+                          onPressed: onMic,
+                          icon: Icon(
+                            micActive
+                                ? Icons.graphic_eq_rounded
+                                : Icons.mic_none_rounded,
+                            color: HubTheme.primary,
+                          ),
+                        ),
+                      IconButton(
+                        onPressed: onPlus,
+                        icon: const Icon(Icons.add_rounded),
+                        color: HubTheme.textOf(context),
+                      ),
+                    ],
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -1239,22 +1231,22 @@ class _Capsule extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: HubTheme.panelOf(context),
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(999),
       child: InkWell(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(999),
         onTap: onTap,
         child: Container(
           height: 52,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 10),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(999),
             border: Border.all(color: HubTheme.hairlineOf(context)),
             boxShadow: HubTheme.softShadowOf(context),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 20, color: HubTheme.mutedTextOf(context)),
+              Icon(icon, size: 17, color: HubTheme.mutedTextOf(context)),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
@@ -1263,7 +1255,7 @@ class _Capsule extends StatelessWidget {
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontWeight: FontWeight.w600,
-                    fontSize: 12.5,
+                    fontSize: 11.5,
                     color: HubTheme.textOf(context),
                     height: 1.1,
                   ),
@@ -1334,81 +1326,3 @@ class _StartStop extends StatelessWidget {
   }
 }
 
-class _SideRound extends StatelessWidget {
-  const _SideRound({
-    required this.color,
-    required this.icon,
-    required this.onTap,
-  });
-
-  final Color color;
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: color,
-      shape: const CircleBorder(),
-      elevation: 2,
-      shadowColor: Colors.black26,
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: Icon(icon, color: Colors.white, size: 22),
-        ),
-      ),
-    );
-  }
-}
-
-class _VolumePill extends StatelessWidget {
-  const _VolumePill({required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.white.withValues(alpha: 0.92),
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: onTap,
-        child: Container(
-          width: 40,
-          height: 110,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: HubTheme.hairlineOf(context)),
-            boxShadow: HubTheme.softShadowOf(context),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Padding(
-                padding: EdgeInsets.only(top: 10),
-                child: Icon(Icons.more_horiz, size: 18, color: Colors.black54),
-              ),
-              Container(
-                width: 6,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: Colors.black12,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
-              const Padding(
-                padding: EdgeInsets.only(bottom: 10),
-                child: Icon(Icons.headphones, size: 18, color: Colors.black54),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}

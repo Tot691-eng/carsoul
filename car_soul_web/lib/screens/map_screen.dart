@@ -11,6 +11,7 @@ import '../api_client.dart';
 import '../local_store.dart';
 import '../map_tiles.dart';
 import '../session.dart';
+import '../ui/car_name_hint.dart';
 import '../ui/hub_theme.dart';
 import '../widgets/hub_voice_wave.dart';
 import '../widgets/map_markers.dart';
@@ -843,6 +844,13 @@ class _MapScreenState extends State<MapScreen> {
                         active: _show3dHint,
                         onTap: () {
                           setState(() => _show3dHint = !_show3dHint);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                '3D MapKit Android на Web недоступен — только raster-тайлы',
+                              ),
+                            ),
+                          );
                         },
                         child: const Text(
                           '3D',
@@ -907,16 +915,9 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                       const SizedBox(height: 6),
                       MapSideFab(
-                        tooltip: 'SOS',
+                        icon: Icons.sos,
+                        tooltip: 'SOS — запрос помощи',
                         onTap: _openSos,
-                        child: const Text(
-                          'SOS',
-                          style: TextStyle(
-                            color: HubTheme.primary,
-                            fontWeight: FontWeight.w900,
-                            fontSize: 11,
-                          ),
-                        ),
                       ),
                     ],
                   ),
@@ -1074,53 +1075,65 @@ class _MapScreenState extends State<MapScreen> {
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(28),
                 boxShadow: HubTheme.softShadow,
-                border: Border.all(color: HubTheme.hairlineOf(context)),
               ),
               padding: const EdgeInsets.fromLTRB(14, 2, 4, 2),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _ask,
-                      decoration: InputDecoration(
-                        hintText: 'Спроси Птичку...',
-                        hintStyle: TextStyle(
-                          color:
-                              HubTheme.secondaryText.withValues(alpha: 0.55),
-                        ),
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                      ),
-                      onSubmitted: (v) => unawaited(_askBird(v)),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Голосовой ввод на карте: ограничение браузера — используй текст или Web Speech в следующем этапе',
+              child: AnimatedBuilder(
+                animation: _ask,
+                builder: (context, _) {
+                  final hasText = _ask.text.trim().isNotEmpty;
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _ask,
+                          decoration: InputDecoration(
+                            hintText: carNameAccusativeHint(name),
+                            hintStyle: TextStyle(
+                              color: HubTheme.secondaryText
+                                  .withValues(alpha: 0.55),
+                            ),
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
                           ),
+                          onSubmitted: (v) => unawaited(_askBird(v)),
                         ),
-                      );
-                    },
-                    icon: const Icon(Icons.mic_none_rounded),
-                    color: HubTheme.primary,
-                  ),
-                  IconButton(
-                    tooltip: _mapToolsExpanded
-                        ? 'Скрыть инструменты'
-                        : 'Показать инструменты',
-                    onPressed: _toggleMapTools,
-                    icon: AnimatedRotation(
-                      turns: _mapToolsExpanded ? 0.125 : 0,
-                      duration: const Duration(milliseconds: 220),
-                      child: const Icon(Icons.add_rounded),
-                    ),
-                    color: HubTheme.textOf(context),
-                  ),
-                ],
+                      ),
+                      if (hasText)
+                        IconButton(
+                          onPressed: () => unawaited(_askBird(_ask.text)),
+                          icon: const Icon(Icons.send_rounded),
+                          color: HubTheme.primary,
+                        )
+                      else
+                        IconButton(
+                          onPressed: () {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Голосовой ввод на карте: ограничение браузера — введи текст',
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.mic_none_rounded),
+                          color: HubTheme.primary,
+                        ),
+                      IconButton(
+                        tooltip: _mapToolsExpanded
+                            ? 'Скрыть инструменты'
+                            : 'Показать инструменты',
+                        onPressed: _toggleMapTools,
+                        icon: AnimatedRotation(
+                          turns: _mapToolsExpanded ? 0.125 : 0,
+                          duration: const Duration(milliseconds: 220),
+                          child: const Icon(Icons.add_rounded),
+                        ),
+                        color: HubTheme.textOf(context),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ),

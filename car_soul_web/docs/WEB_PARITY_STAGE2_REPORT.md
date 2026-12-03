@@ -1,7 +1,7 @@
 # WEB_PARITY_STAGE2_REPORT
 
 **Дата:** 2026-12-03 (Europe/Moscow)  
-**Web:** `car_soul_web` **1.0.8**  
+**Web:** `car_soul_web` **1.0.8+10**  
 **Эталон кода:** `car_soul_flutter` (текущий Hub / home_hub_view)  
 **Push/merge:** не выполнялись (по требованию этапа)
 
@@ -95,8 +95,20 @@ Live login против `api.ewaz-m.ru` в этой сессии **не** про
 
 ---
 
+## Follow-up после аудита субагентов
+
+Дополнительно закрыто по отчётам сравнения Hub/Login и Map/Trips:
+
+- убраны боковые FAB хаба (music/volume/push/night), которых нет в Android Hub;
+- composer: mic↔send при тексте, accusative hint, без hairline border;
+- feed card без fake progress / «Деньги и расход»;
+- dock capsules `BorderRadius.circular(999)`;
+- map composer mic↔send + accusative; SOS `Icons.sos`; маркеры авто/я как Android;
+- routes: без demo seed, empty state;
+- register/forgot labels ближе к Android.
+
 ## Итог этапа
 
-Stage 2 **улучшил parity** уже перенесённого слоя (навигация Hub+, Drive/SOS/команды, документы, login chrome, desktop layout, честные LIMIT).  
+Stage 2 **улучшил parity** уже перенесённого слоя (навигация Hub+, Drive/SOS/команды, документы, login/hub chrome, map markers/composer, desktop layout, честные LIMIT).  
 
 **Полный visual+functional parity не заявлен.** Следующие этапы — по MISSING/глубоким PARTIAL из `WEB_PARITY_REPORT.md`.
