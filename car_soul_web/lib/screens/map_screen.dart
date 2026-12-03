@@ -15,6 +15,7 @@ import '../ui/car_name_hint.dart';
 import '../ui/hub_theme.dart';
 import '../widgets/hub_voice_wave.dart';
 import '../widgets/map_markers.dart';
+import 'app_settings_screen.dart';
 import 'cars_screen.dart';
 import 'routes_screen.dart';
 import 'trip_history_screen.dart';
@@ -762,7 +763,16 @@ class _MapScreenState extends State<MapScreen> {
               for (final e in MapTiles.labels.entries)
                 PopupMenuItem(value: e.key, child: Text(e.value)),
             ],
+            icon: const Icon(Icons.layers_outlined),
+          ),
+          IconButton(
+            tooltip: 'Настройки',
             icon: const Icon(Icons.settings_outlined),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const AppSettingsScreen()),
+              );
+            },
           ),
           IconButton(
             tooltip: 'Выйти',

@@ -2,6 +2,7 @@ import 'package:car_soul_web/api_client.dart';
 import 'package:car_soul_web/main.dart';
 import 'package:car_soul_web/screens/login_screen.dart';
 import 'package:car_soul_web/session.dart';
+import 'package:car_soul_web/theme_controller.dart';
 import 'package:car_soul_web/ui/car_name_hint.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -41,7 +42,9 @@ void main() {
 
   testWidgets('app boots to login when logged out', (tester) async {
     final session = Session()..ready = true;
-    await tester.pumpWidget(CarSoulWebApp(session: session));
+    await tester.pumpWidget(
+      CarSoulWebApp(session: session, theme: ThemeController()),
+    );
     await tester.pump(const Duration(milliseconds: 1200));
     expect(find.text('Войти'), findsOneWidget);
   });

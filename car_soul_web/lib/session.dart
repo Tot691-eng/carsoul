@@ -184,6 +184,13 @@ class Session extends ChangeNotifier {
   }
 
   /// После create/update: обновить список и выбрать авто без reload страницы.
+  Future<void> refreshMe() async {
+    try {
+      me = await api.me();
+      notifyListeners();
+    } catch (_) {}
+  }
+
   Future<void> upsertAndSelectCar(Map<String, dynamic> car) async {
     final id = car['id'];
     final next = <Map<String, dynamic>>[];

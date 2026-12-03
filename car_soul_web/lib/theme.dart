@@ -2,54 +2,72 @@ import 'package:flutter/material.dart';
 
 import 'ui/hub_theme.dart';
 
-ThemeData buildCarSoulTheme() {
+ThemeData buildCarSoulTheme({Brightness brightness = Brightness.light}) {
   const primaryRed = HubTheme.primary;
-  final lightColorScheme = ColorScheme.light(
+  final dark = brightness == Brightness.dark;
+  final colorScheme = ColorScheme.fromSeed(
+    seedColor: primaryRed,
+    brightness: brightness,
     primary: primaryRed,
     onPrimary: Colors.white,
-    secondary: primaryRed,
-    onSecondary: Colors.white,
-    error: primaryRed,
-    onError: Colors.white,
   ).copyWith(
-    surface: HubTheme.pageBg,
-    surfaceContainerHighest: const Color(0xFFEEEEF0),
+    surface: dark ? const Color(0xFF121214) : HubTheme.pageBg,
+    surfaceContainerHighest:
+        dark ? const Color(0xFF2A2A2E) : const Color(0xFFEEEEF0),
   );
+
+  final baseText = dark ? ThemeData.dark().textTheme : ThemeData.light().textTheme;
 
   return ThemeData(
     useMaterial3: true,
-    colorScheme: lightColorScheme,
-    scaffoldBackgroundColor: HubTheme.pageBg,
-    canvasColor: HubTheme.pageBg,
-    textTheme: HubTheme.airyTextTheme(ThemeData.light().textTheme),
-    iconTheme: const IconThemeData(color: HubTheme.primaryText, size: 22),
+    brightness: brightness,
+    colorScheme: colorScheme,
+    scaffoldBackgroundColor: colorScheme.surface,
+    canvasColor: colorScheme.surface,
+    textTheme: HubTheme.airyTextTheme(baseText),
+    iconTheme: IconThemeData(
+      color: dark ? Colors.white70 : HubTheme.primaryText,
+      size: 22,
+    ),
     appBarTheme: AppBarTheme(
-      backgroundColor: HubTheme.pageBg,
-      foregroundColor: HubTheme.primaryText,
+      backgroundColor: colorScheme.surface,
+      foregroundColor: dark ? Colors.white : HubTheme.primaryText,
       elevation: 0,
       scrolledUnderElevation: 0,
-      titleTextStyle: HubTheme.airyTextTheme(ThemeData.light().textTheme)
+      titleTextStyle: HubTheme.airyTextTheme(baseText)
           .titleLarge
           ?.copyWith(fontWeight: FontWeight.w500),
     ),
     cardTheme: CardThemeData(
-      color: HubTheme.softPanel,
+      color: dark ? const Color(0xFF1C1C1F) : HubTheme.softPanel,
       elevation: HubTheme.cardElevation,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
-        side: BorderSide(color: Colors.black.withValues(alpha: 0.06)),
+        side: BorderSide(
+          color: dark
+              ? Colors.white.withValues(alpha: 0.08)
+              : Colors.black.withValues(alpha: 0.06),
+        ),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: Colors.white,
+      fillColor: dark ? const Color(0xFF1C1C1F) : Colors.white,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(color: Colors.black.withValues(alpha: 0.08)),
+        borderSide: BorderSide(
+          color: dark
+              ? Colors.white.withValues(alpha: 0.12)
+              : Colors.black.withValues(alpha: 0.08),
+        ),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(color: Colors.black.withValues(alpha: 0.08)),
+        borderSide: BorderSide(
+          color: dark
+              ? Colors.white.withValues(alpha: 0.12)
+              : Colors.black.withValues(alpha: 0.08),
+        ),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
@@ -68,3 +86,6 @@ ThemeData buildCarSoulTheme() {
     ),
   );
 }
+
+ThemeData buildCarSoulDarkTheme() =>
+    buildCarSoulTheme(brightness: Brightness.dark);

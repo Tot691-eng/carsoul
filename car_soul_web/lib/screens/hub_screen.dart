@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../local_store.dart';
-import '../map_tiles.dart';
 import '../session.dart';
 import '../ui/car_name_hint.dart';
 import '../ui/hub_theme.dart';
@@ -10,6 +9,7 @@ import '../widgets/drive_controls_sheet.dart';
 import '../widgets/hub_voice_wave.dart';
 import '../widgets/telematics_strip.dart';
 import 'achievements_screen.dart';
+import 'app_settings_screen.dart';
 import 'cars_screen.dart';
 import 'economy_save_sheet.dart';
 import 'economy_screen.dart';
@@ -445,60 +445,9 @@ class _HubScreenState extends State<HubScreen> {
     );
   }
 
-  void _openMapProviderSettings() {
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      backgroundColor: HubTheme.panelOf(context),
-      builder: (ctx) {
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 16, 8),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Слой карты',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 17,
-                      color: HubTheme.textOf(ctx),
-                    ),
-                  ),
-                ),
-              ),
-              for (final e in MapTiles.labels.entries)
-                ListTile(
-                  title: Text(e.value),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
-                    await LocalStore.saveMapProvider(e.key);
-                    if (!ctx.mounted) return;
-                    Navigator.pop(ctx);
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Карта: ${e.value}')),
-                    );
-                  },
-                ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
-                child: Text(
-                  'Полный экран настроек Android — следующий этап. '
-                  'Здесь доступен выбор тайлов карты.',
-                  style: TextStyle(
-                    color: HubTheme.mutedTextOf(ctx),
-                    fontSize: 12.5,
-                    height: 1.35,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
+  void _openSettings() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const AppSettingsScreen()),
     );
   }
 
@@ -527,7 +476,7 @@ class _HubScreenState extends State<HubScreen> {
             onBack: () => setState(() => _chatOpen = false),
             onProfile: () => _openAchievements(tab: 0),
             onCars: () => _push(const CarsScreen()),
-            onSettings: _openMapProviderSettings,
+            onSettings: _openSettings,
             onLogout: () => context.read<Session>().logout(),
           ),
           Expanded(

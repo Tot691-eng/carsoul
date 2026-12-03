@@ -157,6 +157,71 @@ class LocalStore {
     await (await _p).setString('map_provider', id);
   }
 
+  // —— App settings (ключи как Android где возможно) ——
+  static const themeModeKey = 'app_theme_mode';
+  static const notificationLevelKey = 'app_notification_level_v1';
+  static const enhancedTelemetryKey = 'app_enhanced_telemetry_control';
+  static const sosFriendNotifyKey = 'sos_friend_notifications_enabled_v1';
+  static const sosContactsKey = 'sos_emergency_contacts_v1';
+  static const mapFabRightKey = 'map_car_me_fab_right';
+  static const lastYookassaPaymentKey = 'last_yookassa_payment_id_v1';
+
+  static Future<String> loadThemeMode() async {
+    return (await _p).getString(themeModeKey) ?? 'system';
+  }
+
+  static Future<void> saveThemeMode(String mode) async {
+    await (await _p).setString(themeModeKey, mode);
+  }
+
+  static Future<String> loadNotificationLevel() async {
+    return (await _p).getString(notificationLevelKey) ?? 'all';
+  }
+
+  static Future<void> saveNotificationLevel(String level) async {
+    await (await _p).setString(notificationLevelKey, level);
+  }
+
+  static Future<bool> loadEnhancedTelemetry() async {
+    return (await _p).getBool(enhancedTelemetryKey) ?? true;
+  }
+
+  static Future<void> saveEnhancedTelemetry(bool v) async {
+    await (await _p).setBool(enhancedTelemetryKey, v);
+  }
+
+  static Future<bool> loadSosFriendNotify() async {
+    return (await _p).getBool(sosFriendNotifyKey) ?? true;
+  }
+
+  static Future<void> saveSosFriendNotify(bool v) async {
+    await (await _p).setBool(sosFriendNotifyKey, v);
+  }
+
+  static Future<bool> loadMapFabRight() async {
+    return (await _p).getBool(mapFabRightKey) ?? false;
+  }
+
+  static Future<void> saveMapFabRight(bool v) async {
+    await (await _p).setBool(mapFabRightKey, v);
+  }
+
+  static Future<List<Map<String, dynamic>>> loadSosContacts() async {
+    return _decodeList((await _p).getString(sosContactsKey));
+  }
+
+  static Future<void> saveSosContacts(List<Map<String, dynamic>> items) async {
+    await (await _p).setString(sosContactsKey, jsonEncode(items));
+  }
+
+  static Future<String?> loadLastYookassaPaymentId() async {
+    return (await _p).getString(lastYookassaPaymentKey);
+  }
+
+  static Future<void> saveLastYookassaPaymentId(String id) async {
+    await (await _p).setString(lastYookassaPaymentKey, id);
+  }
+
   // —— Prefs авто (как Android car_{id}_*) ——
   static String _carField(Object? carId, String field) =>
       'car_${carId ?? 0}_$field';

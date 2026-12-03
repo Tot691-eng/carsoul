@@ -304,6 +304,61 @@ class ApiClient {
     return await get('/auth/me');
   }
 
+  /// PATCH /auth/me — профиль (как Android updateAuthMe).
+  Future<Map<String, dynamic>> updateMe(Map<String, dynamic> body) async {
+    return await patch('/auth/me', body);
+  }
+
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    await post('/auth/change-password', {
+      'current_password': currentPassword,
+      'new_password': newPassword,
+    });
+  }
+
+  Future<void> sendSupportMessage({
+    required String kind,
+    required String body,
+    String? subject,
+    String? appVersion,
+  }) async {
+    await post('/support/message', {
+      'kind': kind,
+      'body': body,
+      if (subject != null && subject.isNotEmpty) 'subject': subject,
+      if (appVersion != null && appVersion.isNotEmpty) 'app_version': appVersion,
+    });
+  }
+
+  Future<Map<String, dynamic>> billingStatus() async {
+    return await get('/billing/status');
+  }
+
+  Future<Map<String, dynamic>> billingTariffs() async {
+    return await get('/billing/tariffs');
+  }
+
+  Future<Map<String, dynamic>> createBillingPayment({
+    String? tariffKey,
+  }) async {
+    final body = <String, dynamic>{};
+    if (tariffKey != null && tariffKey.trim().isNotEmpty) {
+      body['tariff_key'] = tariffKey.trim();
+    }
+    return await post('/billing/create-payment', body);
+  }
+
+  Future<Map<String, dynamic>> syncBillingPayment({String? paymentId}) async {
+    final body = <String, dynamic>{};
+    if (paymentId != null && paymentId.trim().isNotEmpty) {
+      body['payment_id'] = paymentId.trim();
+    }
+    return await post('/billing/sync-payment', body);
+  }
+
   Future<List<Map<String, dynamic>>> cars() async {
     final data = await get('/cars/');
     final items = data['items'] as List<dynamic>? ?? const [];

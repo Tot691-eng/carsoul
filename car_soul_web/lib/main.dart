@@ -7,23 +7,33 @@ import 'screens/shell_screen.dart';
 import 'screens/splash_screen.dart';
 import 'session.dart';
 import 'theme.dart';
+import 'theme_controller.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final session = Session();
+  final theme = ThemeController();
   // Не ждём сеть: prefs с таймаутом, UI сразу.
   try {
-    await session.bootstrap().timeout(const Duration(seconds: 4));
+    await Future.wait([
+      session.bootstrap().timeout(const Duration(seconds: 4)),
+      theme.load().timeout(const Duration(seconds: 3)),
+    ]);
   } catch (_) {
     session.ready = true;
   }
-  runApp(CarSoulWebApp(session: session));
+  runApp(CarSoulWebApp(session: session, theme: theme));
 }
 
 class CarSoulWebApp extends StatefulWidget {
-  const CarSoulWebApp({super.key, required this.session});
+  const CarSoulWebApp({
+    super.key,
+    required this.session,
+    required this.theme,
+  });
 
   final Session session;
+  final ThemeController theme;
 
   @override
   State<CarSoulWebApp> createState() => _CarSoulWebAppState();
@@ -34,41 +44,50 @@ class _CarSoulWebAppState extends State<CarSoulWebApp> {
 
   @override
   Widget build(BuildContext context) {
-    return ChangeNotifierProvider.value(
-      value: widget.session,
-      child: MaterialApp(
-        title: 'Car Soul',
-        debugShowCheckedModeBanner: false,
-        theme: buildCarSoulTheme(),
-        locale: const Locale('ru'),
-        supportedLocales: const [Locale('ru'), Locale('en')],
-        localizationsDelegates: const [
-          GlobalMaterialLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-        ],
-        home: _splash
-            ? SplashScreen(
-                onDone: () => setState(() => _splash = false),
-              )
-            : Consumer<Session>(
-                builder: (context, s, _) {
-                  if (!s.ready) {
-                    return const Scaffold(
-                      backgroundColor: Colors.white,
-                      body: Center(
-                        child: Image(
-                          image: AssetImage('assets/splash_carsoul.png'),
-                          height: 140,
-                        ),
-                      ),
-                    );
-                  }
-                  return s.isLoggedIn
-                      ? const ShellScreen()
-                      : const LoginScreen();
-                },
-              ),
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: widget.session),
+        ChangeNotifierProvider.value(value: widget.theme),
+      ],
+      child: Consumer<ThemeController>(
+        builder: (context, themeCtrl, _) {
+          return MaterialApp(
+            title: 'Car Soul',
+            debugShowCheckedModeBanner: false,
+            theme: buildCarSoulTheme(),
+            darkTheme: buildCarSoulDarkTheme(),
+            themeMode: themeCtrl.mode,
+            locale: const Locale('ru'),
+            supportedLocales: const [Locale('ru'), Locale('en')],
+            localizationsDelegates: const [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            home: _splash
+                ? SplashScreen(
+                    onDone: () => setState(() => _splash = false),
+                  )
+                : Consumer<Session>(
+                    builder: (context, s, _) {
+                      if (!s.ready) {
+                        return const Scaffold(
+                          backgroundColor: Colors.white,
+                          body: Center(
+                            child: Image(
+                              image: AssetImage('assets/splash_carsoul.png'),
+                              height: 140,
+                            ),
+                          ),
+                        );
+                      }
+                      return s.isLoggedIn
+                          ? const ShellScreen()
+                          : const LoginScreen();
+                    },
+                  ),
+          );
+        },
       ),
     );
   }
