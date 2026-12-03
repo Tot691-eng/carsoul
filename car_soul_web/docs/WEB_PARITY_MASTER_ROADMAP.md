@@ -1,0 +1,100 @@
+# WEB_PARITY_MASTER_ROADMAP — Android → Web
+
+**Дата:** 2026-12-03 (Europe/Moscow)  
+**Ветка:** `cursor/web-parity-audit-934b`  
+**Опора:** `WEB_PARITY_STAGE3_6_AUDIT.md` + отчёты STAGE 3.0–3.5  
+**Правило:** Android = эталон · Backend/Android не меняем · Push запрещён · Stage 3.5 не переписываем
+
+---
+
+## Завершено
+
+| Этап | Содержание | Commit (ориентир) |
+|------|------------|-------------------|
+| 3.0–3.4 | Prep, Cars, Settings, DM, Parts | см. историю ветки |
+| **3.5.1–3.5.4** | OSAGO / Payment / KASKO / Documents | `3a5a378`…`4d92234` |
+
+---
+
+## Очередь Stage 3.6+
+
+Порядок: **критические ошибки данных → телематика → основные MISSING → интеграции → дизайн → extras**.  
+Дизайн-rewrites **не** раньше фикса достоверности телематики (иначе UI врёт).
+
+### Stage 3.6.1 — Telematics trust (Hub strip) — **P0 / текущий**
+
+| | |
+|--|--|
+| **Цель** | Не показывать устаревшие/пустые данные как актуальные; null speed ≠ 0 |
+| **Android** | `telemetry_link.dart`, `telemetry_time_utils.dart`, Hub metrics |
+| **Web** | `telematics_strip.dart`, новые utils |
+| **API** | `GET /telemetry/{id}/location`, `/sensors` (без смены контракта) |
+| **Зависимости** | Нет |
+| **Готово** | TelemetryLink 45м; «— км/ч»; quiet labels; poll 30с; analyze/test/build |
+| **Тесты** | `telemetry_link_parity_test.dart` |
+| **LIMIT** | Не полный CarTelemetryCache; не real tracker E2E |
+
+### Stage 3.6.2 — Telemetry cache + motion + map link labels — **P0**
+
+| | |
+|--|--|
+| **Цель** | Порт ключевых правил `CarTelemetryCache.writeMotion` / map link status |
+| **Android** | `car_telemetry_cache.dart`, map_telemetry |
+| **Web** | services + map_screen status |
+| **API** | location/sensors |
+| **Зависимости** | 3.6.1 |
+| **Готово** | Едет/холостые со streak; map «нет связи N»; без null→0 |
+| **LIMIT** | Full tow/charge alerts optional follow-up |
+
+### Stage 3.6.3 — Commands + EngineRun confirmation — **P1**
+
+| | |
+|--|--|
+| **Цель** | Команды с подтверждением по напряжению/ignition как Android |
+| **Android** | `engine_run_state.dart`, drive controls |
+| **Web** | drive sheet + prefs evidence |
+| **API** | `/telemetry/{id}/command`, sensors |
+| **Зависимости** | 3.6.2 желателен |
+| **LIMIT** | SMS fallback = BROWSER_LIMIT |
+
+### Stage 3.6.4 — Virtual odometer + trip dedup — **P1**
+
+| | |
+|--|--|
+| **Цель** | Нет двойного пробега; tracker mileage priority |
+| **Android** | `virtual_odometer_service`, `tracker_trip_history_sync` |
+| **Web** | новые services + trip history |
+| **API** | trips/track/car mileage |
+| **Зависимости** | 3.6.2 |
+| **VERIFY** | Real tracker trips |
+
+### Stage 3.6.5 — Missing core screens batch A — **P1**
+
+Family access, garage friends, car memory / our path (local-first).
+
+### Stage 3.6.6 — Economy depth — **P2**
+
+Fuel deals, parking, toll, savings screens (existing APIs only).
+
+### Stage 3.6.7 — Garage / community depth — **P2**
+
+Add post/listing, profile entry to DM, community filters.
+
+### Stage 3.6.8 — Design polish pass — **P2**
+
+После 3.6.1–3.6.4: empty/error/loading parity, wide layout, Hub density — **без** нового брендбука.
+
+### Stage 3.6.9 — Voice Web path — **BROWSER_LIMIT**
+
+Честный Web Speech или documented LIMIT; без fake STT.
+
+### Stage 3.6.10 — Push — **BLOCKED / LIMIT**
+
+Без Backend WebPush — только UI LIMIT. Стоп с описанием блокера, если продукт потребует FULL.
+
+---
+
+## Регрессия на каждом коммите
+
+`flutter analyze lib test` · `flutter test` · `flutter build web --release`  
+Не ломать Stage 3.5 insurance/docs.
