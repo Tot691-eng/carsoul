@@ -1,9 +1,9 @@
 # WEB_PARITY_STAGE3_5_REPORT — OSAGO + KASKO + Documents
 
-**Статус документа:** 3.5.1 DONE · 3.5.2–3.5.4 NOT STARTED  
+**Статус документа:** 3.5.1 DONE · 3.5.2 DONE · 3.5.3–3.5.4 NOT STARTED  
 **Дата:** 2026-12-03 (Europe/Moscow)  
-**База:** Stage 3.4 `e308b3bb1af200055d48b50774b19f303fa5ee37` · Web **1.0.15+17**  
-**Локальный commit 3.5.1:** `feat(web): Stage 3.5.1…` на `cursor/web-parity-audit-934b` · push не выполнялся  
+**База:** Stage 3.4 `e308b3bb1af200055d48b50774b19f303fa5ee37` · Web **1.0.16+18**  
+**Локальные commits 3.5.1–3.5.2** на `cursor/web-parity-audit-934b` · push не выполнялся  
 **Опора:** `WEB_PARITY_STAGE3_5_AUDIT.md` + подтверждённая архитектура трёх контуров
 
 ---
@@ -37,7 +37,7 @@ Web интегрирует реальный Backend `/partners/polis-online/*` +
 | Min premium 1200 | `PolisOsagoOffer.minOsagoPremiumRub` / `isSelectable` | DONE (модель; UI выбора — 3.5.2) |
 
 **Сознательно отложено (не 3.5.1):**
-- `OsagoOffersScreen` / payment-link → 3.5.2 (кнопки → SnackBar)
+- `OsagoOffersScreen` / payment-link → **3.5.2 DONE**
 - KASKO form → 3.5.3 (SnackBar)
 - Documents editor → 3.5.4
 - previous-osago UI
@@ -56,7 +56,7 @@ Web интегрирует реальный Backend `/partners/polis-online/*` +
    - `draftHash` пишется в prefs сразу после создания черновика Polis (`onDraftReady`), до конца poll.  
    - `main` → `restore(api: session.api)` — bind + resume poll, **без** Service Worker / fake background.  
    - `running` без hash → честный `error` («прерван… запустите снова»), form/draft формы остаются.  
-   - `done` + TTL 2h → в память job поднимаются offers из prefs **только как метаданные** (счётчик «с ценой ≥1200», freshness). Deals hub показывает **баннер-сводку + SnackBar «список — 3.5.2»**, **не** экран/карточки страховых.  
+   - `done` + TTL 2h → в память job поднимаются offers из prefs **только как метаданные** (счётчик «с ценой ≥1200», freshness). Deals hub показывает **баннер** → переход на `OsagoOffersScreen` (3.5.2).  
    - Restore: `main` (F5 / холодный старт) **и** `Session.login` / `register` (повторная авторизация).
 
 ---
@@ -66,7 +66,7 @@ Web интегрирует реальный Backend `/partners/polis-online/*` +
 | Подэтап | Статус |
 |---------|--------|
 | 3.5.1 Economy + Calculator | **DONE** (локальный commit) |
-| 3.5.2 Offers + Payment | **NOT STARTED** |
+| 3.5.2 Offers + Payment | **DONE** |
 | 3.5.3 KASKO Request | **NOT STARTED** |
 | 3.5.4 Car Documents | **NOT STARTED** |
 
@@ -82,6 +82,26 @@ Web интегрирует реальный Backend `/partners/polis-online/*` +
 
 ---
 
-## 5. Следующий шаг (после вашей проверки)
+## 5. Stage 3.5.2 — что сделано
 
-**3.5.2** — Offers screen + finalize + payment-link (внешний URL), без автозаписи в документы; отдельный локальный commit.
+| Компонент | Файл | Статус |
+|-----------|------|--------|
+| Offers + finalize + payment-link | `lib/screens/osago_offers_screen.dart` | DONE |
+| Навигация deals / calculator | `economy_insurance_deals_screen.dart`, `osago_calculator_screen.dart` | DONE |
+| Внешняя оплата (`openUrl`) | `PolisOnlineService` | DONE |
+| SnackBar: оплата внешняя, документы не трогаем | `OsagoOffersScreen._showExternalPaymentSnack` | DONE |
+| Тесты 3.5.2 | `test/osago_stage352_parity_test.dart` | DONE |
+
+**Оплата:** выбор `isSelectable` (≥1200 ₽) → `waitUntilInsurerReady` → `finalizeOsagoOfferWithRetry` → `fetchPaymentLink` → `openUrl`. Записи в документы нет.
+
+## 6. Verify 3.5.2
+
+| Check | Result |
+|-------|--------|
+| `flutter analyze lib test` | No issues |
+| `flutter test` 351+352 | **14 passed** |
+| Docs write after pay | **нет** |
+
+## 7. Следующий шаг
+
+**3.5.3** — KASKO request screen.

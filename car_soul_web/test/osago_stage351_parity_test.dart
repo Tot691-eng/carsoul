@@ -177,7 +177,7 @@ void main() {
     expect(find.text('КАСКО'), findsOneWidget);
   });
 
-  testWidgets('done job on deals hub is summary only — no offers list UI',
+  testWidgets('done job on deals hub shows entry — offers on separate screen',
       (tester) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
@@ -226,11 +226,11 @@ void main() {
     );
     await tester.pump();
     expect(find.textContaining('Есть готовый расчёт ОСАГО'), findsOneWidget);
-    expect(find.textContaining('следующий этап'), findsOneWidget);
-    // Stage 3.5.2 UI must not appear yet:
+    expect(find.textContaining('открыть список'), findsOneWidget);
+    // Offers list is on OsagoOffersScreen (3.5.2), not on deals hub itself:
     expect(find.text('Ингосстрах'), findsNothing);
     expect(find.text('ВСК'), findsNothing);
-    expect(find.textContaining('Оплатить'), findsNothing);
+    expect(find.text('Предложения ОСАГО'), findsNothing);
   });
 
   testWidgets('OsagoCalculatorScreen title and consent present', (tester) async {

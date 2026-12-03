@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/polis_kbm_result.dart';
+import '../models/polis_osago_offer.dart';
 import '../models/polis_online_config.dart';
 import '../session.dart';
 import '../services/osago_calculation_job_service.dart';
@@ -9,6 +10,7 @@ import '../services/polis_online_service.dart';
 import '../ui/hub_theme.dart';
 import '../utils/feature_flags.dart';
 import 'osago_calculator_screen.dart';
+import 'osago_offers_screen.dart';
 
 /// Страхование в Car Soul (расчёт и оформление полисов) — Stage 3.5.1.
 class EconomyInsuranceDealsScreen extends StatefulWidget {
@@ -92,19 +94,20 @@ class _EconomyInsuranceDealsScreenState
     });
   }
 
-  /// 3.5.2 ещё не реализован — только уведомление о сохранённом расчёте.
-  void _openSavedOffersDeferred() {
+  void _openSavedOffers() {
     final job = OsagoCalculationJobService.instance;
     final id = _carId;
-    if (id == null || !job.hasReusableOffersForCar(id)) return;
-    final priced = job.offers.where((o) => o.isSelectable).length;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          priced > 0
-              ? 'Есть расчёт ($priced с ценой ≥1200 ₽). '
-                  'Список предложений — в этапе 3.5.2.'
-              : 'Есть сохранённый расчёт. Список предложений — в этапе 3.5.2.',
+    final hash = (job.draftHash ?? '').trim();
+    if (id == null || !job.hasReusableOffersForCar(id) || hash.length < 8) {
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => OsagoOffersScreen(
+          car: widget.car,
+          draftHash: hash,
+          offers: List<PolisOsagoOffer>.from(job.offers),
+          initialNotice: job.notice,
         ),
       ),
     );
@@ -232,7 +235,7 @@ class _EconomyInsuranceDealsScreenState
                       borderRadius: BorderRadius.circular(12),
                       child: InkWell(
                         borderRadius: BorderRadius.circular(12),
-                        onTap: _openSavedOffersDeferred,
+                        onTap: _openSavedOffers,
                         child: Padding(
                           padding: const EdgeInsets.all(14),
                           child: Row(
@@ -262,7 +265,7 @@ class _EconomyInsuranceDealsScreenState
                                     const SizedBox(height: 2),
                                     Text(
                                       '${job.offersFreshnessLabel}. '
-                                      'Список предложений — следующий этап.',
+                                      'Нажмите, чтобы открыть список.',
                                       style: TextStyle(
                                         fontSize: 12,
                                         height: 1.35,

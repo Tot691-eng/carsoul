@@ -12,6 +12,7 @@ import '../services/polis_online_service.dart';
 import '../utils/polis_osago_form.dart';
 import '../utils/polis_plate.dart';
 import '../widgets/osago_address_suggest_field.dart';
+import 'osago_offers_screen.dart';
 import 'privacy_policy_screen.dart';
 import '../ui/hub_theme.dart';
 
@@ -956,7 +957,7 @@ class _OsagoCalculatorScreenState extends State<OsagoCalculatorScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Расчёт ОСАГО запущен. Список предложений — в этапе 3.5.2.',
+            'Расчёт ОСАГО идёт в фоне. Готовый список откроется из раздела страхования.',
           ),
           duration: Duration(seconds: 4),
         ),
@@ -1050,17 +1051,23 @@ class _OsagoCalculatorScreenState extends State<OsagoCalculatorScreen> {
                           padding: const EdgeInsets.only(bottom: 12),
                           child: OutlinedButton.icon(
                             onPressed: () {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Список предложений ОСАГО — в этапе 3.5.2',
+                              final job = OsagoCalculationJobService.instance;
+                              final hash = (job.draftHash ?? '').trim();
+                              if (hash.length < 8) return;
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => OsagoOffersScreen(
+                                    car: _activeCar,
+                                    draftHash: hash,
+                                    offers: List.from(job.offers),
+                                    initialNotice: job.notice,
                                   ),
                                 ),
                               );
                             },
                             icon: const Icon(Icons.receipt_long_outlined),
                             label: Text(
-                              'Готовый расчёт ОСАГО · '
+                              'Открыть готовый расчёт ОСАГО · '
                               '${OsagoCalculationJobService.instance.offersFreshnessLabel}',
                             ),
                           ),
