@@ -1,7 +1,7 @@
 # WEB_PARITY_STAGE3_6_REPORT
 
 **Дата:** 2026-12-03 (Europe/Moscow)  
-**Статус:** Audit DONE · **3.6.1–3.6.5b DONE** · далее friends/memory + 3.6.6  
+**Статус:** Audit DONE · **3.6.1–3.6.5c DONE** · далее 3.6.6 economy depth  
 **Аудит:** `WEB_PARITY_STAGE3_6_AUDIT.md` · Roadmap: `WEB_PARITY_MASTER_ROADMAP.md`
 
 ---
@@ -135,3 +135,25 @@ Garage friends, car memory / our path — следующий коммит.
 | `flutter analyze` / `flutter test` | **No issues** / **75/75** |
 | `flutter build web --release` | **OK** |
 | Real tracker ACK | **Не E2E** |
+
+---
+
+## Stage 3.6.5c — Friends / Car Memory / Our Path
+
+### Перенесено
+- Social friends API client + `GarageFriendsScreen` + slim `GarageUserProfileScreen`
+- Entry: My Garage → friends icon (без phone contacts — **BROWSER_LIMIT**)
+- `CarMemoryService` + `CarMemoryScreen` (local prefs `car_{id}_memory_v1`); Hub «Информация»
+- `OurPathService` + `OurPathScreen`; Achievements → «Наш путь»
+- Daily km ledger on virtual odometer
+
+### Не в scope
+Story/GPT acquaintance, contact match, bond counters, full foreign-profile shop merge.
+
+### Verify
+| Check | Result |
+|-------|--------|
+| `friends_memory_path_parity_test` | **6/6** |
+| `flutter analyze` / `flutter test` | **No issues** / **81/81** |
+| `flutter build web --release` | **OK** |
+| Live friends / filled Our Path | **Не E2E** |

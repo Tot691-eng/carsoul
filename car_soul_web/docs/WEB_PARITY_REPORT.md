@@ -1,6 +1,6 @@
 # WEB_PARITY_REPORT — соответствие Web ↔ Android
 
-**Дата обновления:** 2026-12-03 (Europe/Moscow) — **Stage 3.6.5b**  
+**Дата обновления:** 2026-12-03 (Europe/Moscow) — **Stage 3.6.5c**  
 **Web:** `car_soul_web` **1.0.17+19**  
 **Эталон:** `car_soul_flutter`  
 **Статус:** частичный перенос — **не** полный parity.  
@@ -15,23 +15,23 @@
 
 | Раздел | Android | Web | Паритет | Комментарий |
 |--------|---------|-----|---------|-------------|
-| Hub / Chat / Drive / Map / Trips | полный | API | PARTIAL | EngineRun + cmd poll 3.6.3/5b |
+| Hub / Chat / Drive / Map / Trips | полный | API | PARTIAL | EngineRun + cmd poll |
 | AddCar / catalog | полный | полный | FULL | live VERIFY |
-| CarDetails + Family | полный | core+share | PARTIAL | 3.6.5a family |
+| CarDetails + Family | полный | core+share | PARTIAL | 3.6.5a |
 | App Settings | полный | секции+API | PARTIAL | Voice/Push LIMIT |
 | UserAccount | полный | PATCH me | FULL (core) | live VERIFY |
 | Billing | YooKassa | create/sync/tariffs | PARTIAL | live VERIFY |
 | Theme | да | light/dark/system | FULL | |
-| Garage DM | полный | list+thread+poll | PARTIAL | friends graph MISSING |
+| Garage DM + Friends | полный | DM + friends/search | PARTIAL | contacts BROWSER_LIMIT |
 | Parts ZZap | search/lookup | PartsSearchScreen | FULL (core) | live VERIFY |
 | **OSAGO / KASKO / Docs** | полный | 3.5.1–3.5.4 | **FULL (core)** | live Polis VERIFY |
-| Telematics Hub/Map | полный | trust+motion+odo+inputs | PARTIAL | panel/weather MISSING; hardware VERIFY |
+| Car Memory / Our Path | полный | local prefs screens | PARTIAL | no story/GPT; ledger needs trips |
+| Telematics Hub/Map | полный | trust+motion+odo+inputs | PARTIAL | panel MISSING; hardware VERIFY |
 | Push | полный | LIMIT | BLOCKED | нужен WebPush backend |
 
 ---
 
 ## Stage 3.6 кратко
 
-Аудит: `WEB_PARITY_STAGE3_6_AUDIT.md`. Roadmap: `WEB_PARITY_MASTER_ROADMAP.md`.  
-Сделано: 3.6.1–3.6.5a + **3.6.5b** (`inputs` voltage/speed/ign + command status poll).  
-Далее: friends/memory, economy depth, design polish. Телематика FULL только с real tracker.
+Сделано: **3.6.1–3.6.5c** (telematics + family + friends/memory/path).  
+Далее: **3.6.6** economy depth. Push остаётся BLOCKED.

@@ -5,6 +5,7 @@ import '../session.dart';
 import '../ui/hub_theme.dart';
 import 'cars_screen.dart';
 import 'garage_chat_list_screen.dart';
+import 'garage_friends_screen.dart';
 
 /// «Мой гараж» — соц. раздел как в Android (лента / чаты / магазин).
 class MyGarageScreen extends StatefulWidget {
@@ -135,6 +136,15 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Друзья',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const GarageFriendsScreen()),
+              );
+            },
+            icon: const Icon(Icons.people_outline),
+          ),
           IconButton(
             tooltip: 'Мои авто',
             onPressed: () {

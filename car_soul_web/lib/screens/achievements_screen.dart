@@ -1,13 +1,43 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../services/virtual_odometer_service.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
+import 'our_path_screen.dart';
 
 class AchievementsScreen extends StatelessWidget {
   const AchievementsScreen({super.key, this.embedInParent = false});
 
   final bool embedInParent;
+
+  Future<void> _openOurPath(BuildContext context) async {
+    final session = context.read<Session>();
+    final car = session.selectedCar;
+    final idRaw = car?['id'];
+    final id = idRaw is int ? idRaw : int.tryParse('$idRaw') ?? 0;
+    var days = 0;
+    final created = DateTime.tryParse('${car?['created_at'] ?? ''}');
+    if (created != null) {
+      days = DateTime.now().difference(created).inDays.clamp(0, 100000);
+    }
+    var km = 0;
+    if (id > 0) {
+      final mileageRaw = car?['mileage'] ?? car?['odometer_km'] ?? 0;
+      final fallback =
+          mileageRaw is num ? mileageRaw.round() : int.tryParse('$mileageRaw') ?? 0;
+      km = await VirtualOdometerService.getEffectiveMileage(
+        carId: id,
+        fallbackBaseMileage: fallback,
+      );
+    }
+    if (!context.mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => OurPathScreen(daysTogether: days, kmTogether: km),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -37,6 +67,17 @@ class AchievementsScreen extends StatelessWidget {
           style: TextStyle(color: HubTheme.mutedTextOf(context)),
         ),
         const SizedBox(height: 14),
+        InkWell(
+          onTap: () => _openOurPath(context),
+          borderRadius: BorderRadius.circular(16),
+          child: _tile(
+            Icons.auto_stories_outlined,
+            'Наш путь',
+            '→',
+            'Пробег, заправки и траты по месяцам',
+          ),
+        ),
+        const SizedBox(height: 10),
         _tile(
           Icons.auto_awesome,
           'Связь',

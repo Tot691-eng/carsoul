@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -18,6 +19,52 @@ class VirtualOdometerService {
   static String _lastTsKey(int carId) => 'car_${carId}_last_geo_ts';
   static String _manualLockKey(int carId) =>
       'car_${carId}_mileage_manual_lock_until';
+  static String _dailyKmLedgerKey(int carId) =>
+      'car_${carId}_daily_km_ledger_v1';
+
+  static DateTime _dayKey(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  /// Накопленные км/день по GPS (для «Наш путь» / экономики).
+  static Future<Map<DateTime, int>> readDailyKmLedger(int carId) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_dailyKmLedgerKey(carId));
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final map = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      final out = <DateTime, int>{};
+      for (final e in map.entries) {
+        final d = DateTime.tryParse(e.key);
+        final km =
+            e.value is num ? e.value.round() : int.tryParse('${e.value}');
+        if (d != null && km != null && km > 0) {
+          out[_dayKey(d)] = km;
+        }
+      }
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> mergeDailyKmLedger(
+    int carId,
+    Map<DateTime, int> batch,
+  ) async {
+    if (batch.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    final existing = await readDailyKmLedger(carId);
+    for (final e in batch.entries) {
+      final key = _dayKey(e.key);
+      final prev = existing[key] ?? 0;
+      if (e.value > prev) existing[key] = e.value;
+    }
+    final cutoff = _dayKey(DateTime.now().subtract(const Duration(days: 400)));
+    existing.removeWhere((d, _) => d.isBefore(cutoff));
+    final encoded = <String, int>{
+      for (final e in existing.entries) e.key.toIso8601String(): e.value,
+    };
+    await prefs.setString(_dailyKmLedgerKey(carId), jsonEncode(encoded));
+  }
 
   static Future<int> getManualBaseMileage({
     required int carId,
@@ -136,6 +183,12 @@ class VirtualOdometerService {
       )) {
         final old = prefs.getDouble(_satelliteKmKey(carId)) ?? 0.0;
         await prefs.setDouble(_satelliteKmKey(carId), old + distanceKm);
+        final day = _dayKey(currDt ?? DateTime.now());
+        final ledger = await readDailyKmLedger(carId);
+        final prevDay = ledger[day] ?? 0;
+        await mergeDailyKmLedger(carId, {
+          day: prevDay + distanceKm.round(),
+        });
       }
     }
 

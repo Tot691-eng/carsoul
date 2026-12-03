@@ -13,7 +13,7 @@ import 'cars_screen.dart';
 import 'economy_save_sheet.dart';
 import 'economy_screen.dart';
 import 'hub_tab_host_screen.dart';
-import 'info_screen.dart';
+import 'car_memory_screen.dart';
 import 'map_screen.dart';
 import 'my_garage_screen.dart';
 import 'repairs_screen.dart';
@@ -159,7 +159,7 @@ class _HubScreenState extends State<HubScreen> {
         initialIndex: tab,
         pages: const [
           AchievementsScreen(embedInParent: true),
-          InfoScreen(embedInParent: true),
+          CarMemoryScreen(embedInParent: true),
         ],
       ),
     );

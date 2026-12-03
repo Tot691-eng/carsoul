@@ -1026,6 +1026,57 @@ class ApiClient {
     return await post('/social/messages/with/$peerId', body);
   }
 
+  // --- Social friends (Android ApiService parity) ---
+  Future<List<Map<String, dynamic>>> getSocialFriends() async {
+    final data = await get('/social/friends');
+    final items = (data['items'] as List?) ?? const [];
+    return [
+      for (final e in items)
+        if (e is Map) Map<String, dynamic>.from(e),
+    ];
+  }
+
+  Future<Map<String, dynamic>> getSocialFriendRequests() async {
+    return await get('/social/friends/requests');
+  }
+
+  Future<Map<String, dynamic>> addSocialFriend(int friendUserId) async {
+    return await post('/social/friends/$friendUserId', {});
+  }
+
+  Future<Map<String, dynamic>> acceptSocialFriend(int fromUserId) async {
+    return await post('/social/friends/$fromUserId/accept', {});
+  }
+
+  Future<Map<String, dynamic>> rejectSocialFriend(int fromUserId) async {
+    return await post('/social/friends/$fromUserId/reject', {});
+  }
+
+  Future<Map<String, dynamic>> removeSocialFriend(int friendUserId) async {
+    return await delete('/social/friends/$friendUserId');
+  }
+
+  Future<List<Map<String, dynamic>>> searchSocialUsers(String q) async {
+    final data = await get('/social/users/search?q=${Uri.encodeQueryComponent(q)}');
+    final items = (data['items'] as List?) ?? const [];
+    return [
+      for (final e in items)
+        if (e is Map) Map<String, dynamic>.from(e),
+    ];
+  }
+
+  Future<Map<String, dynamic>> getSocialUserProfile(int userId) async {
+    return await get('/social/users/$userId');
+  }
+
+  Future<Map<String, dynamic>> blockSocialUser(int userId) async {
+    return await post('/social/users/$userId/block', {});
+  }
+
+  Future<Map<String, dynamic>> unblockSocialUser(int userId) async {
+    return await delete('/social/users/$userId/block');
+  }
+
   /// ZZap parts — как Android ApiService.
   Future<Map<String, dynamic>> getPartsMeta() async {
     return await get('/parts/meta');
