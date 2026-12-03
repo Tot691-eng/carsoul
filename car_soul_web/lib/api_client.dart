@@ -985,4 +985,110 @@ class ApiClient {
     }
     return await post('/parts/lookup', body);
   }
+
+  /// Polis.online — как Android ApiService (Stage 3.5.1).
+  Future<Map<String, dynamic>> getPolisOnlineConfig() async {
+    try {
+      return await get('/partners/polis-online');
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<Map<String, dynamic>?> getPolisCarInfo(String plate) async {
+    try {
+      final q = Uri.encodeQueryComponent(plate.trim());
+      return await get('/partners/polis-online/car-info?plate=$q');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Есть в ApiService Android; UI previous-osago не используем в 3.5.1.
+  Future<List<dynamic>> getPolisPreviousOsago(String plate) async {
+    try {
+      final body = await post('/partners/polis-online/previous-osago', {
+        'plate': plate.trim(),
+      });
+      final items = body['items'];
+      if (items is List) return items;
+      return const [];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<Map<String, dynamic>> getPolisKbm(String plate) async {
+    final q = Uri.encodeQueryComponent(plate.trim());
+    return await get('/partners/polis-online/kbm?plate=$q');
+  }
+
+  Future<List<Map<String, dynamic>>> suggestPolisAddress(String query) async {
+    final q = Uri.encodeQueryComponent(query.trim());
+    final res = await get('/partners/polis-online/address-suggest?q=$q');
+    final raw = res['items'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> postPolisOsagoDraft(
+    Map<String, dynamic> formData,
+  ) async {
+    return await post(
+      '/partners/polis-online/osago/draft',
+      {'form_data': formData},
+      timeout: const Duration(seconds: 90),
+    );
+  }
+
+  Future<Map<String, dynamic>> postPolisOsagoCalculation({
+    required String draftHash,
+    String? insurance,
+    Map<String, dynamic>? option,
+  }) async {
+    final body = <String, dynamic>{'draft_hash': draftHash};
+    if (insurance != null && insurance.isNotEmpty) {
+      body['insurance'] = insurance;
+    }
+    if (option != null) body['option'] = option;
+    return await post(
+      '/partners/polis-online/osago/calculation',
+      body,
+      timeout: const Duration(seconds: 90),
+    );
+  }
+
+  Future<Map<String, dynamic>> getPolisOsagoCalculationStatus(
+    String draftHash,
+  ) async {
+    final q = Uri.encodeQueryComponent(draftHash);
+    return await get(
+      '/partners/polis-online/osago/calculation-status?draft_hash=$q',
+      timeout: const Duration(seconds: 60),
+    );
+  }
+
+  Future<Map<String, dynamic>> getPolisOsagoPaymentLink(
+    String draftHash,
+  ) async {
+    final q = Uri.encodeQueryComponent(draftHash);
+    return await get('/partners/polis-online/osago/payment-link?draft_hash=$q');
+  }
+
+  Future<Map<String, dynamic>> saveUserConsent({
+    required String consentType,
+    String policyVersion = '1.0',
+    bool granted = true,
+    String? metaJson,
+  }) async {
+    return await post('/auth/consents', {
+      'consent_type': consentType,
+      'policy_version': policyVersion,
+      'granted': granted,
+      if (metaJson != null) 'meta_json': metaJson,
+    });
+  }
 }

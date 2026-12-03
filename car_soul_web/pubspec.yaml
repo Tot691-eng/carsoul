@@ -1,7 +1,7 @@
 name: car_soul_web
 description: Car Soul client for browsers and iPhone Home Screen.
 publish_to: "none"
-version: 1.0.14+16
+version: 1.0.15+17
 
 environment:
   sdk: ^3.10.7

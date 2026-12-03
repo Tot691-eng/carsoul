@@ -1,0 +1,207 @@
+import 'package:car_soul_web/models/polis_osago_offer.dart';
+import 'package:car_soul_web/screens/economy_insurance_deals_screen.dart';
+import 'package:car_soul_web/screens/osago_calculator_screen.dart';
+import 'package:car_soul_web/services/osago_form_draft_store.dart';
+import 'package:car_soul_web/session.dart';
+import 'package:car_soul_web/utils/feature_flags.dart';
+import 'package:car_soul_web/utils/polis_plate.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  test('draft key is osago_form_draft_v1_\$carId', () async {
+    const carId = 42;
+    await OsagoFormDraftStore.save(
+      carId,
+      OsagoFormDraft(
+        email: 'a@b.c',
+        phone: '+79001112233',
+        markName: 'Kia',
+        modelName: 'Rio',
+        vin: 'XWE12345678901234',
+        carYear: '2018',
+        horsePower: '123',
+        policyDate: '05.12.2026',
+        lastName: 'Иванов',
+        firstName: 'Иван',
+        middleName: 'Иванович',
+        birthday: '01.01.1990',
+        address: 'Москва',
+        passportSerial: '1234',
+        passportNumber: '567890',
+        passportDate: '01.01.2015',
+        licenseSerial: '',
+        licenseNumber: '',
+        experienceDate: '',
+        licenseDate: '',
+        drivers: const [],
+        savedAt: DateTime.utc(2026, 12, 3),
+      ),
+    );
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.containsKey('osago_form_draft_v1_42'), isTrue);
+    final loaded = await OsagoFormDraftStore.load(42);
+    expect(loaded, isNotNull);
+    expect(loaded!.email, 'a@b.c');
+    expect(loaded.markName, 'Kia');
+    await OsagoFormDraftStore.clear(42);
+    expect(prefs.containsKey('osago_form_draft_v1_42'), isFalse);
+  });
+
+  test('drafts for different cars stay isolated', () async {
+    Future<void> save(int id, String email) {
+      return OsagoFormDraftStore.save(
+        id,
+        OsagoFormDraft(
+          email: email,
+          phone: '',
+          markName: '',
+          modelName: '',
+          vin: '',
+          carYear: '',
+          horsePower: '',
+          policyDate: '',
+          lastName: '',
+          firstName: '',
+          middleName: '',
+          birthday: '',
+          address: '',
+          passportSerial: '',
+          passportNumber: '',
+          passportDate: '',
+          licenseSerial: '',
+          licenseNumber: '',
+          experienceDate: '',
+          licenseDate: '',
+          drivers: const [],
+          savedAt: DateTime.utc(2026, 12, 3),
+        ),
+      );
+    }
+
+    await save(1, 'one@car.ru');
+    await save(2, 'two@car.ru');
+    expect((await OsagoFormDraftStore.load(1))!.email, 'one@car.ru');
+    expect((await OsagoFormDraftStore.load(2))!.email, 'two@car.ru');
+  });
+
+  test('selectable offer floor is 1200 rub', () {
+    expect(PolisOsagoOffer.minOsagoPremiumRub, 1200);
+    final low = PolisOsagoOffer(
+      insuranceCode: 'ingos',
+      name: 'Ингосстрах',
+      price: 1199,
+      isSuccess: true,
+    );
+    final ok = PolisOsagoOffer(
+      insuranceCode: 'ingos',
+      name: 'Ингосстрах',
+      price: 1200,
+      isSuccess: true,
+    );
+    expect(low.isSelectable, isFalse);
+    expect(ok.isSelectable, isTrue);
+  });
+
+  test('polis plate normalize keeps Russian letters set', () {
+    expect(PolisPlate.normalize('а123вс777'), 'А123ВС777');
+  });
+
+  testWidgets('KBM card hidden without preview_whitelist', (tester) async {
+    final session = Session()
+      ..ready = true
+      ..me = {'preview_whitelist': false}
+      ..selectedCar = {
+        'id': 7,
+        'brand': 'Kia',
+        'model': 'Rio',
+        'license_plate': 'А123АА777',
+      };
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: session,
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) {
+              return Scaffold(
+                body: Text(
+                  FeatureFlags.showKbmCheck(context) ? 'kbm-on' : 'kbm-off',
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    expect(find.text('kbm-off'), findsOneWidget);
+  });
+
+  testWidgets('EconomyInsuranceDealsScreen opens with car map', (tester) async {
+    final session = Session()
+      ..ready = true
+      ..selectedCar = {
+        'id': 7,
+        'brand': 'Kia',
+        'model': 'Rio',
+        'license_plate': 'А123АА777',
+      };
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: session,
+        child: MaterialApp(
+          home: EconomyInsuranceDealsScreen(
+            car: Map<String, dynamic>.from(session.selectedCar!),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Выгодные страховки'), findsOneWidget);
+    expect(find.text('ОСАГО'), findsOneWidget);
+    expect(find.text('КАСКО'), findsOneWidget);
+  });
+
+  testWidgets('OsagoCalculatorScreen title and consent present', (tester) async {
+    final session = Session()
+      ..ready = true
+      ..me = {'email': 'user@carsoul.ru'}
+      ..cars = [
+        {
+          'id': 7,
+          'brand': 'Kia',
+          'model': 'Rio',
+          'year': 2018,
+          'license_plate': 'А123АА777',
+        },
+      ]
+      ..selectedCar = {
+        'id': 7,
+        'brand': 'Kia',
+        'model': 'Rio',
+        'year': 2018,
+        'license_plate': 'А123АА777',
+      };
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: session,
+        child: MaterialApp(
+          home: OsagoCalculatorScreen(
+            car: Map<String, dynamic>.from(session.selectedCar!),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Расчёт ОСАГО'), findsOneWidget);
+    expect(find.text('Рассчитать ОСАГО'), findsOneWidget);
+  });
+}

@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import '../session.dart';
 import '../ui/hub_theme.dart';
+import 'economy_insurance_deals_screen.dart';
 
 Future<void> showEconomySaveSheet(BuildContext context) {
   return showModalBottomSheet<void>(
@@ -40,6 +43,21 @@ Future<void> showEconomySaveSheet(BuildContext context) {
         );
       }
 
+      void openInsurance() {
+        final car = context.read<Session>().selectedCar;
+        if (car == null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Сначала выберите автомобиль')),
+          );
+          return;
+        }
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => EconomyInsuranceDealsScreen(car: car),
+          ),
+        );
+      }
+
       return SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -71,10 +89,7 @@ Future<void> showEconomySaveSheet(BuildContext context) {
               Icons.shield_outlined,
               'ОСАГО и страховки',
               'Расчёт и продление полиса',
-              () => open(
-                'ОСАГО',
-                'Оформление ОСАГО доступно из документов «Всё под рукой» и экономики — как в Android.',
-              ),
+              openInsurance,
             ),
             row(
               Icons.savings_outlined,

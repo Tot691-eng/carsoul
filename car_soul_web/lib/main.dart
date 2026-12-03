@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
@@ -5,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'screens/login_screen.dart';
 import 'screens/shell_screen.dart';
 import 'screens/splash_screen.dart';
+import 'services/osago_calculation_job_service.dart';
 import 'session.dart';
 import 'theme.dart';
 import 'theme_controller.dart';
@@ -22,6 +25,7 @@ Future<void> main() async {
   } catch (_) {
     session.ready = true;
   }
+  unawaited(OsagoCalculationJobService.instance.restore());
   runApp(CarSoulWebApp(session: session, theme: theme));
 }
 

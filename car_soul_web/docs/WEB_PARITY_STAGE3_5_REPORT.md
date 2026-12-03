@@ -1,0 +1,80 @@
+# WEB_PARITY_STAGE3_5_REPORT — OSAGO + KASKO + Documents
+
+**Статус документа:** 3.5.1 DONE · 3.5.2–3.5.4 NOT STARTED  
+**Дата:** 2026-12-03 (Europe/Moscow)  
+**База:** Stage 3.4 `e308b3bb1af200055d48b50774b19f303fa5ee37` · Web **1.0.15+17**  
+**Локальный commit 3.5.1:** `feat(web): Stage 3.5.1…` на `cursor/web-parity-audit-934b` · push не выполнялся  
+**Опора:** `WEB_PARITY_STAGE3_5_AUDIT.md` + подтверждённая архитектура трёх контуров
+
+---
+
+## 0. Архитектура (подтверждена)
+
+| Контур | Архитектура | Решение |
+|--------|-------------|---------|
+| ОСАГО | Polis.online → расчёт → предложения → внешняя оплата | Сохраняем |
+| КАСКО | Заявка → Backend → mid-office | Сохраняем |
+| Документы | Локальное хранение, один документ на тип и автомобиль | Сохраняем |
+
+Web интегрирует реальный Backend `/partners/polis-online/*` + `/auth/consents` — без имитации калькулятора.
+
+---
+
+## 1. Stage 3.5.1 — что сделано
+
+| Компонент | Файл / ключ | Статус |
+|-----------|-------------|--------|
+| ApiClient Polis + consents | `lib/api_client.dart` | DONE |
+| Models (config / offer / KBM / driver) | `lib/models/polis_*`, `osago_driver_entry.dart` | DONE |
+| Form builder / plate / DaData | `lib/utils/polis_*` | DONE |
+| FeatureFlags (KBM = tester only) | `lib/utils/feature_flags.dart` | DONE |
+| Draft store | `osago_form_draft_v1_$carId` | DONE |
+| BG job | prefs `osago_bg_job_v1` + restore в `main.dart` | DONE |
+| Address suggest | `lib/widgets/osago_address_suggest_field.dart` | DONE |
+| Deals hub | `economy_insurance_deals_screen.dart` | DONE |
+| Calculator | `osago_calculator_screen.dart` | DONE |
+| Entry | `economy_save_sheet` → deals | DONE |
+| Min premium 1200 | `PolisOsagoOffer.minOsagoPremiumRub` / `isSelectable` | DONE (модель; UI выбора — 3.5.2) |
+
+**Сознательно отложено (не 3.5.1):**
+- `OsagoOffersScreen` / payment-link → 3.5.2 (кнопки → SnackBar)
+- KASKO form → 3.5.3 (SnackBar)
+- Documents editor → 3.5.4
+- previous-osago UI
+- KBM без `preview_whitelist`
+
+---
+
+## 2. Контрольные точки
+
+1. **Черновик:** ключ `osago_form_draft_v1_$carId`; save/restore/clear; изоляция по carId (тест).  
+2. **Backend:** методы ApiClient зеркалят Android-пути; formData через `PolisOsagoFormBuilder`; job → `PolisOnlineService.runOsagoPrecalculation`.  
+3. **≥1200 ₽:** константа и `isSelectable` как Android; выбор оффера не в 3.5.1.  
+4. **Только 3.5.1:** offers/pay/KASKO/docs не реализованы.
+
+---
+
+## 3. Статус подэтапов
+
+| Подэтап | Статус |
+|---------|--------|
+| 3.5.1 Economy + Calculator | **DONE** (локальный commit) |
+| 3.5.2 Offers + Payment | **NOT STARTED** |
+| 3.5.3 KASKO Request | **NOT STARTED** |
+| 3.5.4 Car Documents | **NOT STARTED** |
+
+---
+
+## 4. Verify 3.5.1
+
+| Check | Result |
+|-------|--------|
+| `flutter analyze lib test` | 0 errors (1 info unrelated brace was fixed) |
+| `flutter test test/osago_stage351_parity_test.dart` | **7/7 passed** |
+| `flutter build web --release` | **OK** |
+
+---
+
+## 5. Следующий шаг (после вашей проверки)
+
+**3.5.2** — Offers screen + finalize + payment-link (внешний URL), без автозаписи в документы; отдельный локальный commit.

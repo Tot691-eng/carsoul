@@ -1,0 +1,32 @@
+import 'package:flutter/widgets.dart';
+import 'package:provider/provider.dart';
+
+import '../session.dart';
+
+/// Флаги незавершённых / тестовых разделов — как Android FeatureFlags.
+class FeatureFlags {
+  FeatureFlags._();
+
+  static bool _previewWhitelist(Session session) {
+    final me = session.me;
+    if (me == null) return false;
+    final v = me['preview_whitelist'] ?? me['previewWhitelist'];
+    return v == true || v == 1 || '$v' == 'true';
+  }
+
+  static bool showIncompleteFeatures(BuildContext context) {
+    return _previewWhitelist(context.read<Session>());
+  }
+
+  static bool showIncompleteFeaturesWatch(BuildContext context) {
+    return _previewWhitelist(context.watch<Session>());
+  }
+
+  /// «ОСАГО и страховки» — доступны всем.
+  static bool showEconomyInsurance(BuildContext context) => true;
+
+  /// Расчёт КБМ — только тестировщики (preview_whitelist).
+  static bool showKbmCheck(BuildContext context) {
+    return showIncompleteFeaturesWatch(context);
+  }
+}
