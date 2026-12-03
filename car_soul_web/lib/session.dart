@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_client.dart';
+import 'services/osago_calculation_job_service.dart';
 
 class Session extends ChangeNotifier {
   Session({ApiClient? api}) : api = api ?? ApiClient() {
@@ -115,6 +118,8 @@ class Session extends ChangeNotifier {
       await refreshCars();
       selectedCar = cars.isNotEmpty ? cars.first : null;
       await _persist();
+      // После повторного входа (не только F5): поднять osago_bg_job_v1 + poll.
+      unawaited(OsagoCalculationJobService.instance.restore(api: api));
     } catch (e) {
       error = e.toString();
       rethrow;
@@ -149,6 +154,7 @@ class Session extends ChangeNotifier {
       await refreshCars();
       selectedCar = cars.isNotEmpty ? cars.first : null;
       await _persist();
+      unawaited(OsagoCalculationJobService.instance.restore(api: api));
     } catch (e) {
       error = e.toString();
       rethrow;

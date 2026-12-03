@@ -177,6 +177,62 @@ void main() {
     expect(find.text('КАСКО'), findsOneWidget);
   });
 
+  testWidgets('done job on deals hub is summary only — no offers list UI',
+      (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'osago_bg_job_v1',
+      jsonEncode({
+        'phase': 'done',
+        'draftHash': 'draftHashABCDEF',
+        'carId': 7,
+        'carLabel': 'Kia Rio',
+        'completedAt': DateTime.now().toIso8601String(),
+        'offers': [
+          {
+            'polis_online_code': 'ingos',
+            'name': 'Ингосстрах',
+            'price': 5500,
+            'isSuccess': true,
+          },
+          {
+            'polis_online_code': 'vsk',
+            'name': 'ВСК',
+            'price': 4800,
+            'isSuccess': true,
+          },
+        ],
+      }),
+    );
+    await OsagoCalculationJobService.instance.restore();
+
+    final session = Session()
+      ..ready = true
+      ..selectedCar = {
+        'id': 7,
+        'brand': 'Kia',
+        'model': 'Rio',
+        'license_plate': 'А123АА777',
+      };
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: session,
+        child: MaterialApp(
+          home: EconomyInsuranceDealsScreen(
+            car: Map<String, dynamic>.from(session.selectedCar!),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.textContaining('Есть готовый расчёт ОСАГО'), findsOneWidget);
+    expect(find.textContaining('следующий этап'), findsOneWidget);
+    // Stage 3.5.2 UI must not appear yet:
+    expect(find.text('Ингосстрах'), findsNothing);
+    expect(find.text('ВСК'), findsNothing);
+    expect(find.textContaining('Оплатить'), findsNothing);
+  });
+
   testWidgets('OsagoCalculatorScreen title and consent present', (tester) async {
     final session = Session()
       ..ready = true

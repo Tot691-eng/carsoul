@@ -34,6 +34,9 @@ class OsagoCalculationJobService extends ChangeNotifier {
   DateTime? completedAt;
   Map<String, dynamic>? formData;
 
+  /// Не запускать второй poll при повторном [restore] (login / F5).
+  bool _pollInFlight = false;
+
   bool get isRunning => phase == OsagoJobPhase.running;
 
   bool get hasReusableOffers {
@@ -95,7 +98,15 @@ class OsagoCalculationJobService extends ChangeNotifier {
         progress = 'Продолжаем расчёт…';
         notifyListeners();
         // Не имитируем фон вкладки: только повторный poll Polis по hash.
-        unawaited(_resumePoll());
+        // Повторный restore после login не должен плодить параллельные poll.
+        if (!_pollInFlight) {
+          _pollInFlight = true;
+          unawaited(
+            _resumePoll().whenComplete(() {
+              _pollInFlight = false;
+            }),
+          );
+        }
       } else if (phaseName == 'running') {
         // Закрыли вкладку до появления draft_hash — poll невозможен.
         phase = OsagoJobPhase.error;

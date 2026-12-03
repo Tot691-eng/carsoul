@@ -56,7 +56,8 @@ Web интегрирует реальный Backend `/partners/polis-online/*` +
    - `draftHash` пишется в prefs сразу после создания черновика Polis (`onDraftReady`), до конца poll.  
    - `main` → `restore(api: session.api)` — bind + resume poll, **без** Service Worker / fake background.  
    - `running` без hash → честный `error` («прерван… запустите снова»), form/draft формы остаются.  
-   - `done` + TTL 2h → reusable offers на deals hub.
+   - `done` + TTL 2h → в память job поднимаются offers из prefs **только как метаданные** (счётчик «с ценой ≥1200», freshness). Deals hub показывает **баннер-сводку + SnackBar «список — 3.5.2»**, **не** экран/карточки страховых.  
+   - Restore: `main` (F5 / холодный старт) **и** `Session.login` / `register` (повторная авторизация).
 
 ---
 
@@ -76,7 +77,7 @@ Web интегрирует реальный Backend `/partners/polis-online/*` +
 | Check | Result |
 |-------|--------|
 | `flutter analyze lib test` | 0 errors (1 info unrelated brace was fixed) |
-| `flutter test test/osago_stage351_parity_test.dart` | **10/10 passed** (в т.ч. restore) |
+| `flutter test test/osago_stage351_parity_test.dart` | **11/11 passed** (restore + no offers UI) |
 | `flutter build web --release` | **OK** |
 
 ---
