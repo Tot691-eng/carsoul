@@ -561,10 +561,15 @@ class PolisOnlineService {
   }
 
   /// Создать черновик ОСАГО → предрасчёт → дождаться предложений.
+  ///
+  /// [onDraftReady] — сразу после получения `draft_hash`, до долгого poll,
+  /// чтобы Web мог сохранить `osago_bg_job_v1` и восстановить опрос после
+  /// перезапуска вкладки (без имитации Service Worker).
   static Future<({String draftHash, List<PolisOsagoOffer> offers, String? notice})>
       runOsagoPrecalculation(
     Map<String, dynamic> formData, {
     void Function(String message)? onProgress,
+    void Function(String draftHash)? onDraftReady,
   }) async {
     final api = _api;
     if (api == null) {
@@ -591,6 +596,7 @@ class PolisOnlineService {
     if (draftHash.length < 8) {
       throw Exception('Не удалось начать расчёт. Попробуйте позже.');
     }
+    onDraftReady?.call(draftHash);
 
     final resolved = draftRes['resolved'];
     if (resolved is Map) {

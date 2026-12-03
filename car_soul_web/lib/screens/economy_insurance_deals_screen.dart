@@ -205,6 +205,26 @@ class _EconomyInsuranceDealsScreenState
                       ),
                     ),
                   ],
+                  if (job.phase == OsagoJobPhase.error &&
+                      job.carId == id &&
+                      (job.error ?? '').trim().isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Material(
+                      color: Colors.orange.shade50,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Text(
+                          job.error!.trim(),
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 1.4,
+                            color: Colors.orange.shade900,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                   if (hasSaved) ...[
                     const SizedBox(height: 16),
                     Material(

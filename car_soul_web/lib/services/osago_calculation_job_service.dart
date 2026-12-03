@@ -11,6 +11,10 @@ import 'polis_online_service.dart';
 enum OsagoJobPhase { idle, running, done, error }
 
 /// Фоновый расчёт ОСАГО — паритет Android (prefs `osago_bg_job_v1`).
+///
+/// В браузере нет настоящего background worker: состояние пишется в prefs,
+/// а после перезапуска вкладки [restore] либо продолжает poll по `draftHash`,
+/// либо честно помечает прерывание, если hash ещё не успели сохранить.
 class OsagoCalculationJobService extends ChangeNotifier {
   OsagoCalculationJobService._();
   static final OsagoCalculationJobService instance =
@@ -59,7 +63,10 @@ class OsagoCalculationJobService extends ChangeNotifier {
     return 'Актуален ещё ~$mins мин';
   }
 
-  Future<void> restore() async {
+  /// Восстановление после перезапуска браузера / вкладки.
+  ///
+  /// [api] обязателен для продолжения poll (`running` + `draftHash`).
+  Future<void> restore({ApiClient? api}) async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_prefsKey);
     if (raw == null || raw.isEmpty) return;
@@ -69,6 +76,8 @@ class OsagoCalculationJobService extends ChangeNotifier {
       carId = int.tryParse('${m['carId'] ?? ''}');
       carLabel = (m['carLabel'] ?? '').toString();
       notice = (m['notice'] ?? '').toString();
+      error = (m['error'] ?? '').toString();
+      if ((error ?? '').isEmpty) error = null;
       final completedRaw = (m['completedAt'] ?? '').toString();
       completedAt = DateTime.tryParse(completedRaw);
       final fd = m['formData'];
@@ -76,13 +85,29 @@ class OsagoCalculationJobService extends ChangeNotifier {
         formData = Map<String, dynamic>.from(fd);
       }
       final phaseName = (m['phase'] ?? '').toString();
-      if (phaseName == 'running' && (draftHash ?? '').length >= 8) {
+      final hash = (draftHash ?? '').trim();
+
+      if (phaseName == 'running' && hash.length >= 8) {
+        if (api != null) {
+          PolisOnlineService.bindApi(api);
+        }
         phase = OsagoJobPhase.running;
         progress = 'Продолжаем расчёт…';
         notifyListeners();
+        // Не имитируем фон вкладки: только повторный poll Polis по hash.
         unawaited(_resumePoll());
+      } else if (phaseName == 'running') {
+        // Закрыли вкладку до появления draft_hash — poll невозможен.
+        phase = OsagoJobPhase.error;
+        error =
+            'Расчёт прерван до получения кода Polis (вкладка была закрыта). '
+            'Запустите расчёт ОСАГО снова — форма сохранена в черновике.';
+        progress = 'Прервано';
+        notifyListeners();
+        await _persist();
       } else if (phaseName == 'done') {
         phase = OsagoJobPhase.done;
+        progress = (m['progress'] ?? '').toString();
         final list = m['offers'];
         if (list is List) {
           offers = list
@@ -96,6 +121,10 @@ class OsagoCalculationJobService extends ChangeNotifier {
           await clear();
           return;
         }
+        notifyListeners();
+      } else if (phaseName == 'error') {
+        phase = OsagoJobPhase.error;
+        progress = (m['progress'] ?? 'Ошибка расчёта').toString();
         notifyListeners();
       }
     } catch (_) {}
@@ -140,6 +169,13 @@ class OsagoCalculationJobService extends ChangeNotifier {
           notifyListeners();
           unawaited(_persist());
         },
+        onDraftReady: (hash) {
+          // Критично для restore после F5 / закрытия вкладки во время poll.
+          draftHash = hash;
+          progress = 'Черновик Polis готов, ждём страховые…';
+          notifyListeners();
+          unawaited(_persist());
+        },
       );
       draftHash = result.draftHash;
       offers = result.offers;
@@ -171,6 +207,7 @@ class OsagoCalculationJobService extends ChangeNotifier {
         onProgress: (m) {
           progress = m;
           notifyListeners();
+          unawaited(_persist());
         },
       );
       if (polled.offers.isNotEmpty) {
@@ -179,12 +216,15 @@ class OsagoCalculationJobService extends ChangeNotifier {
       notice = polled.notice;
       phase = OsagoJobPhase.done;
       completedAt ??= DateTime.now();
-      progress = 'Готово';
+      progress = offers.isEmpty
+          ? 'Готово, но цен пока нет'
+          : 'Готово: ${offers.length} ответов';
       notifyListeners();
       await _persist();
     } catch (e) {
       phase = OsagoJobPhase.error;
       error = e.toString();
+      progress = 'Ошибка расчёта';
       notifyListeners();
       await _persist();
     }
@@ -206,6 +246,8 @@ class OsagoCalculationJobService extends ChangeNotifier {
     await prefs.remove(_prefsKey);
   }
 
+  Future<void> persistNow() => _persist();
+
   Future<void> _persist() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
@@ -217,6 +259,7 @@ class OsagoCalculationJobService extends ChangeNotifier {
         'carLabel': carLabel,
         'notice': notice,
         'progress': progress,
+        'error': error,
         'completedAt': completedAt?.toIso8601String(),
         if (formData != null) 'formData': formData,
         'offers': offers

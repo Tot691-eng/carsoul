@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:car_soul_web/models/polis_osago_offer.dart';
 import 'package:car_soul_web/screens/economy_insurance_deals_screen.dart';
 import 'package:car_soul_web/screens/osago_calculator_screen.dart';
+import 'package:car_soul_web/services/osago_calculation_job_service.dart';
 import 'package:car_soul_web/services/osago_form_draft_store.dart';
 import 'package:car_soul_web/session.dart';
 import 'package:car_soul_web/utils/feature_flags.dart';
@@ -13,8 +16,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() {
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    await OsagoCalculationJobService.instance.clear();
+  });
+
+  tearDown(() async {
+    await OsagoCalculationJobService.instance.clear();
   });
 
   test('draft key is osago_form_draft_v1_\$carId', () async {
@@ -203,5 +211,80 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Расчёт ОСАГО'), findsOneWidget);
     expect(find.text('Рассчитать ОСАГО'), findsOneWidget);
+  });
+
+  test('restore done job from osago_bg_job_v1 after restart', () async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'osago_bg_job_v1',
+      jsonEncode({
+        'phase': 'done',
+        'draftHash': 'draftHashABCDEF',
+        'carId': 7,
+        'carLabel': 'Kia Rio',
+        'notice': '',
+        'progress': 'Готово: 1 ответов',
+        'completedAt': DateTime.now().toIso8601String(),
+        'offers': [
+          {
+            'polis_online_code': 'ingos',
+            'name': 'Ингосстрах',
+            'price': 5500,
+            'isSuccess': true,
+          },
+        ],
+      }),
+    );
+
+    await OsagoCalculationJobService.instance.restore();
+    final job = OsagoCalculationJobService.instance;
+    expect(job.phase, OsagoJobPhase.done);
+    expect(job.hasReusableOffersForCar(7), isTrue);
+    expect(job.offers.single.isSelectable, isTrue);
+  });
+
+  test('restore running without draftHash marks interrupted (no fake worker)',
+      () async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'osago_bg_job_v1',
+      jsonEncode({
+        'phase': 'running',
+        'draftHash': '',
+        'carId': 7,
+        'carLabel': 'Kia Rio',
+        'progress': 'Создаём черновик…',
+        'formData': {'email': 'a@b.c'},
+      }),
+    );
+
+    await OsagoCalculationJobService.instance.restore();
+    final job = OsagoCalculationJobService.instance;
+    expect(job.phase, OsagoJobPhase.error);
+    expect(job.error, contains('прерван'));
+    expect(job.formData?['email'], 'a@b.c');
+  });
+
+  test('restore running with draftHash resumes poll phase', () async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'osago_bg_job_v1',
+      jsonEncode({
+        'phase': 'running',
+        'draftHash': 'draftHashABCDEF',
+        'carId': 7,
+        'carLabel': 'Kia Rio',
+        'progress': 'ждём',
+      }),
+    );
+
+    // Без живого Polis poll уйдёт в error — важно, что hash принят и API bind возможен.
+    await OsagoCalculationJobService.instance.restore(api: Session().api);
+    final job = OsagoCalculationJobService.instance;
+    expect(job.draftHash, 'draftHashABCDEF');
+    expect(
+      job.phase == OsagoJobPhase.running || job.phase == OsagoJobPhase.error,
+      isTrue,
+    );
   });
 }

@@ -25,7 +25,10 @@ Future<void> main() async {
   } catch (_) {
     session.ready = true;
   }
-  unawaited(OsagoCalculationJobService.instance.restore());
+  // Restore OSAGO poll from prefs (osago_bg_job_v1) — не Service Worker.
+  unawaited(
+    OsagoCalculationJobService.instance.restore(api: session.api),
+  );
   runApp(CarSoulWebApp(session: session, theme: theme));
 }
 

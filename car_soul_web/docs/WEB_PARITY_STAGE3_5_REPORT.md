@@ -50,7 +50,13 @@ Web интегрирует реальный Backend `/partners/polis-online/*` +
 1. **Черновик:** ключ `osago_form_draft_v1_$carId`; save/restore/clear; изоляция по carId (тест).  
 2. **Backend:** методы ApiClient зеркалят Android-пути; formData через `PolisOsagoFormBuilder`; job → `PolisOnlineService.runOsagoPrecalculation`.  
 3. **≥1200 ₽:** константа и `isSelectable` как Android; выбор оффера не в 3.5.1.  
-4. **Только 3.5.1:** offers/pay/KASKO/docs не реализованы.
+4. **Только 3.5.1:** offers/pay/KASKO/docs не реализованы.  
+5. **Reuse:** один `ApiClient`, `Session.selectedCar`, `HubTheme`, docs keys не трогаем; payment-link ≠ купленный полис; КБМ только tester.  
+6. **Restore `osago_bg_job_v1` (браузер):**  
+   - `draftHash` пишется в prefs сразу после создания черновика Polis (`onDraftReady`), до конца poll.  
+   - `main` → `restore(api: session.api)` — bind + resume poll, **без** Service Worker / fake background.  
+   - `running` без hash → честный `error` («прерван… запустите снова»), form/draft формы остаются.  
+   - `done` + TTL 2h → reusable offers на deals hub.
 
 ---
 
@@ -70,7 +76,7 @@ Web интегрирует реальный Backend `/partners/polis-online/*` +
 | Check | Result |
 |-------|--------|
 | `flutter analyze lib test` | 0 errors (1 info unrelated brace was fixed) |
-| `flutter test test/osago_stage351_parity_test.dart` | **7/7 passed** |
+| `flutter test test/osago_stage351_parity_test.dart` | **10/10 passed** (в т.ч. restore) |
 | `flutter build web --release` | **OK** |
 
 ---
