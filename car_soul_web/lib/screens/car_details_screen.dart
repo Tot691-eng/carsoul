@@ -7,6 +7,7 @@ import '../services/virtual_odometer_service.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
 import '../widgets/vehicle_catalog_picker.dart';
+import 'family_access_screen.dart';
 
 /// Карточка автомобиля — паритет Android `CarDetailsScreen` (данные + аватар).
 class CarDetailsScreen extends StatefulWidget {
@@ -514,6 +515,32 @@ class _CarDetailsScreenState extends State<CarDetailsScreen> {
               'VIN',
               _vin,
               caps: TextCapitalization.characters,
+            ),
+            const SizedBox(height: 8),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.family_restroom_outlined,
+                  color: HubTheme.primary),
+              title: const Text(
+                'Семья',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: const Text('Код доступа для другого телефона'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: busy
+                  ? null
+                  : () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => FamilyAccessScreen(
+                            carId: _carId,
+                            carTitle: _nickname.text.trim().isEmpty
+                                ? 'Авто'
+                                : _nickname.text.trim(),
+                          ),
+                        ),
+                      );
+                    },
             ),
             const SizedBox(height: 4),
             InputDecorator(

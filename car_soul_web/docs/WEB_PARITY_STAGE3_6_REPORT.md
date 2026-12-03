@@ -1,7 +1,7 @@
 # WEB_PARITY_STAGE3_6_REPORT
 
 **Дата:** 2026-12-03 (Europe/Moscow)  
-**Статус:** Audit DONE · **3.6.1–3.6.4 DONE** · далее 3.6.5  
+**Статус:** Audit DONE · **3.6.1–3.6.5a DONE** · далее friends/memory + 3.6.6  
 **Аудит:** `WEB_PARITY_STAGE3_6_AUDIT.md` · Roadmap: `WEB_PARITY_MASTER_ROADMAP.md`
 
 ---
@@ -97,3 +97,23 @@ SMS fallback = BROWSER_LIMIT; chat transition texts не вшиты в sheet.
 | `flutter test` | **69/69** |
 | `flutter build web --release` | **OK** |
 | Real tracker mileage | **Не E2E** |
+
+---
+
+## Stage 3.6.5a — Family access
+
+### Перенесено
+- `FamilyAccessScreen` (invite/redeem/revoke/leave)
+- ApiClient: share invite/redeem/status/members DELETE/leave
+- Entry: CarDetails → «Семья»
+
+### Ещё в 3.6.5
+Garage friends, car memory / our path — следующий коммит.
+
+### Verify
+| Check | Result |
+|-------|--------|
+| `family_access_parity_test` | passed |
+| `flutter test` | **71/71** |
+| analyze / build | **OK** |
+| Live share redeem | **Не E2E** |

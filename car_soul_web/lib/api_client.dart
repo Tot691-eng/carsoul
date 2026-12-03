@@ -386,6 +386,49 @@ class ApiClient {
     return await get('/cars/$carId');
   }
 
+  Future<Map<String, dynamic>> delete(
+    String path, {
+    bool auth = true,
+    Duration timeout = const Duration(seconds: 30),
+    int authAttempt = 0,
+  }) async {
+    final res = await http
+        .delete(Uri.parse('$_api$path'), headers: _headers(auth: auth))
+        .timeout(timeout);
+    return _decode(
+      res,
+      auth: auth,
+      authAttempt: authAttempt,
+      retry: () => delete(
+        path,
+        auth: auth,
+        timeout: timeout,
+        authAttempt: authAttempt + 1,
+      ),
+    );
+  }
+
+  /// Семейный доступ (паритет Android ApiService share*).
+  Future<Map<String, dynamic>> createCarShareInvite(int carId) async {
+    return await post('/cars/$carId/share/invite', {});
+  }
+
+  Future<Map<String, dynamic>> redeemCarShare(String code) async {
+    return await post('/cars/share/redeem', {'code': code.trim()});
+  }
+
+  Future<Map<String, dynamic>> getCarShareStatus(int carId) async {
+    return await get('/cars/$carId/share');
+  }
+
+  Future<void> revokeCarShareMember(int carId, int memberUserId) async {
+    await delete('/cars/$carId/share/members/$memberUserId');
+  }
+
+  Future<void> leaveCarShare(int carId) async {
+    await post('/cars/$carId/share/leave', {});
+  }
+
   /// Облачный снимок локальных данных машины (как Android `getCarLocalSync`).
   Future<Map<String, dynamic>> getCarLocalSync(int carId) async {
     return await get('/cars/$carId/local-sync');
