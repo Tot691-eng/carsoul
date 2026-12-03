@@ -22,22 +22,35 @@ class _ShellScreenState extends State<ShellScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 900;
     return Scaffold(
+      backgroundColor: wide ? const Color(0xFFE8E8EC) : Colors.white,
       body: SafeArea(
         bottom: false,
-        child: PageView(
-          controller: _pages,
-          children: [
-            const HubScreen(),
-            MapScreen(
-              embedInShell: true,
-              onBackToHub: () => _pages.animateToPage(
-                0,
-                duration: const Duration(milliseconds: 280),
-                curve: Curves.easeOut,
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            // Десктоп: колонка как телефон, без растягивания mobile UI.
+            constraints: BoxConstraints(maxWidth: wide ? 480 : double.infinity),
+            child: Material(
+              color: Colors.white,
+              elevation: wide ? 2 : 0,
+              child: PageView(
+                controller: _pages,
+                children: [
+                  const HubScreen(),
+                  MapScreen(
+                    embedInShell: true,
+                    onBackToHub: () => _pages.animateToPage(
+                      0,
+                      duration: const Duration(milliseconds: 280),
+                      curve: Curves.easeOut,
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

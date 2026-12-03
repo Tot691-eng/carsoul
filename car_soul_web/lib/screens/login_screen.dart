@@ -143,19 +143,31 @@ class _LoginScreenState extends State<LoginScreen> {
                                 color: Colors.white,
                               ),
                             )
-                          : const Text('Войти'),
+                          : const Text(
+                              'Войти',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                     ),
                     const SizedBox(height: 8),
-                    TextButton(
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const ForgotPasswordScreen(),
-                          ),
-                        );
-                      },
-                      child: const Text('Забыли пароль?'),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => ForgotPasswordScreen(
+                                initialEmail: _email.text.trim(),
+                              ),
+                            ),
+                          );
+                        },
+                        child: const Text('Забыли пароль?'),
+                      ),
                     ),
+                    const SizedBox(height: 8),
                     TextButton(
                       onPressed: () {
                         Navigator.of(context).push(
@@ -164,7 +176,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         );
                       },
-                      child: const Text('Регистрация'),
+                      child: const Text('Создать аккаунт Free'),
                     ),
                   ],
                 ),

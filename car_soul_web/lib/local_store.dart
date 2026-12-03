@@ -114,6 +114,40 @@ class LocalStore {
     await (await _p).setString(_carKey('comp_dates', carId), jsonEncode(map));
   }
 
+  // —— Документы «Всё под рукой» (как car_documents_v1_* на Android) ——
+  static Future<Map<String, Map<String, dynamic>>> loadDocuments(
+    Object? carId,
+  ) async {
+    final raw = (await _p).getString(_carKey('car_documents_v1', carId));
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return {};
+      final out = <String, Map<String, dynamic>>{};
+      for (final e in decoded.entries) {
+        if (e.value is Map) {
+          out['${e.key}'] = Map<String, dynamic>.from(e.value as Map);
+        }
+      }
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> saveDocument(
+    Object? carId,
+    String kindId,
+    Map<String, dynamic> doc,
+  ) async {
+    final all = await loadDocuments(carId);
+    all[kindId] = doc;
+    await (await _p).setString(
+      _carKey('car_documents_v1', carId),
+      jsonEncode(all),
+    );
+  }
+
   // —— Провайдер карты ——
   static Future<String> loadMapProvider() async {
     return (await _p).getString('map_provider') ?? 'yandex';

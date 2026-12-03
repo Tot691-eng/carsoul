@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../local_store.dart';
+import '../map_tiles.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
 import '../widgets/drive_controls_sheet.dart';
@@ -131,6 +133,14 @@ class _HubScreenState extends State<HubScreen> {
     setState(() => _micActive = !_micActive);
     if (_micActive) {
       CarVoiceWave.instance.listening(force: true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Микрофон: визуал волны как Android; Web Speech STT — ограничение браузера, пиши текст',
+          ),
+          duration: Duration(seconds: 3),
+        ),
+      );
     } else {
       CarVoiceWave.instance.idle();
     }
@@ -230,36 +240,14 @@ class _HubScreenState extends State<HubScreen> {
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                // Порядок как Android home_hub_view: сверху вниз
+                // Маршруты → Достижения → История → Экономика →
+                // Давай экономить → Сервис → Карта → Сканировать.
                 children: [
-                  row(
-                    icon: Icons.map_outlined,
-                    label: 'Карта',
-                    onTap: () => _push(const MapScreen()),
-                  ),
                   row(
                     icon: Icons.signpost_outlined,
                     label: 'Маршруты',
                     onTap: () => _push(const RoutesScreen()),
-                  ),
-                  row(
-                    icon: Icons.build_outlined,
-                    label: 'Сервис',
-                    onTap: () => _push(const ServiceScreen()),
-                  ),
-                  row(
-                    icon: Icons.account_balance_wallet_outlined,
-                    label: 'Экономика',
-                    onTap: () => _push(const EconomyScreen()),
-                  ),
-                  row(
-                    icon: Icons.document_scanner_outlined,
-                    label: 'Сканировать',
-                    onTap: () => _push(const ScanScreen()),
-                  ),
-                  row(
-                    icon: Icons.savings_outlined,
-                    label: 'Давай экономить',
-                    onTap: () => showEconomySaveSheet(context),
                   ),
                   row(
                     icon: Icons.emoji_events_outlined,
@@ -267,19 +255,34 @@ class _HubScreenState extends State<HubScreen> {
                     onTap: () => _openAchievements(tab: 0),
                   ),
                   row(
-                    icon: Icons.info_outline_rounded,
-                    label: 'Информация',
-                    onTap: () => _openAchievements(tab: 1),
-                  ),
-                  row(
-                    icon: Icons.route_outlined,
-                    label: 'История поездок',
+                    icon: Icons.history_outlined,
+                    label: 'История',
                     onTap: () => _openHistories(tab: 0),
                   ),
                   row(
-                    icon: Icons.history_outlined,
-                    label: 'История ремонтов',
-                    onTap: () => _openHistories(tab: 1),
+                    icon: Icons.account_balance_wallet_outlined,
+                    label: 'Экономика',
+                    onTap: () => _push(const EconomyScreen()),
+                  ),
+                  row(
+                    icon: Icons.savings_outlined,
+                    label: 'Давай экономить',
+                    onTap: () => showEconomySaveSheet(context),
+                  ),
+                  row(
+                    icon: Icons.build_outlined,
+                    label: 'Сервис',
+                    onTap: () => _push(const ServiceScreen()),
+                  ),
+                  row(
+                    icon: Icons.map_outlined,
+                    label: 'Карта',
+                    onTap: () => _push(const MapScreen()),
+                  ),
+                  row(
+                    icon: Icons.document_scanner_outlined,
+                    label: 'Сканировать',
+                    onTap: () => _push(const ScanScreen()),
                   ),
                 ],
               ),
@@ -290,8 +293,21 @@ class _HubScreenState extends State<HubScreen> {
     );
   }
 
-  void _openDocuments() {
-    showModalBottomSheet<void>(
+  Future<void> _openDocuments() async {
+    final session = context.read<Session>();
+    final carId = session.selectedCarId;
+    final docs = await LocalStore.loadDocuments(carId);
+    if (!mounted) return;
+
+    const kinds = <(String, String, IconData)>[
+      ('osago', 'ОСАГО', Icons.shield_outlined),
+      ('kasko', 'КАСКО', Icons.verified_user_outlined),
+      ('license', 'Права', Icons.badge_outlined),
+      ('sts', 'СТС', Icons.directions_car_outlined),
+      ('pts', 'ПТС', Icons.description_outlined),
+    ];
+
+    await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
       backgroundColor: HubTheme.panelOf(context),
@@ -299,37 +315,6 @@ class _HubScreenState extends State<HubScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (ctx) {
-        Widget row(IconData icon, String title) {
-          return ListTile(
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
-            leading: Icon(icon, color: HubTheme.primary, size: 26),
-            title: Text(
-              title,
-              style: TextStyle(
-                fontWeight: FontWeight.w700,
-                fontSize: 16,
-                color: HubTheme.textOf(ctx),
-              ),
-            ),
-            subtitle: Text(
-              'Не заполнено',
-              style: TextStyle(
-                color: HubTheme.mutedTextOf(ctx),
-                fontSize: 13,
-              ),
-            ),
-            trailing:
-                Icon(Icons.chevron_right, color: HubTheme.mutedTextOf(ctx)),
-            onTap: () {
-              Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('$title — заполнение скоро')),
-              );
-            },
-          );
-        }
-
         return SafeArea(
           child: ListView(
             shrinkWrap: true,
@@ -345,11 +330,170 @@ class _HubScreenState extends State<HubScreen> {
                   ),
                 ),
               ),
-              row(Icons.shield_outlined, 'ОСАГО'),
-              row(Icons.verified_user_outlined, 'КАСКО'),
-              row(Icons.badge_outlined, 'Права'),
-              row(Icons.directions_car_outlined, 'СТС'),
-              row(Icons.description_outlined, 'ПТС'),
+              for (final k in kinds)
+                ListTile(
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
+                  leading: Icon(k.$3, color: HubTheme.primary, size: 26),
+                  title: Text(
+                    k.$2,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 16,
+                      color: HubTheme.textOf(ctx),
+                    ),
+                  ),
+                  subtitle: Text(
+                    () {
+                      final note =
+                          (docs[k.$1]?['note'] ?? docs[k.$1]?['number'] ?? '')
+                              .toString()
+                              .trim();
+                      return note.isEmpty ? 'Не заполнено' : note;
+                    }(),
+                    style: TextStyle(
+                      color: HubTheme.mutedTextOf(ctx),
+                      fontSize: 13,
+                    ),
+                  ),
+                  trailing: Icon(
+                    Icons.chevron_right,
+                    color: HubTheme.mutedTextOf(ctx),
+                  ),
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    await _editDocument(
+                      kindId: k.$1,
+                      title: k.$2,
+                      initial: docs[k.$1],
+                    );
+                  },
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _editDocument({
+    required String kindId,
+    required String title,
+    Map<String, dynamic>? initial,
+  }) async {
+    final note = TextEditingController(
+      text: (initial?['note'] ?? initial?['number'] ?? '').toString(),
+    );
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: HubTheme.panelOf(context),
+      builder: (ctx) {
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            8,
+            20,
+            20 + MediaQuery.viewInsetsOf(ctx).bottom,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Сохраняется локально для выбранного авто (как Android «Всё под рукой»). '
+                'Скан камеры / OCR — ограничение браузера: внеси номер или заметку вручную.',
+                style: TextStyle(color: HubTheme.mutedTextOf(ctx), height: 1.35),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: note,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Номер / заметка',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              FilledButton(
+                style:
+                    FilledButton.styleFrom(backgroundColor: HubTheme.primary),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Сохранить'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (ok != true || !mounted) return;
+    final session = context.read<Session>();
+    await LocalStore.saveDocument(session.selectedCarId, kindId, {
+      'note': note.text.trim(),
+      'updated_at': DateTime.now().toIso8601String(),
+    });
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$title сохранено')),
+    );
+  }
+
+  void _openMapProviderSettings() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: HubTheme.panelOf(context),
+      builder: (ctx) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 16, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Слой карты',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 17,
+                      color: HubTheme.textOf(ctx),
+                    ),
+                  ),
+                ),
+              ),
+              for (final e in MapTiles.labels.entries)
+                ListTile(
+                  title: Text(e.value),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () async {
+                    await LocalStore.saveMapProvider(e.key);
+                    if (!ctx.mounted) return;
+                    Navigator.pop(ctx);
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Карта: ${e.value}')),
+                    );
+                  },
+                ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+                child: Text(
+                  'Полный экран настроек Android — следующий этап. '
+                  'Здесь доступен выбор тайлов карты.',
+                  style: TextStyle(
+                    color: HubTheme.mutedTextOf(ctx),
+                    fontSize: 12.5,
+                    height: 1.35,
+                  ),
+                ),
+              ),
             ],
           ),
         );
@@ -384,65 +528,80 @@ class _HubScreenState extends State<HubScreen> {
             onBack: () => setState(() => _chatOpen = false),
             onProfile: () => _openAchievements(tab: 0),
             onCars: () => _push(const CarsScreen()),
-            onSettings: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Настройки: карта и прочее в «+»')),
-              );
-            },
+            onSettings: _openMapProviderSettings,
             onLogout: () => context.read<Session>().logout(),
           ),
           Expanded(
-            child: _chatOpen ? _buildChat(name) : _buildHome(name),
-          ),
-          if (!_chatOpen)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                HubTheme.sideInset,
-                4,
-                HubTheme.sideInset,
-                8,
-              ),
-              child: _FeedCard(
-                carName: name,
-                onOpenChat: () => setState(() {
-                  _chatOpen = true;
-                  _ensureGreeting();
-                }),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: _chatOpen ? _buildChat(name) : _buildHome(name),
               ),
             ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              HubTheme.sideInset,
-              0,
-              HubTheme.sideInset,
-              8,
-            ),
-            child: _Composer(
-              carName: name,
-              controller: _input,
-              sending: _sending,
-              micActive: _micActive,
-              chatMode: _chatOpen,
-              onPlus: _openPlus,
-              onMic: _toggleMic,
-              onSend: _send,
-            ),
           ),
-          _BottomDock(
-            chatOpen: _chatOpen,
-            onGarage: () => _push(const MyGarageScreen()),
-            onStartStop: () {
-              if (_chatOpen) {
-                setState(() {
-                  _chatOpen = false;
-                  _micActive = false;
-                });
-                CarVoiceWave.instance.idle();
-              } else {
-                _openDriveControls();
-              }
-            },
-            onHand: _openDocuments,
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (!_chatOpen)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        HubTheme.sideInset,
+                        4,
+                        HubTheme.sideInset,
+                        8,
+                      ),
+                      child: _FeedCard(
+                        carName: name,
+                        onOpenChat: () => setState(() {
+                          _chatOpen = true;
+                          _ensureGreeting();
+                        }),
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      HubTheme.sideInset,
+                      0,
+                      HubTheme.sideInset,
+                      8,
+                    ),
+                    child: _Composer(
+                      carName: name,
+                      controller: _input,
+                      sending: _sending,
+                      micActive: _micActive,
+                      chatMode: _chatOpen,
+                      onPlus: _openPlus,
+                      onMic: _toggleMic,
+                      onSend: _send,
+                    ),
+                  ),
+                  _BottomDock(
+                    chatOpen: _chatOpen,
+                    onGarage: () => _push(const MyGarageScreen()),
+                    onStartStop: () {
+                      if (_chatOpen) {
+                        setState(() {
+                          _chatOpen = false;
+                          _micActive = false;
+                        });
+                        CarVoiceWave.instance.idle();
+                      } else {
+                        _openDriveControls();
+                      }
+                    },
+                    onHand: () {
+                      _openDocuments();
+                    },
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),
@@ -535,7 +694,11 @@ class _HubScreenState extends State<HubScreen> {
                 icon: Icons.music_note_rounded,
                 onTap: () {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Музыка скоро')),
+                    const SnackBar(
+                      content: Text(
+                        'Плеер Android на Web ещё не перенесён — без имитации',
+                      ),
+                    ),
                   );
                 },
               ),
@@ -548,7 +711,11 @@ class _HubScreenState extends State<HubScreen> {
                   _VolumePill(
                     onTap: () {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Громкость')),
+                        const SnackBar(
+                          content: Text(
+                            'Громкость TTS/плеера — после переноса аудио-слоя',
+                          ),
+                        ),
                       );
                     },
                   ),
@@ -558,7 +725,11 @@ class _HubScreenState extends State<HubScreen> {
                     icon: Icons.notifications_none_rounded,
                     onTap: () {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Уведомления')),
+                        const SnackBar(
+                          content: Text(
+                            'Push-уведомления — ограничение браузера / следующий этап',
+                          ),
+                        ),
                       );
                     },
                   ),

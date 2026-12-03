@@ -1,70 +1,63 @@
 # WEB_PARITY_REPORT — соответствие Web ↔ Android
 
-**Дата:** 2026-12-03 (Europe/Moscow)  
-**Web:** `car_soul_web` 1.0.7  
-**Эталон:** `car_soul_flutter`  
+**Дата обновления:** 2026-12-03 (Europe/Moscow) — Stage 2  
+**Web:** `car_soul_web` **1.0.8**  
+**Эталон:** `car_soul_flutter` (текущий Hub)  
 **Статус продукта:** частичный перенос — **не** полный parity.
 
-Легенда соответствия: **DONE** / **PARTIAL** / **MISSING** / **LIMIT** (ограничение браузера).
+Легенда: **DONE** / **PARTIAL** / **MISSING** / **LIMIT**
 
-| Экран/функция | Мобильное приложение | Web | Соответствие | Проблема |
-|---------------|----------------------|-----|--------------|----------|
-| Splash / Carsoul бренд | splash | SplashScreen | DONE | — |
-| Login | login | LoginScreen | DONE | — |
-| Register | register | RegisterScreen | DONE | UI упрощён vs Android, API тот же |
-| Forgot / reset password | forgot | ForgotPasswordScreen | DONE | UI упрощён |
-| Auth refresh / 401 retry | ApiService | ApiClient | DONE | — |
-| GET /auth/me | да | Session.me | PARTIAL | профиль UI не полный |
-| Car selection | CarSelection | CarsScreen | PARTIAL | нет AddCar потока |
-| Add / edit car | AddCar / CarDetails | — | MISSING | следующий этап |
-| Main shell IndexedStack 0–4 | MainScreen | Shell PageView hub+map | PARTIAL | сервис/economy/history через меню, не все индексы shell |
-| Home Hub chrome / dock / + | HomeHubView | HubScreen | PARTIAL | визуал близок; голос STT LIMIT |
-| Chat AI | chat parts | Hub chat | PARTIAL | history/local sync глубже на Android |
-| Map tiles RU | Yandex/2GIS | flutter_map tiles | PARTIAL | нет native MapKit |
-| Map + → side FABs | `_mapToolsExpanded` | MapScreen | DONE | — |
-| GPS me / car markers | geolocator + telemetry | MapScreen | PARTIAL | background GPS LIMIT |
-| Geocoding + routing | backend services | ApiClient + map ask | PARTIAL | парсинг geometry упрощён |
-| Community map | community-map | FAB + markers | PARTIAL | зависит от данных API |
-| SOS | SosClient | map + drive sheet | PARTIAL | нет friend poll / push |
-| Drive controls / commands | menu-commands + command | DriveControlsSheet | PARTIAL | команды heater_* именование может отличаться у прибора |
-| Trip history | telemetry trips | TripHistoryScreen | PARTIAL | нет phone tracks / publish garage |
-| Routes / GPX library | RoutesMenuSheet | RoutesScreen | PARTIAL | local only |
-| Service | ServiceScreen | ServiceScreen | PARTIAL | local intervals |
-| Economy | EconomyScreen | EconomyScreen | PARTIAL | local expenses |
-| Давай экономить | deals screens | EconomySaveSheet | PARTIAL | UI sheet, без Polis deep |
-| Scan / OCR | recognize-document | ScanScreen | PARTIAL | manual / file |
-| Documents | CarDocumentEditor | docs sheet | PARTIAL | — |
-| Achievements / bond | CarSoulProfile | AchievementsScreen | PARTIAL | static-ish |
-| Info / memory | CarMemory | InfoScreen | PARTIAL | — |
-| My Garage feed | MyGarage | MyGarageScreen | PARTIAL | posts/listings; нет DM |
-| Garage chats / friends | GarageChat* | — | MISSING | — |
-| Parts ZZap | PartsSearch | — | MISSING | — |
-| OSAGO / KASKO | insurance screens | — | MISSING | — |
-| Billing | billing API | — | MISSING | — |
-| App settings | AppSettings | map provider only | MISSING | полный экран настроек |
-| Family access / Our path | screens | — | MISSING | — |
-| Push FCM | да | — | LIMIT | Web Push не подключён |
-| Background track / Workmanager | да | — | LIMIT | только активная вкладка |
-| STT / TTS full | speech + /ai/speech | wave visual | LIMIT / PARTIAL | Web Speech следующий этап |
+## Уже реализованные экраны (фокус Stage 2)
 
-## Платформенные ограничения (явно)
+| Экран/функция | Статус | Функц. | Визуал | Проблемы / Stage 2 | Осталось |
+|---------------|--------|--------|--------|---------------------|----------|
+| Splash | DONE | DONE | DONE | — | — |
+| Login | DONE | DONE | PARTIAL→лучше | Labels/forgot как Android | EmotionalSlogan блок |
+| Register | DONE | DONE | PARTIAL | API ок, UI проще | Довести layout 1:1 |
+| Forgot password | DONE | DONE | PARTIAL | initialEmail | Довести layout |
+| Auth refresh / me | DONE | DONE | n/a | — | Профиль UI |
+| Cars list | PARTIAL | PARTIAL | PARTIAL | Выбор авто | AddCar вне этапа |
+| Hub home | PARTIAL | PARTIAL | PARTIAL | «+» порядок исправлен; dock; волна | STT, music player |
+| Hub chat | PARTIAL | PARTIAL | PARTIAL | AI chat работает | Inline action buttons |
+| Hub «+» меню | DONE | DONE | DONE | Порядок 1:1 Android | — |
+| Drive Sheet | PARTIAL→лучше | PARTIAL→лучше | PARTIAL→лучше | start/stop/hot*/SOS color/menu-commands | Phone GPS recorder depth |
+| Documents «Всё под рукой» | PARTIAL→лучше | PARTIAL→лучше | PARTIAL | LocalStore вместо «скоро» | OCR/camera, full editor |
+| Map + FABs | PARTIAL | PARTIAL | PARTIAL | FAB порядок совпадает | MapKit 3D LIMIT |
+| Map GPS / markers | PARTIAL | PARTIAL | PARTIAL | — | Background GPS LIMIT |
+| Geocode + routing ask | PARTIAL | PARTIAL | PARTIAL | Реальные API | Geometry edge cases |
+| Community map | PARTIAL | PARTIAL | PARTIAL | Fetch+markers | Rich point cards |
+| SOS | PARTIAL | PARTIAL | PARTIAL | Real POST | Friend poll / push LIMIT |
+| Trip history | PARTIAL | PARTIAL | PARTIAL | Telemetry trips | Phone tracks, publish |
+| Routes | PARTIAL | PARTIAL | PARTIAL | Local | GPX depth |
+| Service | PARTIAL | PARTIAL | PARTIAL | Local intervals | Full Android depth |
+| Economy | PARTIAL | PARTIAL | PARTIAL | Local expenses | Graphs / telematics km |
+| Давай экономить | PARTIAL | PARTIAL | PARTIAL | Sheet | Polis deep (вне этапа) |
+| Scan | PARTIAL | PARTIAL | PARTIAL | Manual → local | Camera OCR LIMIT |
+| Achievements / Info | PARTIAL | PARTIAL | PARTIAL | Via «Достижения» tabs | Bond engine depth |
+| My Garage | PARTIAL | PARTIAL | PARTIAL | Feed/listings | DM вне этапа |
 
-1. Фоновая геолокация и запись маршрута при свёрнутой вкладке — нет.  
-2. Нативный Yandex MapKit / 3D камера — только raster + подсказка 3D.  
-3. FCM push — не реализован; для полного SOS-друзей нужен Web Push / PWA.  
-4. Контакты / matching — Contact Picker редко доступен.  
-5. Не имитируем успешный hardware-ответ, если API вернул ошибку.
+## Вне Stage 2 (не трогали перенос)
 
-## Что закрыто в этой итерации (Stage 1–4 старт)
+| Функция | Статус |
+|---------|--------|
+| AddCar / CarDetails full | MISSING |
+| App settings full | MISSING (есть только слой карты) |
+| Parts / OSAGO / KASKO flows | MISSING |
+| Garage DM / friends depth | MISSING |
+| Billing | MISSING |
+| Push FCM / Web Push | LIMIT / MISSING |
 
-- `docs/WEB_PARITY_AUDIT.md` — инвентаризация экранов / функций / дизайна / API  
-- `docs/WEB_PARITY_SPEC.md` — архитектура и очередь  
-- HubTheme выровнен с Android (включая `secondaryTextOf`, `darkAiryTextTheme`)  
-- ApiClient: refresh, me, register/forgot, trips, command, menu-commands, SOS, routing, geocoding, community-map  
-- Trip history без demo-данных  
-- Drive sheet / map SOS / map ask → реальные API  
-- Register + Forgot flows с логина  
+## Платформенные ограничения
 
-## Не заявлено как полный перенос
+1. Фоновая геолокация  
+2. Native Yandex MapKit / 3D  
+3. FCM → Web Push  
+4. Полноценный STT/TTS  
+5. Contacts matching  
 
-По мастер-промпту продукт **не готов к приёмке полного parity**, пока MISSING/PARTIAL блоки выше не закрыты или не зафиксированы как согласованные LIMIT.
+## Stage 2 кратко
+
+См. `WEB_PARITY_STAGE2_REPORT.md`: меню «+», Drive/SOS/команды, документы, login chrome, desktop column, analyze+web release build.  
+Визуальное сравнение: код-эталон + старые JPG (устаревший bottom nav — не целевой UI). Live side-by-side на устройстве Android в сессии не проводился.
+
+**Полный parity не заявляется.**
