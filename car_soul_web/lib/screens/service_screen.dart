@@ -137,7 +137,11 @@ class _ServiceScreenState extends State<ServiceScreen> {
               }),
               row(Icons.build_circle_outlined, 'Подобрать запчасть', () {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Поиск запчастей')),
+                  const SnackBar(
+                    content: Text(
+                      'ZZap /parts — следующий этап (не имитируем поиск)',
+                    ),
+                  ),
                 );
               }),
               row(Icons.fact_check_outlined, 'Пройти техосмотр', () {

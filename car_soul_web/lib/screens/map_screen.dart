@@ -273,15 +273,30 @@ class _MapScreenState extends State<MapScreen> {
         const SizedBox(height: 8),
         FilledButton.icon(
           style: FilledButton.styleFrom(backgroundColor: HubTheme.primary),
-          onPressed: () {
+          onPressed: () async {
             Navigator.pop(context);
             final p = _map.camera.center;
+            final session = context.read<Session>();
+            final items = await LocalStore.loadRoutes(session.selectedCarId);
+            items.insert(0, {
+              'id': DateTime.now().millisecondsSinceEpoch.toString(),
+              'title':
+                  'Точка ${p.latitude.toStringAsFixed(4)}, ${p.longitude.toStringAsFixed(4)}',
+              'meta': 'сохранённое место',
+              'lat': p.latitude,
+              'lon': p.longitude,
+            });
+            await LocalStore.saveRoutes(session.selectedCarId, items);
+            if (!mounted) return;
             setState(() {
               _cardOpen = true;
               _cardText =
                   'Точка сохранена: ${p.latitude.toStringAsFixed(5)}, '
                   '${p.longitude.toStringAsFixed(5)}';
             });
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Точка добавлена в «Маршруты»')),
+            );
           },
           icon: const Icon(Icons.add_location_alt_outlined),
           label: const Text('Сохранить центр карты'),
@@ -968,7 +983,7 @@ class _MapScreenState extends State<MapScreen> {
                       const SizedBox(width: 10),
                       const Expanded(
                         child: Text(
-                          'Плеер',
+                          'Плеер Android на Web не перенесён',
                           style: TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),

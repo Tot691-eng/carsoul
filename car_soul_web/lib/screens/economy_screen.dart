@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../local_store.dart';
@@ -123,9 +124,13 @@ class _EconomyScreenState extends State<EconomyScreen> {
         actions: [
           IconButton(
             tooltip: 'Поделиться',
-            onPressed: () {
+            onPressed: () async {
+              final text =
+                  'Car Soul · расходы за $_period: $_total ₽ (${session.carTitle})';
+              await Clipboard.setData(ClipboardData(text: text));
+              if (!context.mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Расходы: $_total ₽ за $_period')),
+                const SnackBar(content: Text('Скопировано в буфер обмена')),
               );
             },
             icon: const Icon(Icons.ios_share_outlined),

@@ -204,7 +204,7 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
                                 content: Text(
-                                  'Публикация в гараж — следующий этап (social/posts + media)',
+                                  '«В гараж» с медиа — следующий этап (social/posts)',
                                 ),
                               ),
                             );
@@ -229,12 +229,14 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
                           onPressed: () {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
-                                content: Text('Трек на карте — следующий этап'),
+                                content: Text(
+                                  '«Как маршрут»: отрисовка трека на карте — следующий шаг parity',
+                                ),
                               ),
                             );
                           },
                           icon: const Icon(Icons.route_outlined, size: 18),
-                          label: const Text('На карту'),
+                          label: const Text('Как маршрут'),
                         ),
                       ),
                     ],

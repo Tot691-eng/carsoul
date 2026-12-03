@@ -49,7 +49,6 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
   var keep = 0;
   var sending = false;
   var engineRunning = false;
-  var recording = false;
   var menuLoaded = false;
   String? statusLine;
   Set<String> menu = {};
@@ -83,12 +82,12 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
   bool get _hasHotkeep => menu.contains('hotkeep');
   bool get _hasLock => menu.contains('engine_lock');
 
-  Future<void> _send(String command, {required String okLabel}) async {
+  Future<bool> _send(String command, {required String okLabel}) async {
     final session = context.read<Session>();
     final id = session.selectedCarId;
     if (id == null) {
       _toast('Авто не выбрано');
-      return;
+      return false;
     }
     setState(() {
       sending = true;
@@ -96,20 +95,33 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
     });
     try {
       final res = await session.api.sendTelemetryCommand(id, command);
-      final st = res['status']?.toString() ??
-          res['state']?.toString() ??
-          'отправлено';
-      if (!mounted) return;
+      final st = (res['status'] ?? res['state'] ?? 'ok').toString().toLowerCase();
+      final okFlag = res['ok'];
+      final failed = okFlag == false ||
+          st.contains('fail') ||
+          st.contains('error') ||
+          st.contains('denied') ||
+          st == 'false';
+      if (!mounted) return false;
+      if (failed) {
+        final msg = 'Команда не принята: ${res['status'] ?? res['detail'] ?? st}';
+        setState(() => statusLine = msg);
+        _toast(msg);
+        return false;
+      }
       setState(() => statusLine = '$okLabel ($st)');
       _toast(okLabel);
+      return true;
     } on ApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() => statusLine = e.message);
       _toast(e.message);
+      return false;
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() => statusLine = '$e');
       _toast('$e');
+      return false;
     } finally {
       if (mounted) setState(() => sending = false);
     }
@@ -117,20 +129,14 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
 
   Future<void> _toggleEngine() async {
     final start = !engineRunning;
-    await _send(
+    final ok = await _send(
       start ? 'start' : 'stop',
       okLabel: start
           ? 'Команда запуска отправлена'
           : 'Команда остановки отправлена',
     );
-    if (!mounted) return;
-    // UI-переключение только после успешной отправки без исключения —
-    // _send уже показал ошибку; здесь оптимистично, если statusLine без сбоя.
-    if (statusLine != null &&
-        !statusLine!.toLowerCase().contains('не удалось') &&
-        !statusLine!.toLowerCase().contains('ошиб')) {
-      setState(() => engineRunning = start);
-    }
+    if (!mounted || !ok) return;
+    setState(() => engineRunning = start);
   }
 
   Future<void> _applyWarm() async {
@@ -275,9 +281,7 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
                     child: FilledButton(
                       style: FilledButton.styleFrom(
                         minimumSize: const Size(0, 48),
-                        backgroundColor: recording
-                            ? const Color(0xFF2E7D32)
-                            : HubTheme.primary,
+                        backgroundColor: HubTheme.primary,
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
                           vertical: 8,
@@ -286,30 +290,24 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
                       onPressed: sending
                           ? null
                           : () {
-                              final next = !recording;
-                              setState(() => recording = next);
+                              // Фоновая запись GPS как на Android в браузере
+                              // недоступна полностью — не имитируем успех.
                               _toast(
-                                next
-                                    ? 'Запись маршрута запущена (вкладка должна оставаться открытой)'
-                                    : 'Запись маршрута остановлена',
+                                'Запись маршрута в фоне — ограничение браузера. '
+                                'Используй Android-приложение или оставь карту открытой (следующий этап).',
                               );
                             },
-                      child: Row(
+                      child: const Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(
-                            recording
-                                ? Icons.stop_rounded
-                                : Icons.play_arrow_rounded,
-                            size: 22,
-                          ),
-                          const SizedBox(width: 6),
+                          Icon(Icons.play_arrow_rounded, size: 22),
+                          SizedBox(width: 6),
                           Flexible(
                             child: Text(
-                              recording ? 'Стоп записи' : 'Запись маршрута',
+                              'Запись маршрута',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontWeight: FontWeight.w700,
                                 fontSize: 14,
                               ),

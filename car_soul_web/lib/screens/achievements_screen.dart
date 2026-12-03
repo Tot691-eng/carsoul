@@ -37,7 +37,12 @@ class AchievementsScreen extends StatelessWidget {
           style: TextStyle(color: HubTheme.mutedTextOf(context)),
         ),
         const SizedBox(height: 14),
-        _tile(Icons.auto_awesome, 'Связь', '5', 'дней без визита — загляни'),
+        _tile(
+          Icons.auto_awesome,
+          'Связь',
+          '—',
+          'Счётчики связи подтянутся с сервера (как Android bond)',
+        ),
         const SizedBox(height: 10),
         GridView.count(
           crossAxisCount: 2,
@@ -47,10 +52,10 @@ class AchievementsScreen extends StatelessWidget {
           crossAxisSpacing: 10,
           childAspectRatio: 1.45,
           children: const [
-            _Stat(Icons.favorite_border, 'Вместе', '7 дней'),
-            _Stat(Icons.route_outlined, 'Путь вместе', '0.0 км'),
-            _Stat(Icons.emoji_events_outlined, 'Ранг', 'Новичок'),
-            _Stat(Icons.military_tech_outlined, 'Значки', '0'),
+            _Stat(Icons.favorite_border, 'Вместе', 'нет данных'),
+            _Stat(Icons.route_outlined, 'Путь вместе', 'нет данных'),
+            _Stat(Icons.emoji_events_outlined, 'Ранг', 'нет данных'),
+            _Stat(Icons.military_tech_outlined, 'Значки', 'нет данных'),
           ],
         ),
         const SizedBox(height: 16),

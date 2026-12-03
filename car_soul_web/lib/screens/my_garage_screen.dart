@@ -46,17 +46,8 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
       setState(() {
         _loading = false;
         _error = e.toString();
-        // Локальный демо-контент, если API недоступен.
-        if (_posts.isEmpty) {
-          _posts = [
-            {
-              'content':
-                  'Добро пожаловать в Мой гараж. Здесь лента друзей, маршруты и объявления — как в Android.',
-              'author_name': 'Car Soul',
-              'created_at': DateTime.now().toIso8601String(),
-            },
-          ];
-        }
+        // Без демо-постов: пустая лента + ошибка.
+        _posts = const [];
       });
     }
   }
