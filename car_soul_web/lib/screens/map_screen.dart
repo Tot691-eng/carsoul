@@ -1,0 +1,1138 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:provider/provider.dart';
+
+import '../api_client.dart';
+import '../local_store.dart';
+import '../map_tiles.dart';
+import '../session.dart';
+import '../ui/hub_theme.dart';
+import '../widgets/hub_voice_wave.dart';
+import '../widgets/map_markers.dart';
+import 'cars_screen.dart';
+import 'routes_screen.dart';
+import 'trip_history_screen.dart';
+
+class MapScreen extends StatefulWidget {
+  const MapScreen({
+    super.key,
+    this.embedInShell = false,
+    this.onBackToHub,
+  });
+
+  final bool embedInShell;
+  final VoidCallback? onBackToHub;
+
+  @override
+  State<MapScreen> createState() => _MapScreenState();
+}
+
+class _MapScreenState extends State<MapScreen> {
+  final _map = MapController();
+  final _ask = TextEditingController();
+  LatLng _center = const LatLng(55.751244, 37.618423);
+  LatLng? _me;
+  LatLng? _car;
+  bool _loading = true;
+  bool _cardOpen = true;
+  bool _followMe = false;
+  bool _show3dHint = false;
+  /// Как Android `_mapToolsExpanded`: «+» показывает/скрывает боковые FAB.
+  bool _mapToolsExpanded = false;
+  bool _musicOpen = false;
+  bool _communityOn = false;
+  String _provider = MapTiles.yandex;
+  String? _geoStatus;
+  String? _linkStatus;
+  StreamSubscription<Position>? _posSub;
+  Timer? _carPoll;
+  List<LatLng> _communityPoints = const [];
+  List<LatLng> _routeLine = const [];
+  String _cardText =
+      'Нажми точку на карте или спроси Птичку. Долгое нажатие — метка.';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      _provider = await LocalStore.loadMapProvider();
+      if (mounted) setState(() {});
+      await _load();
+      _carPoll = Timer.periodic(const Duration(seconds: 20), (_) {
+        if (!mounted) return;
+        unawaited(_locateCar(context.read<Session>(), silent: true));
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _posSub?.cancel();
+    _carPoll?.cancel();
+    _ask.dispose();
+    super.dispose();
+  }
+
+  String get _carLabel {
+    final session = context.read<Session>();
+    final c = session.selectedCar;
+    final name = session.carTitle;
+    final plate = (c?['license_plate'] ?? c?['plate'] ?? '').toString().trim();
+    if (plate.isEmpty) return name;
+    return '$name $plate';
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _geoStatus = null;
+    });
+    final session = context.read<Session>();
+    await Future.wait([
+      _locatePhone(),
+      _locateCar(session),
+    ]);
+    if (!mounted) return;
+    setState(() => _loading = false);
+    final target = _car ?? _me ?? _center;
+    _center = target;
+    try {
+      _map.move(target, (_car != null || _me != null) ? 15 : 11);
+    } catch (_) {}
+    _startPositionStream();
+  }
+
+  Future<void> _locatePhone() async {
+    try {
+      if (!kIsWeb) {
+        final enabled = await Geolocator.isLocationServiceEnabled();
+        if (!enabled) {
+          _geoStatus = 'Службы геолокации выключены';
+          return;
+        }
+        var perm = await Geolocator.checkPermission();
+        if (perm == LocationPermission.denied) {
+          perm = await Geolocator.requestPermission();
+        }
+        if (perm == LocationPermission.denied ||
+            perm == LocationPermission.deniedForever) {
+          _geoStatus = 'Нет доступа к геолокации';
+          return;
+        }
+      }
+
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 20),
+        ),
+      );
+      _me = LatLng(pos.latitude, pos.longitude);
+      _geoStatus = null;
+    } on TimeoutException {
+      _geoStatus = 'Таймаут GPS — нажми «я» ещё раз';
+    } catch (e) {
+      final msg = '$e';
+      if (msg.toLowerCase().contains('denied')) {
+        _geoStatus =
+            'Геолокация запрещена. Safari: Настройки → Геопозиция';
+      } else {
+        _geoStatus = 'Не удалось получить GPS';
+      }
+    }
+  }
+
+  Future<void> _locateCar(Session session, {bool silent = false}) async {
+    final carId = session.selectedCar?['id'];
+    if (carId == null) {
+      if (!silent) _linkStatus = 'авто не выбрано';
+      return;
+    }
+    final id = carId is int ? carId : int.tryParse('$carId');
+    if (id == null) return;
+    final loc = await session.api.carLocation(id);
+    final (lat, lon) = ApiClient.parseLatLon(loc);
+    if (lat != null && lon != null) {
+      final next = LatLng(lat, lon);
+      if (!mounted) return;
+      setState(() {
+        _car = next;
+        _linkStatus = null;
+      });
+    } else if (!silent) {
+      if (!mounted) return;
+      setState(() => _linkStatus = 'нет связи с авто');
+    }
+  }
+
+  void _startPositionStream() {
+    _posSub?.cancel();
+    _posSub = Geolocator.getPositionStream(
+      locationSettings: const LocationSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 6,
+      ),
+    ).listen(
+      (pos) {
+        if (!mounted) return;
+        final next = LatLng(pos.latitude, pos.longitude);
+        setState(() {
+          _me = next;
+          _geoStatus = null;
+        });
+        if (_followMe) {
+          try {
+            _map.move(next, _map.camera.zoom < 13 ? 15 : _map.camera.zoom);
+          } catch (_) {}
+        }
+      },
+      onError: (_) {},
+    );
+  }
+
+  Future<void> _setProvider(String id) async {
+    setState(() => _provider = id);
+    await LocalStore.saveMapProvider(id);
+  }
+
+  void _toggleMapTools() {
+    setState(() {
+      _mapToolsExpanded = !_mapToolsExpanded;
+      if (_mapToolsExpanded) {
+        _cardOpen = false;
+      }
+    });
+  }
+
+  void _sheet(String title, List<Widget> children) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 18,
+                  color: HubTheme.primary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              ...children,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openMyObjects() async {
+    final session = context.read<Session>();
+    final routes = await LocalStore.loadRoutes(session.selectedCar?['id']);
+    if (!mounted) return;
+    _sheet(
+      'Мои объекты',
+      [
+        if (routes.isEmpty)
+          Text(
+            'Пока пусто. Сохрани маршрут или отметь точку долгим нажатием.',
+            style: TextStyle(color: HubTheme.mutedTextOf(context)),
+          ),
+        for (final r in routes.take(12))
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.bookmark, color: HubTheme.primary),
+            title: Text(
+              '${r['title']}',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            subtitle: Text('${r['meta'] ?? ''}'),
+            onTap: () {
+              Navigator.pop(context);
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const RoutesScreen()),
+              );
+            },
+          ),
+        const SizedBox(height: 8),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(backgroundColor: HubTheme.primary),
+          onPressed: () {
+            Navigator.pop(context);
+            final p = _map.camera.center;
+            setState(() {
+              _cardOpen = true;
+              _cardText =
+                  'Точка сохранена: ${p.latitude.toStringAsFixed(5)}, '
+                  '${p.longitude.toStringAsFixed(5)}';
+            });
+          },
+          icon: const Icon(Icons.add_location_alt_outlined),
+          label: const Text('Сохранить центр карты'),
+        ),
+      ],
+    );
+  }
+
+  void _openTrackPanel() {
+    _sheet(
+      'Построить трек',
+      [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.history, color: HubTheme.primary),
+          title: const Text('История поездок'),
+          subtitle: const Text('Треки с телефона и трекера'),
+          onTap: () {
+            Navigator.pop(context);
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const TripHistoryScreen()),
+            );
+          },
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.timeline, color: HubTheme.primary),
+          title: const Text('Трек за сегодня'),
+          subtitle: Text(
+            _car == null
+                ? 'Нужны координаты авто'
+                : 'Авто: ${_car!.latitude.toStringAsFixed(4)}, '
+                    '${_car!.longitude.toStringAsFixed(4)}',
+          ),
+          onTap: () {
+            Navigator.pop(context);
+            unawaited(_focusCar());
+          },
+        ),
+      ],
+    );
+  }
+
+  Future<void> _loadCommunity() async {
+    final origin = _me ?? _car ?? _center;
+    final session = context.read<Session>();
+    final points = await session.api.communityMapPoints(
+      lat: origin.latitude,
+      lon: origin.longitude,
+    );
+    final parsed = <LatLng>[];
+    for (final p in points) {
+      final (lat, lon) = ApiClient.parseLatLon(p);
+      if (lat != null && lon != null) parsed.add(LatLng(lat, lon));
+    }
+    if (!mounted) return;
+    setState(() {
+      _communityPoints = parsed;
+      _cardText = parsed.isEmpty
+          ? 'Слой сообщества: точек рядом нет'
+          : 'Слой сообщества: ${parsed.length} точек';
+      _cardOpen = true;
+    });
+  }
+
+  void _openCommunity() {
+    _sheet(
+      'Общие объекты',
+      [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          value: _communityOn,
+          activeThumbColor: HubTheme.primary,
+          title: const Text('Показывать слой сообщества'),
+          subtitle: const Text('Точки других водителей Car Soul'),
+          onChanged: (v) {
+            setState(() => _communityOn = v);
+            if (v) unawaited(_loadCommunity());
+          },
+        ),
+        Text(
+          _communityOn
+              ? (_communityPoints.isEmpty
+                  ? 'Слой включён. Загружаю /community-map…'
+                  : 'Показано точек: ${_communityPoints.length}')
+              : 'Слой выключен.',
+          style: TextStyle(color: HubTheme.mutedTextOf(context)),
+        ),
+        if (_communityOn)
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context);
+              unawaited(_loadCommunity());
+            },
+            child: const Text('Обновить точки'),
+          ),
+      ],
+    );
+    if (_communityOn) unawaited(_loadCommunity());
+  }
+
+  void _openSos() {
+    _sheet(
+      'SOS — помощь',
+      [
+        Text(
+          'Отправь запрос помощи с текущими координатами (телефон или авто).',
+          style: TextStyle(color: HubTheme.mutedTextOf(context)),
+        ),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(
+            backgroundColor: HubTheme.primary,
+            padding: const EdgeInsets.symmetric(vertical: 14),
+          ),
+          onPressed: () async {
+            Navigator.pop(context);
+            final p = _me ?? _car;
+            if (p == null) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Нет координат для SOS')),
+              );
+              return;
+            }
+            final session = context.read<Session>();
+            try {
+              await session.api.postSos(
+                latitude: p.latitude,
+                longitude: p.longitude,
+                message: 'SOS с карты Web',
+                carId: session.selectedCarId,
+              );
+              if (!mounted) return;
+              setState(() {
+                _cardOpen = true;
+                _cardText =
+                    'SOS отправлен: ${p.latitude.toStringAsFixed(5)}, '
+                    '${p.longitude.toStringAsFixed(5)}';
+              });
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('SOS отправлен на сервер')),
+              );
+            } on ApiException catch (e) {
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(e.message)),
+              );
+            } catch (e) {
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('$e')),
+              );
+            }
+          },
+          icon: const Icon(Icons.sos),
+          label: const Text('Отправить SOS'),
+        ),
+        TextButton(
+          onPressed: () {
+            Navigator.pop(context);
+          },
+          child: const Text('Отмена'),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _askBird(String query) async {
+    final q = query.trim();
+    if (q.isEmpty) return;
+    setState(() {
+      _cardOpen = true;
+      _cardText = 'Ищу: $q…';
+      _ask.clear();
+    });
+    final session = context.read<Session>();
+    final origin = _me ?? _car ?? _center;
+    try {
+      final places = await session.api.geocodeSearch(
+        q,
+        lat: origin.latitude,
+        lon: origin.longitude,
+      );
+      if (places.isNotEmpty) {
+        final first = places.first;
+        final (lat, lon) = ApiClient.parseLatLon(first);
+        final title = (first['title'] ??
+                first['name'] ??
+                first['address'] ??
+                q)
+            .toString();
+        if (lat != null && lon != null) {
+          final dest = LatLng(lat, lon);
+          try {
+            final route = await session.api.route(
+              fromLat: origin.latitude,
+              fromLon: origin.longitude,
+              toLat: lat,
+              toLon: lon,
+            );
+            final pts = <LatLng>[];
+            final routes = route['routes'];
+            if (routes is List && routes.isNotEmpty && routes.first is Map) {
+              final geom = (routes.first as Map)['geometry'] ??
+                  (routes.first as Map)['points'];
+              if (geom is List) {
+                for (final g in geom) {
+                  if (g is Map) {
+                    final glat = g['lat'] ?? g['latitude'];
+                    final glon = g['lon'] ?? g['longitude'] ?? g['lng'];
+                    final a = glat is num
+                        ? glat.toDouble()
+                        : double.tryParse('$glat');
+                    final b = glon is num
+                        ? glon.toDouble()
+                        : double.tryParse('$glon');
+                    if (a != null && b != null) pts.add(LatLng(a, b));
+                  } else if (g is List && g.length >= 2) {
+                    final a = g[0] is num ? (g[0] as num).toDouble() : null;
+                    final b = g[1] is num ? (g[1] as num).toDouble() : null;
+                    // GeoJSON часто [lon, lat]
+                    if (a != null && b != null) {
+                      if (a.abs() <= 90 && b.abs() <= 180) {
+                        pts.add(LatLng(a, b));
+                      } else {
+                        pts.add(LatLng(b, a));
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            if (!mounted) return;
+            setState(() {
+              _routeLine = pts.isEmpty ? [origin, dest] : pts;
+              _cardText = 'Маршрут: $title';
+              _center = dest;
+            });
+            try {
+              _map.move(dest, 14);
+            } catch (_) {}
+            return;
+          } catch (_) {
+            if (!mounted) return;
+            setState(() {
+              _center = dest;
+              _cardText = 'Нашла точку: $title (маршрут недоступен)';
+            });
+            try {
+              _map.move(dest, 15);
+            } catch (_) {}
+            return;
+          }
+        }
+      }
+      final reply = await session.api.chat(
+        q,
+        carInfo: session.selectedCar,
+      );
+      if (!mounted) return;
+      setState(() => _cardText = reply);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _cardText = e.message);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _cardText = 'Не удалось: $e');
+    }
+  }
+
+  void _openMusic() {
+    setState(() => _musicOpen = !_musicOpen);
+  }
+
+  void _back() {
+    if (widget.onBackToHub != null) {
+      widget.onBackToHub!();
+      return;
+    }
+    Navigator.of(context).maybePop();
+  }
+
+  Future<void> _focusMe() async {
+    setState(() {
+      _followMe = true;
+      _loading = true;
+    });
+    await _locatePhone();
+    if (!mounted) return;
+    setState(() => _loading = false);
+    if (_me != null) {
+      try {
+        _map.move(_me!, 16);
+      } catch (_) {}
+      _startPositionStream();
+    }
+  }
+
+  Future<void> _focusCar() async {
+    setState(() => _followMe = false);
+    await _locateCar(context.read<Session>());
+    if (_car != null) {
+      try {
+        _map.move(_car!, 16);
+      } catch (_) {}
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Координаты авто пока недоступны')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = context.watch<Session>();
+    final name = session.carTitle;
+    final markers = <Marker>[
+      if (_me != null)
+        Marker(
+          point: _me!,
+          width: 88,
+          height: 72,
+          alignment: Alignment.center,
+          child: const MapMeMarker(),
+        ),
+      if (_car != null)
+        Marker(
+          point: _car!,
+          width: 160,
+          height: 78,
+          alignment: Alignment.center,
+          child: MapCarMarker(label: _carLabel),
+        ),
+      if (_communityOn)
+        for (final p in _communityPoints)
+          Marker(
+            point: p,
+            width: 28,
+            height: 28,
+            alignment: Alignment.center,
+            child: Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                border: Border.all(color: HubTheme.primary, width: 2),
+              ),
+              child: const Icon(Icons.place, size: 16, color: HubTheme.primary),
+            ),
+          ),
+    ];
+
+    return Scaffold(
+      backgroundColor: Colors.white,
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        foregroundColor: HubTheme.textOf(context),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: _back,
+        ),
+        title: const Text(
+          'Карта',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Профиль',
+            icon: const Icon(Icons.badge_outlined),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const CarsScreen()),
+              );
+            },
+          ),
+          IconButton(
+            tooltip: 'Авто',
+            icon: const Icon(Icons.directions_car_outlined),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const CarsScreen()),
+              );
+            },
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Слой карты',
+            initialValue: _provider,
+            onSelected: _setProvider,
+            itemBuilder: (_) => [
+              for (final e in MapTiles.labels.entries)
+                PopupMenuItem(value: e.key, child: Text(e.value)),
+            ],
+            icon: const Icon(Icons.settings_outlined),
+          ),
+          IconButton(
+            tooltip: 'Выйти',
+            icon: const Icon(Icons.logout_rounded),
+            onPressed: () => context.read<Session>().logout(),
+          ),
+        ],
+      ),
+      body: Stack(
+        children: [
+          FlutterMap(
+            mapController: _map,
+            options: MapOptions(
+              initialCenter: _center,
+              initialZoom: 12,
+              onPositionChanged: (pos, hasGesture) {
+                if (hasGesture && _followMe) {
+                  setState(() => _followMe = false);
+                }
+              },
+              onLongPress: (tap, point) {
+                setState(() {
+                  _center = point;
+                  _cardOpen = true;
+                  _cardText =
+                      'Метка: ${point.latitude.toStringAsFixed(5)}, '
+                      '${point.longitude.toStringAsFixed(5)}';
+                });
+                _map.move(point, _map.camera.zoom);
+              },
+              interactionOptions: const InteractionOptions(
+                flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+              ),
+            ),
+            children: [
+              MapTiles.layer(_provider),
+              if (_routeLine.length >= 2)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(
+                      points: _routeLine,
+                      color: HubTheme.primary,
+                      strokeWidth: 4.2,
+                    ),
+                  ],
+                ),
+              MarkerLayer(markers: markers),
+            ],
+          ),
+
+          // Имя + статус — скрываем при открытом «+» (как Android).
+          if (!_mapToolsExpanded) ...[
+            Positioned(
+              top: 10,
+              left: 0,
+              right: 0,
+              child: Column(
+                children: [
+                  Text(
+                    name,
+                    style: const TextStyle(
+                      color: HubTheme.primary,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 18,
+                      shadows: [Shadow(color: Colors.white, blurRadius: 8)],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFE8D6),
+                      borderRadius: BorderRadius.circular(999),
+                      boxShadow: HubTheme.softShadow,
+                    ),
+                    child: Text(
+                      _car != null
+                          ? (_me != null ? 'на связи' : 'авто на карте')
+                          : (_linkStatus ??
+                              (_me != null ? 'я на карте' : 'нет связи')),
+                      style: TextStyle(
+                        color: _car != null || _me != null
+                            ? const Color(0xFFC45C1A)
+                            : const Color(0xFFE67E22),
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ),
+                  if (_geoStatus != null) ...[
+                    const SizedBox(height: 8),
+                    GestureDetector(
+                      onTap: _focusMe,
+                      child: Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 28),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          boxShadow: HubTheme.softShadow,
+                        ),
+                        child: Text(
+                          '$_geoStatus · нажми',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            Positioned(
+              top: 14,
+              right: 14,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: HubTheme.softShadow,
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.cloud_outlined,
+                        color: HubTheme.primary, size: 18),
+                    SizedBox(width: 4),
+                    Text(
+                      '—°',
+                      style: TextStyle(
+                        color: HubTheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Icon(Icons.expand_more, color: HubTheme.primary, size: 18),
+                  ],
+                ),
+              ),
+            ),
+          ],
+
+          // Боковые FAB — только когда «+» раскрыт.
+          if (_mapToolsExpanded)
+            Positioned(
+              right: 10,
+              top: 56,
+              bottom: 100,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      MapSideFab(
+                        tooltip: '3D-вид',
+                        active: _show3dHint,
+                        onTap: () {
+                          setState(() => _show3dHint = !_show3dHint);
+                        },
+                        child: const Text(
+                          '3D',
+                          style: TextStyle(
+                            color: HubTheme.primary,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      MapSideFab(
+                        icon: Icons.directions_car_outlined,
+                        tooltip: 'Авто на карте',
+                        active: _car != null && !_followMe,
+                        onTap: () => unawaited(_focusCar()),
+                      ),
+                      const SizedBox(height: 6),
+                      MapSideFab(
+                        icon: Icons.person_pin_circle_outlined,
+                        tooltip: 'Моё местоположение',
+                        active: _followMe,
+                        onTap: () => unawaited(_focusMe()),
+                      ),
+                      const SizedBox(height: 6),
+                      MapSideFab(
+                        icon: Icons.music_note_rounded,
+                        tooltip: 'Музыка',
+                        active: _musicOpen,
+                        onTap: _openMusic,
+                      ),
+                      const SizedBox(height: 6),
+                      MapSideFab(
+                        icon: Icons.signpost_outlined,
+                        tooltip: 'Маршруты',
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const RoutesScreen(),
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 6),
+                      MapSideFab(
+                        icon: Icons.timeline_outlined,
+                        tooltip: 'Трек',
+                        onTap: _openTrackPanel,
+                      ),
+                      const SizedBox(height: 6),
+                      MapSideFab(
+                        icon: Icons.bookmark_border,
+                        tooltip: 'Мои объекты',
+                        onTap: () => unawaited(_openMyObjects()),
+                      ),
+                      const SizedBox(height: 6),
+                      MapSideFab(
+                        icon: Icons.groups_outlined,
+                        tooltip: 'Общие объекты',
+                        active: _communityOn,
+                        onTap: _openCommunity,
+                      ),
+                      const SizedBox(height: 6),
+                      MapSideFab(
+                        tooltip: 'SOS',
+                        onTap: _openSos,
+                        child: const Text(
+                          'SOS',
+                          style: TextStyle(
+                            color: HubTheme.primary,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+          if (!_mapToolsExpanded)
+            Positioned(
+              right: 16,
+              bottom: _cardOpen ? 200 : 96,
+              child: Material(
+                color: HubTheme.primary,
+                shape: const CircleBorder(),
+                elevation: 5,
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () {
+                    final target = _car ?? _me ?? _center;
+                    setState(() => _followMe = _me != null && _car == null);
+                    try {
+                      _map.move(target, 15);
+                    } catch (_) {}
+                  },
+                  child: const SizedBox(
+                    width: 58,
+                    height: 58,
+                    child: Icon(Icons.navigation_rounded, color: Colors.white),
+                  ),
+                ),
+              ),
+            ),
+
+          if (_musicOpen && !_mapToolsExpanded)
+            Positioned(
+              left: 14,
+              right: 14,
+              bottom: _cardOpen ? 200 : 96,
+              child: Material(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                elevation: 3,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.music_note, color: HubTheme.primary),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Text(
+                          'Плеер',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => setState(() => _musicOpen = false),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+          if (_cardOpen)
+            Positioned(
+              left: 14,
+              right: 14,
+              bottom: 78,
+              child: Material(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                elevation: 3,
+                shadowColor: Colors.black26,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 8, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          ClipOval(
+                            child: Image.asset(
+                              'assets/swallow.png',
+                              width: 36,
+                              height: 36,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => const CircleAvatar(
+                                radius: 18,
+                                backgroundColor: Color(0x22B30000),
+                                child:
+                                    Icon(Icons.pets, color: HubTheme.primary),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          const Expanded(
+                            child: Text(
+                              'Птичка',
+                              style: TextStyle(
+                                color: HubTheme.primary,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 16,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => setState(() => _cardOpen = false),
+                            icon: Icon(
+                              Icons.keyboard_arrow_up_rounded,
+                              color: HubTheme.mutedTextOf(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8, bottom: 4),
+                        child: Text(
+                          _cardText,
+                          style: TextStyle(
+                            color: HubTheme.textOf(context),
+                            height: 1.35,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: IconButton(
+                          onPressed: () => setState(() => _cardOpen = false),
+                          icon:
+                              const Icon(Icons.close, color: HubTheme.primary),
+                        ),
+                      ),
+                      SizedBox(
+                        height: 28,
+                        child: HubVoiceWave(
+                          onTap: () {},
+                          moodKey: 'calm',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+          Positioned(
+            left: 14,
+            right: 14,
+            bottom: 16,
+            child: Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(28),
+                boxShadow: HubTheme.softShadow,
+                border: Border.all(color: HubTheme.hairlineOf(context)),
+              ),
+              padding: const EdgeInsets.fromLTRB(14, 2, 4, 2),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _ask,
+                      decoration: InputDecoration(
+                        hintText: 'Спроси Птичку...',
+                        hintStyle: TextStyle(
+                          color:
+                              HubTheme.secondaryText.withValues(alpha: 0.55),
+                        ),
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                      ),
+                      onSubmitted: (v) => unawaited(_askBird(v)),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Голосовой ввод на карте: ограничение браузера — используй текст или Web Speech в следующем этапе',
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.mic_none_rounded),
+                    color: HubTheme.primary,
+                  ),
+                  IconButton(
+                    tooltip: _mapToolsExpanded
+                        ? 'Скрыть инструменты'
+                        : 'Показать инструменты',
+                    onPressed: _toggleMapTools,
+                    icon: AnimatedRotation(
+                      turns: _mapToolsExpanded ? 0.125 : 0,
+                      duration: const Duration(milliseconds: 220),
+                      child: const Icon(Icons.add_rounded),
+                    ),
+                    color: HubTheme.textOf(context),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          if (_loading)
+            const Positioned.fill(
+              child: IgnorePointer(
+                child: Center(child: CircularProgressIndicator()),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

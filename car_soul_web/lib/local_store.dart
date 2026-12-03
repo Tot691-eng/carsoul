@@ -1,0 +1,139 @@
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Локальные данные веб-клиента (как SharedPreferences в Android).
+class LocalStore {
+  LocalStore._();
+
+  static Future<SharedPreferences> get _p => SharedPreferences.getInstance();
+
+  static String _carKey(String prefix, Object? carId) =>
+      '${prefix}_${carId ?? 0}';
+
+  // —— Расходы ——
+  static Future<List<Map<String, dynamic>>> loadExpenses(Object? carId) async {
+    final raw = (await _p).getString(_carKey('expenses', carId));
+    return _decodeList(raw);
+  }
+
+  static Future<void> saveExpenses(
+    Object? carId,
+    List<Map<String, dynamic>> items,
+  ) async {
+    await (await _p).setString(_carKey('expenses', carId), jsonEncode(items));
+  }
+
+  // —— Ремонты ——
+  static Future<List<Map<String, dynamic>>> loadRepairs(Object? carId) async {
+    final raw = (await _p).getString(_carKey('repairs', carId));
+    return _decodeList(raw);
+  }
+
+  static Future<void> saveRepairs(
+    Object? carId,
+    List<Map<String, dynamic>> items,
+  ) async {
+    await (await _p).setString(_carKey('repairs', carId), jsonEncode(items));
+  }
+
+  // —— Маршруты ——
+  static Future<List<Map<String, dynamic>>> loadRoutes(Object? carId) async {
+    final raw = (await _p).getString(_carKey('routes', carId));
+    return _decodeList(raw);
+  }
+
+  static Future<void> saveRoutes(
+    Object? carId,
+    List<Map<String, dynamic>> items,
+  ) async {
+    await (await _p).setString(_carKey('routes', carId), jsonEncode(items));
+  }
+
+  // —— Факты «Информация» ——
+  static Future<List<Map<String, dynamic>>> loadFacts(Object? carId) async {
+    final raw = (await _p).getString(_carKey('memory', carId));
+    final list = _decodeList(raw);
+    if (list.isNotEmpty) return list;
+    return [
+      {
+        'id': 'brand',
+        'title': 'Марка',
+        'value': '',
+        'status': 'system',
+      },
+      {
+        'id': 'model',
+        'title': 'Модель',
+        'value': '',
+        'status': 'system',
+      },
+      {
+        'id': 'note',
+        'title': 'Заметка',
+        'value': 'Добавь факты о машине — она их запомнит.',
+        'status': 'guess',
+      },
+    ];
+  }
+
+  static Future<void> saveFacts(
+    Object? carId,
+    List<Map<String, dynamic>> items,
+  ) async {
+    await (await _p).setString(_carKey('memory', carId), jsonEncode(items));
+  }
+
+  // —— Сервис: скрытые рекомендации и даты замен ——
+  static Future<Set<String>> loadHiddenRecs(Object? carId) async {
+    final list =
+        (await _p).getStringList(_carKey('rec_done', carId)) ?? const [];
+    return list.toSet();
+  }
+
+  static Future<void> saveHiddenRecs(Object? carId, Set<String> ids) async {
+    await (await _p).setStringList(_carKey('rec_done', carId), ids.toList());
+  }
+
+  static Future<Map<String, String>> loadComponentDates(Object? carId) async {
+    final raw = (await _p).getString(_carKey('comp_dates', carId));
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final m = jsonDecode(raw);
+      if (m is Map) {
+        return m.map((k, v) => MapEntry('$k', '$v'));
+      }
+    } catch (_) {}
+    return {};
+  }
+
+  static Future<void> saveComponentDates(
+    Object? carId,
+    Map<String, String> map,
+  ) async {
+    await (await _p).setString(_carKey('comp_dates', carId), jsonEncode(map));
+  }
+
+  // —— Провайдер карты ——
+  static Future<String> loadMapProvider() async {
+    return (await _p).getString('map_provider') ?? 'yandex';
+  }
+
+  static Future<void> saveMapProvider(String id) async {
+    await (await _p).setString('map_provider', id);
+  }
+
+  static List<Map<String, dynamic>> _decodeList(String? raw) {
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final v = jsonDecode(raw);
+      if (v is List) {
+        return v
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+}

@@ -1,0 +1,576 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+class ApiException implements Exception {
+  ApiException(this.message, {this.statusCode});
+  final String message;
+  final int? statusCode;
+
+  @override
+  String toString() => message;
+}
+
+/// Клиент того же backend, что Android `ApiService` (`api.ewaz-m.ru/api/v1`).
+class ApiClient {
+  ApiClient({this.root = 'https://api.ewaz-m.ru'});
+
+  final String root;
+  String? accessToken;
+  String? refreshToken;
+
+  /// Вызывается после успешного refresh — Session сохраняет токены.
+  Future<void> Function(String access, String? refresh)? onTokensUpdated;
+
+  String get _api => '$root/api/v1';
+
+  Map<String, String> _headers({bool auth = true}) {
+    final h = <String, String>{
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'X-Product': 'carsoul',
+    };
+    if (auth && accessToken != null && accessToken!.isNotEmpty) {
+      h['Authorization'] = 'Bearer $accessToken';
+    }
+    return h;
+  }
+
+  bool _isAuthFailure(int status, String? detail) {
+    if (status == 401) return true;
+    if (status != 403) return false;
+    final d = (detail ?? '').toLowerCase();
+    return d.contains('not authenticated') ||
+        d.contains('credentials') ||
+        d.contains('токен') ||
+        d.contains('unauthorized') ||
+        d.contains('аутентификац') ||
+        d.contains('авторизац') ||
+        d.isEmpty;
+  }
+
+  Future<bool> refreshAccessToken() async {
+    final rt = refreshToken;
+    if (rt == null || rt.isEmpty) return false;
+
+    // Как Android: сначала query, затем JSON body.
+    var res = await http
+        .post(
+          Uri.parse('$_api/auth/refresh').replace(
+            queryParameters: {'refresh_token': rt},
+          ),
+          headers: {'Accept': 'application/json'},
+        )
+        .timeout(const Duration(seconds: 20));
+    if (res.statusCode != 200) {
+      res = await http
+          .post(
+            Uri.parse('$_api/auth/refresh'),
+            headers: {
+              'Accept': 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({'refresh_token': rt}),
+          )
+          .timeout(const Duration(seconds: 20));
+    }
+    if (res.statusCode != 200) return false;
+    try {
+      final body = jsonDecode(utf8.decode(res.bodyBytes));
+      if (body is! Map) return false;
+      final access = body['access_token']?.toString();
+      final newRefresh = body['refresh_token']?.toString();
+      if (access == null || access.isEmpty) return false;
+      accessToken = access;
+      if (newRefresh != null && newRefresh.isNotEmpty) {
+        refreshToken = newRefresh;
+      }
+      if (onTokensUpdated != null) {
+        await onTokensUpdated!(access, refreshToken);
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<Map<String, dynamic>> post(
+    String path,
+    Map<String, dynamic> body, {
+    bool auth = true,
+    Duration timeout = const Duration(seconds: 45),
+    int authAttempt = 0,
+  }) async {
+    final res = await http
+        .post(
+          Uri.parse('$_api$path'),
+          headers: _headers(auth: auth),
+          body: jsonEncode(body),
+        )
+        .timeout(timeout);
+    return _decode(
+      res,
+      auth: auth,
+      authAttempt: authAttempt,
+      retry: () => post(
+        path,
+        body,
+        auth: auth,
+        timeout: timeout,
+        authAttempt: authAttempt + 1,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> get(
+    String path, {
+    bool auth = true,
+    Duration timeout = const Duration(seconds: 30),
+    int authAttempt = 0,
+  }) async {
+    final res = await http
+        .get(Uri.parse('$_api$path'), headers: _headers(auth: auth))
+        .timeout(timeout);
+    return _decode(
+      res,
+      auth: auth,
+      authAttempt: authAttempt,
+      retry: () => get(
+        path,
+        auth: auth,
+        timeout: timeout,
+        authAttempt: authAttempt + 1,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> patch(
+    String path,
+    Map<String, dynamic> body, {
+    bool auth = true,
+    Duration timeout = const Duration(seconds: 30),
+    int authAttempt = 0,
+  }) async {
+    final res = await http
+        .patch(
+          Uri.parse('$_api$path'),
+          headers: _headers(auth: auth),
+          body: jsonEncode(body),
+        )
+        .timeout(timeout);
+    return _decode(
+      res,
+      auth: auth,
+      authAttempt: authAttempt,
+      retry: () => patch(
+        path,
+        body,
+        auth: auth,
+        timeout: timeout,
+        authAttempt: authAttempt + 1,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> _decode(
+    http.Response res, {
+    required bool auth,
+    required int authAttempt,
+    required Future<Map<String, dynamic>> Function() retry,
+  }) async {
+    Map<String, dynamic> json = {};
+    try {
+      final raw = jsonDecode(utf8.decode(res.bodyBytes));
+      if (raw is Map<String, dynamic>) json = raw;
+    } catch (_) {}
+    if (res.statusCode >= 200 && res.statusCode < 300) return json;
+
+    final detail = json['detail']?.toString() ??
+        json['message']?.toString() ??
+        'Ошибка API ${res.statusCode}';
+
+    if (auth &&
+        authAttempt < 1 &&
+        _isAuthFailure(res.statusCode, detail) &&
+        await refreshAccessToken()) {
+      return retry();
+    }
+
+    throw ApiException(detail, statusCode: res.statusCode);
+  }
+
+  Future<void> login(String email, String password) async {
+    final data = await post(
+      '/auth/login',
+      {'email': email.trim(), 'password': password},
+      auth: false,
+    );
+    accessToken = data['access_token']?.toString();
+    refreshToken = data['refresh_token']?.toString();
+    if (accessToken == null || accessToken!.isEmpty) {
+      throw ApiException('Сервер не вернул токен');
+    }
+    if (onTokensUpdated != null) {
+      await onTokensUpdated!(accessToken!, refreshToken);
+    }
+  }
+
+  Future<void> requestRegisterCode(String email) async {
+    await post(
+      '/auth/register-code',
+      {'email': email.trim()},
+      auth: false,
+    );
+  }
+
+  Future<void> register({
+    required String email,
+    required String password,
+    required String code,
+    String? name,
+  }) async {
+    final data = await post(
+      '/auth/register',
+      {
+        'email': email.trim(),
+        'password': password,
+        'code': code.trim(),
+        if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+      },
+      auth: false,
+    );
+    accessToken = data['access_token']?.toString() ?? accessToken;
+    refreshToken = data['refresh_token']?.toString() ?? refreshToken;
+    if (accessToken != null && onTokensUpdated != null) {
+      await onTokensUpdated!(accessToken!, refreshToken);
+    }
+  }
+
+  Future<void> forgotPassword(String email) async {
+    await post(
+      '/auth/forgot-password',
+      {'email': email.trim()},
+      auth: false,
+    );
+  }
+
+  Future<void> resetPassword({
+    required String email,
+    required String code,
+    required String newPassword,
+  }) async {
+    await post(
+      '/auth/reset-password',
+      {
+        'email': email.trim(),
+        'code': code.trim(),
+        'new_password': newPassword,
+      },
+      auth: false,
+    );
+  }
+
+  Future<Map<String, dynamic>> me() async {
+    return await get('/auth/me');
+  }
+
+  Future<List<Map<String, dynamic>>> cars() async {
+    final data = await get('/cars/');
+    final items = data['items'] as List<dynamic>? ?? const [];
+    return items
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> createCar(Map<String, dynamic> body) async {
+    return await post('/cars/', body);
+  }
+
+  Future<Map<String, dynamic>> updateCar(
+    int carId,
+    Map<String, dynamic> body,
+  ) async {
+    return await patch('/cars/$carId', body);
+  }
+
+  Future<String> chat(
+    String message, {
+    List<Map<String, dynamic>>? history,
+    Map<String, dynamic>? carInfo,
+  }) async {
+    final body = <String, dynamic>{'message': message};
+    if (history != null && history.isNotEmpty) {
+      body['conversation_history'] = history;
+    }
+    if (carInfo != null) {
+      body['car_info'] = carInfo;
+      final data =
+          await post('/ai/command', body, timeout: const Duration(seconds: 90));
+      return data['response']?.toString() ?? 'Пустой ответ';
+    }
+    final data =
+        await post('/ai/chat', body, timeout: const Duration(seconds: 90));
+    return data['response']?.toString() ?? 'Пустой ответ';
+  }
+
+  Future<Map<String, dynamic>?> carLocation(int carId) async {
+    try {
+      final data = await get('/telemetry/$carId/location');
+      return data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>?> carSensors(int carId) async {
+    try {
+      return await get('/telemetry/$carId/sensors');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>> sendTelemetryCommand(
+    int carId,
+    String command,
+  ) async {
+    return await post('/telemetry/$carId/command', {'command': command});
+  }
+
+  Future<List<String>> driveMenuCommands(int carId) async {
+    try {
+      final res = await get('/telemetry/$carId/menu-commands');
+      final raw = res['commands'];
+      if (raw is! List) return const [];
+      return raw.map((e) => e.toString()).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> telemetryTrips(
+    int carId, {
+    int days = 45,
+  }) async {
+    try {
+      final res = await get('/telemetry/$carId/trips?days=$days');
+      final items = res['items'];
+      if (items is! List) return const [];
+      return items
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// POST /routing/route — тело как Android RouteRequest.
+  Future<Map<String, dynamic>> route({
+    required double fromLat,
+    required double fromLon,
+    required double toLat,
+    required double toLon,
+    String profile = 'car',
+    bool alternatives = true,
+  }) async {
+    return await post('/routing/route', {
+      'profile': profile,
+      'waypoints': [
+        {'lat': fromLat, 'lon': fromLon},
+        {'lat': toLat, 'lon': toLon},
+      ],
+      'alternatives': alternatives,
+      'language': 'ru-RU',
+    });
+  }
+
+  /// POST /geocoding/search
+  Future<List<Map<String, dynamic>>> geocodeSearch(
+    String query, {
+    double? lat,
+    double? lon,
+  }) async {
+    final body = <String, dynamic>{
+      'query': query.trim(),
+      if (lat != null && lon != null)
+        'location': {'lat': lat, 'lon': lon},
+    };
+    final data = await post('/geocoding/search', body);
+    final items = data['items'] ?? data['results'] ?? data['places'];
+    if (items is List) {
+      return items
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<Map<String, dynamic>> postSos({
+    required double latitude,
+    required double longitude,
+    String? message,
+    int? carId,
+  }) async {
+    return await post('/sos', {
+      'latitude': latitude,
+      'longitude': longitude,
+      if (message != null && message.trim().isNotEmpty) 'message': message.trim(),
+      if (carId != null && carId > 0) 'car_id': carId,
+    });
+  }
+
+  Future<Map<String, dynamic>> cancelSos({int? sosId}) async {
+    if (sosId != null && sosId > 0) {
+      return await post('/sos/$sosId/cancel', {});
+    }
+    return await post('/sos/cancel', {});
+  }
+
+  Future<List<Map<String, dynamic>>> communityMapPoints({
+    double? lat,
+    double? lon,
+    double radiusKm = 25,
+  }) async {
+    try {
+      final params = <String, String>{
+        'radius_km': '$radiusKm',
+        if (lat != null) 'lat': '$lat',
+        if (lon != null) 'lon': '$lon',
+      };
+      final uri = Uri.parse('$_api/community-map/points').replace(
+        queryParameters: params,
+      );
+      final res = await http
+          .get(uri, headers: _headers())
+          .timeout(const Duration(seconds: 30));
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        throw ApiException(
+          'community-map ${res.statusCode}',
+          statusCode: res.statusCode,
+        );
+      }
+      final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+      if (decoded is List) {
+        return decoded
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+      if (decoded is Map) {
+        final items = decoded['items'] ?? decoded['points'];
+        if (items is List) {
+          return items
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  /// Разбор координат из ответа телеметрии (как CarTelemetryCache).
+  static (double?, double?) parseLatLon(Map<String, dynamic>? raw) {
+    if (raw == null) return (null, null);
+    Map<String, dynamic> m = raw;
+    final nested = raw['location'];
+    if (nested is Map) {
+      m = Map<String, dynamic>.from(nested);
+      final coords = nested['coordinates'];
+      if (coords is Map) {
+        m = {...m, ...Map<String, dynamic>.from(coords)};
+      }
+    }
+    final data = raw['data'];
+    if (data is Map) {
+      m = {...m, ...Map<String, dynamic>.from(data)};
+    }
+    double? asD(dynamic v) {
+      if (v is num) return v.toDouble();
+      return double.tryParse('$v'.trim().replaceAll(',', '.'));
+    }
+
+    final lat = asD(
+      m['latitude'] ?? m['Latitude'] ?? m['lat'] ?? m['Lat'],
+    );
+    final lon = asD(
+      m['longitude'] ?? m['Longitude'] ?? m['lon'] ?? m['lng'] ?? m['Lon'],
+    );
+    if (lat == null || lon == null) return (null, null);
+    if (lat.abs() > 90 || lon.abs() > 180) return (null, null);
+    return (lat, lon);
+  }
+
+  Future<List<Map<String, dynamic>>> socialPosts({
+    int page = 0,
+    int pageSize = 40,
+  }) async {
+    final uri = Uri.parse('$_api/social/posts').replace(
+      queryParameters: {'page': '$page', 'page_size': '$pageSize'},
+    );
+    final res = await http
+        .get(uri, headers: _headers())
+        .timeout(const Duration(seconds: 30));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      if (_isAuthFailure(res.statusCode, null) && await refreshAccessToken()) {
+        return socialPosts(page: page, pageSize: pageSize);
+      }
+      throw ApiException('Лента: ${res.statusCode}', statusCode: res.statusCode);
+    }
+    final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+    if (decoded is List) {
+      return decoded
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    if (decoded is Map && decoded['items'] is List) {
+      return (decoded['items'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return [];
+  }
+
+  Future<void> createSocialPost({
+    required String content,
+    int? carId,
+  }) async {
+    await post('/social/posts', {
+      'content': content,
+      'photos': <String>[],
+      if (carId != null) 'car_id': carId,
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> listings() async {
+    try {
+      final data = await get('/listings?page=0&page_size=40');
+      final items = data['items'] ?? data['results'] ?? data['listings'];
+      if (items is List) {
+        return items
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    } catch (_) {}
+    try {
+      final uri = Uri.parse('$_api/listings');
+      final res = await http
+          .get(uri, headers: _headers())
+          .timeout(const Duration(seconds: 30));
+      final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+      if (decoded is List) {
+        return decoded
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+}
