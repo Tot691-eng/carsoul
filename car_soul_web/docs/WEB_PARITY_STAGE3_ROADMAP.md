@@ -162,9 +162,9 @@ Client method unit; manual two-account if available; build.
 Улучшается после 3.1 (VIN/fitment); hard-block нет.
 
 ### Критерии приёмки
-- [ ] Поиск возвращает offers с backend.  
-- [ ] Region resolve или fallback.  
-- [ ] Нет демо-офферов при ошибке API.
+- [x] Поиск возвращает offers с backend. *(UI wired; live NOT TESTED)*  
+- [x] Region resolve или fallback.  
+- [x] Нет демо-офферов при ошибке API.
 
 ### Тесты
 Mock lookup JSON; manual search; build.

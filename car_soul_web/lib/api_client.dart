@@ -904,4 +904,85 @@ class ApiClient {
     if (replyToId != null) body['reply_to_id'] = replyToId;
     return await post('/social/messages/with/$peerId', body);
   }
+
+  /// ZZap parts — как Android ApiService.
+  Future<Map<String, dynamic>> getPartsMeta() async {
+    return await get('/parts/meta');
+  }
+
+  Future<Map<String, dynamic>> resolvePartsRegion({
+    String? city,
+    double? lat,
+    double? lon,
+  }) async {
+    final params = <String, String>{};
+    if (city != null && city.trim().isNotEmpty) {
+      params['city'] = city.trim();
+    }
+    if (lat != null) params['lat'] = '$lat';
+    if (lon != null) params['lon'] = '$lon';
+    final qs = params.entries
+        .map(
+          (e) =>
+              '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}',
+        )
+        .join('&');
+    final path = qs.isEmpty ? '/parts/region/resolve' : '/parts/region/resolve?$qs';
+    return await get(path);
+  }
+
+  Future<Map<String, dynamic>> suggestParts({
+    required String searchText,
+    int rowCount = 10,
+  }) async {
+    final qs =
+        'search_text=${Uri.encodeQueryComponent(searchText)}&row_count=$rowCount';
+    return await get('/parts/suggest?$qs');
+  }
+
+  Future<Map<String, dynamic>> searchParts({
+    required String partnumber,
+    required String classMan,
+    int codeRegion = 1,
+    int rowCount = 30,
+  }) async {
+    final qs =
+        'partnumber=${Uri.encodeQueryComponent(partnumber)}'
+        '&class_man=${Uri.encodeQueryComponent(classMan)}'
+        '&code_region=$codeRegion'
+        '&row_count=$rowCount';
+    return await get('/parts/search?$qs');
+  }
+
+  Future<Map<String, dynamic>> lookupParts({
+    required String query,
+    int codeRegion = 1,
+    String? carBrand,
+    String? carModel,
+    String? carGeneration,
+    int? carYear,
+    String? vin,
+  }) async {
+    final body = <String, dynamic>{
+      'query': query,
+      'code_region': codeRegion,
+    };
+    if (carBrand != null && carBrand.trim().isNotEmpty) {
+      body['car_brand'] = carBrand.trim();
+    }
+    if (carModel != null && carModel.trim().isNotEmpty) {
+      body['car_model'] = carModel.trim();
+    }
+    if (carGeneration != null && carGeneration.trim().isNotEmpty) {
+      body['car_generation'] = carGeneration.trim();
+    }
+    if (carYear != null && carYear > 0) {
+      body['car_year'] = carYear;
+    }
+    final vinClean = (vin ?? '').trim().toUpperCase();
+    if (vinClean.length == 17) {
+      body['vin'] = vinClean;
+    }
+    return await post('/parts/lookup', body);
+  }
 }

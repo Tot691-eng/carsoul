@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../local_store.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
+import 'parts_search_screen.dart';
 
 class ServiceScreen extends StatefulWidget {
   const ServiceScreen({super.key, this.embedInParent = false});
@@ -136,10 +137,13 @@ class _ServiceScreenState extends State<ServiceScreen> {
                 );
               }),
               row(Icons.build_circle_outlined, 'Подобрать запчасть', () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      'ZZap /parts — следующий этап (не имитируем поиск)',
+                final car = context.read<Session>().selectedCar;
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => PartsSearchScreen(
+                      car: car == null
+                          ? null
+                          : Map<String, dynamic>.from(car),
                     ),
                   ),
                 );

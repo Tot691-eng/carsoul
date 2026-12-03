@@ -1,10 +1,10 @@
 # WEB_PARITY_REPORT — соответствие Web ↔ Android
 
-**Дата обновления:** 2026-12-03 (Europe/Moscow) — **Stage 3.3**  
-**Web:** `car_soul_web` **1.0.13+15**  
+**Дата обновления:** 2026-12-03 (Europe/Moscow) — **Stage 3.4**  
+**Web:** `car_soul_web` **1.0.14+16**  
 **Эталон:** `car_soul_flutter`  
 **Статус:** частичный перенос — **не** полный parity.  
-**Отчёты:** STAGE3_0 · STAGE3_1 · STAGE3_2 · **STAGE3_3** · LIVE_E2E_RUNBOOK  
+**Отчёты:** STAGE3_0 · STAGE3_1 · STAGE3_2 · STAGE3_3 · **STAGE3_4** · LIVE_E2E_RUNBOOK  
 **Push/merge:** не выполнялись.
 
 Легенда: **FULL** / **PARTIAL** / **MISSING** / **BLOCKED** / **NOT TESTED**
@@ -22,16 +22,16 @@
 | UserAccount | полный | PATCH me | FULL (core) | live NOT TESTED |
 | Billing | YooKassa | create/sync/tariffs | PARTIAL | live NOT TESTED |
 | Theme | да | light/dark/system | FULL | |
-| **Garage DM** | полный | list+thread+poll | **PARTIAL** | profile entry MISSING; live NOT TESTED |
-| Parts / OSAGO / Push | полный | stub/нет | MISSING/BLOCKED | далее 3.4+ |
+| Garage DM | полный | list+thread+poll | PARTIAL | profile entry MISSING |
+| **Parts ZZap** | search/lookup | PartsSearchScreen | **FULL (core UI)** | live NOT TESTED; chat entry MISSING |
+| OSAGO / Push | полный | stub/нет | MISSING/BLOCKED | далее 3.5+ |
 
 ---
 
-## Stage 3.3 кратко
+## Stage 3.4 кратко
 
-- `_ChatsStub` заменён на `GarageChatListScreen` + `GarageChatThreadScreen`.  
-- API: conversations / thread / send / unread / heartbeat.  
-- Poll 12s/8s, reply, search, online/unread badges.  
-- Entry с профиля друга — MISSING (нет Web profile screen).
+- Service → «Подобрать запчасть» открывает ZZap UI (suggest/lookup/search/region/VIN).  
+- Fitment через selected car + prefs; нет aisle-каталога и favorites (их нет и на Android).  
+- analyze / test / web release — см. STAGE3_4_REPORT.
 
-**Следующий этап: 3.4 Parts ZZap.**
+**Следующий этап: 3.5 OSAGO + KASKO.**
