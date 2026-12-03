@@ -241,7 +241,7 @@ Web интегрирует реальный Backend `/partners/polis-online/*` +
 | 3.5.1 Economy + OSAGO Calculator | DONE | suite incl. 351 | No issues | OK | `3a5a378` (+ restore `e256dc9`, `63d125e`) |
 | 3.5.2 OSAGO Offers + Payment | DONE | suite incl. 352 | No issues | OK | `3fd02c9` + audit `be7a52f` |
 | 3.5.3 KASKO Request | DONE | 5/5 + suite | No issues | OK | `1f7b905` |
-| 3.5.4 Car Documents | DONE | 9/9 + suite 53/53 | No issues | OK | _(этот commit)_ |
+| 3.5.4 Car Documents | DONE | 9/9 + suite 53/53 | No issues | OK | `4d92234` |
 
 ### 10.2 Связный сценарий (статус проверки)
 
