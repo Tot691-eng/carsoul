@@ -856,4 +856,52 @@ class ApiClient {
     } catch (_) {}
     return [];
   }
+
+  /// Garage DM — как Android ApiService social messages.
+  Future<void> socialHeartbeat() async {
+    try {
+      await post('/social/presence/heartbeat', {});
+    } catch (_) {}
+  }
+
+  Future<int> socialMessagesUnread() async {
+    try {
+      final data = await get('/social/messages/unread-count');
+      final n = data['unread'];
+      if (n is int) return n;
+      return int.tryParse('$n') ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> socialConversations() async {
+    final data = await get('/social/messages/conversations');
+    final items = data['items'];
+    if (items is! List) return const [];
+    return items
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  Future<List<Map<String, dynamic>>> socialMessageThread(int peerId) async {
+    final data = await get('/social/messages/with/$peerId');
+    final items = data['items'];
+    if (items is! List) return const [];
+    return items
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> sendSocialMessage(
+    int peerId,
+    String text, {
+    int? replyToId,
+  }) async {
+    final body = <String, dynamic>{'text': text};
+    if (replyToId != null) body['reply_to_id'] = replyToId;
+    return await post('/social/messages/with/$peerId', body);
+  }
 }

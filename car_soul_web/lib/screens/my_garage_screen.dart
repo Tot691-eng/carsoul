@@ -4,8 +4,9 @@ import 'package:provider/provider.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
 import 'cars_screen.dart';
+import 'garage_chat_list_screen.dart';
 
-/// «Мой гараж» — соц. раздел как в Android (лента / магазин / профиль).
+/// «Мой гараж» — соц. раздел как в Android (лента / чаты / магазин).
 class MyGarageScreen extends StatefulWidget {
   const MyGarageScreen({super.key});
 
@@ -19,11 +20,23 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
   String? _error;
   List<Map<String, dynamic>> _posts = [];
   List<Map<String, dynamic>> _listings = [];
+  int _unreadMessages = 0;
+  final GlobalKey<GarageChatListScreenState> _chatListKey =
+      GlobalKey<GarageChatListScreenState>();
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  Future<void> _refreshUnread() async {
+    try {
+      final unread =
+          await context.read<Session>().api.socialMessagesUnread();
+      if (!mounted) return;
+      setState(() => _unreadMessages = unread);
+    } catch (_) {}
   }
 
   Future<void> _load() async {
@@ -35,10 +48,12 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
     try {
       final posts = await api.socialPosts();
       final listings = await api.listings();
+      final unread = await api.socialMessagesUnread();
       if (!mounted) return;
       setState(() {
         _posts = posts;
         _listings = listings;
+        _unreadMessages = unread;
         _loading = false;
       });
     } catch (e) {
@@ -49,6 +64,7 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
         // Без демо-постов: пустая лента + ошибка.
         _posts = const [];
       });
+      await _refreshUnread();
     }
   }
 
@@ -161,7 +177,11 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
                     index: _tab,
                     children: [
                       _Feed(posts: _posts, onRefresh: _load),
-                      _ChatsStub(),
+                      GarageChatListScreen(
+                        key: _chatListKey,
+                        embedded: true,
+                        onActivity: _refreshUnread,
+                      ),
                       _Shop(listings: _listings),
                       _FavoritesStub(carTitle: session.carTitle),
                     ],
@@ -171,21 +191,40 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(
+        onDestinationSelected: (i) {
+          setState(() => _tab = i);
+          if (i == 1) {
+            _chatListKey.currentState?.reload(silent: true);
+            _refreshUnread();
+          }
+        },
+        destinations: [
+          const NavigationDestination(
             icon: Icon(Icons.dynamic_feed_outlined),
             label: 'Лента',
           ),
           NavigationDestination(
-            icon: Icon(Icons.chat_bubble_outline),
+            icon: Badge(
+              isLabelVisible: _unreadMessages > 0,
+              label: Text(
+                _unreadMessages > 99 ? '99+' : '$_unreadMessages',
+              ),
+              child: const Icon(Icons.chat_bubble_outline),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: _unreadMessages > 0,
+              label: Text(
+                _unreadMessages > 99 ? '99+' : '$_unreadMessages',
+              ),
+              child: const Icon(Icons.chat_bubble),
+            ),
             label: 'Чаты',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.storefront_outlined),
             label: 'Магазин',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.favorite_border),
             label: 'Избранное',
           ),
@@ -276,22 +315,6 @@ class _Feed extends StatelessWidget {
             ),
           );
         },
-      ),
-    );
-  }
-}
-
-class _ChatsStub extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Text(
-          'Чаты гаража подтянутся с /social/messages — как в Android.',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: HubTheme.mutedTextOf(context)),
-        ),
       ),
     );
   }

@@ -137,10 +137,10 @@ Widget navigation tree; billing status parse; manual pay on test shop; analyze/b
 Слабые; можно параллелить с 3.4 после 3.1.
 
 ### Критерии приёмки
-- [ ] Диалоги грузятся с API; отправка сообщения видна в треде.  
-- [ ] Unread уменьшается после открытия.  
-- [ ] Пустой список / ошибка сети — честные состояния.  
-- [ ] Нет фейковых переписок.
+- [x] Диалоги грузятся с API; отправка сообщения видна в треде.  
+- [x] Unread уменьшается после открытия. *(через backend mark-read на GET thread, как Android; live NOT TESTED)*  
+- [x] Пустой список / ошибка сети — честные состояния.  
+- [x] Нет фейковых переписок.
 
 ### Тесты
 Client method unit; manual two-account if available; build.
