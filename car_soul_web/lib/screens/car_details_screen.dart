@@ -3,6 +3,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../local_store.dart';
+import '../services/virtual_odometer_service.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
 import '../widgets/vehicle_catalog_picker.dart';
@@ -324,6 +325,14 @@ class _CarDetailsScreenState extends State<CarDetailsScreen> {
         'personality_name': nick,
         'personality_type': _personality,
       });
+
+      if (mileage != null) {
+        await VirtualOdometerService.setManualBaseMileage(
+          carId: _carId,
+          baseMileage: mileage,
+          fromUserSave: true,
+        );
+      }
 
       await session.upsertAndSelectCar(Map<String, dynamic>.from(updated));
       if (!mounted) return;

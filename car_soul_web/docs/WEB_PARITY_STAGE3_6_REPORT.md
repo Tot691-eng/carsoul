@@ -1,7 +1,7 @@
 # WEB_PARITY_STAGE3_6_REPORT
 
 **Дата:** 2026-12-03 (Europe/Moscow)  
-**Статус:** Audit DONE · **3.6.1–3.6.3 DONE** · далее 3.6.4  
+**Статус:** Audit DONE · **3.6.1–3.6.4 DONE** · далее 3.6.5  
 **Аудит:** `WEB_PARITY_STAGE3_6_AUDIT.md` · Roadmap: `WEB_PARITY_MASTER_ROADMAP.md`
 
 ---
@@ -74,3 +74,26 @@ SMS fallback = BROWSER_LIMIT; chat transition texts не вшиты в sheet.
 | `flutter test` | **66/66** |
 | `flutter build web --release` | **OK** |
 | Real tracker engine confirm | **Не E2E** |
+
+---
+
+## Stage 3.6.4 — Virtual odometer + trip dedupe
+
+### Перенесено
+- `VirtualOdometerService` (keys Android): base + satellite delta; update только от **трекерных** location
+- `GpsSegmentFilter` (min/max/speed) — без phone GPS path (BROWSER_LIMIT)
+- `TripHistoryDedupe` — один старт/мин, приоритет tracker
+- CarDetails manual mileage → base + 24h lock
+- Motion ingest → odometer update
+
+### LIMIT
+Полный track-batch / daily ledger / sanitize polyline — не все ветки Android; phone GPS одометр на Web не копируется.
+
+### Verify
+| Check | Result |
+|-------|--------|
+| `odometer_trip_dedupe_test` | **3/3** |
+| `flutter analyze lib test` | **No issues** |
+| `flutter test` | **69/69** |
+| `flutter build web --release` | **OK** |
+| Real tracker mileage | **Не E2E** |

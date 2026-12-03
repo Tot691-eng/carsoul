@@ -5,6 +5,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
 import '../api_client.dart';
+import '../services/trip_history_dedupe.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
 import 'map_screen.dart';
@@ -47,8 +48,9 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
     }
     try {
       final raw = await session.api.telemetryTrips(id, days: 45);
+      final deduped = TripHistoryDedupe.dedupe(raw);
       final parsed = <_TripItem>[];
-      for (final m in raw) {
+      for (final m in deduped) {
         final started = DateTime.tryParse('${m['started_at'] ?? ''}');
         final ended = DateTime.tryParse('${m['ended_at'] ?? ''}');
         final km = (m['distance_km'] is num)

@@ -1,0 +1,149 @@
+import 'dart:math' as math;
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../utils/gps_segment_filter.dart';
+
+/// Виртуальный одометр (паритет Android keys):
+/// effective = base + satelliteDelta; источник дельты — трекер (location),
+/// не телефонный GPS Web (BROWSER_LIMIT для phone path).
+class VirtualOdometerService {
+  VirtualOdometerService._();
+
+  static String _baseKey(int carId) => 'car_${carId}_mileage_base';
+  static String _effectiveKey(int carId) => 'car_${carId}_mileage';
+  static String _satelliteKmKey(int carId) => 'car_${carId}_satellite_km';
+  static String _lastLatKey(int carId) => 'car_${carId}_last_geo_lat';
+  static String _lastLonKey(int carId) => 'car_${carId}_last_geo_lon';
+  static String _lastTsKey(int carId) => 'car_${carId}_last_geo_ts';
+  static String _manualLockKey(int carId) =>
+      'car_${carId}_mileage_manual_lock_until';
+
+  static Future<int> getManualBaseMileage({
+    required int carId,
+    required int fallbackBaseMileage,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final base = prefs.getInt(_baseKey(carId));
+    if (base != null) return base;
+    final legacy = prefs.getInt(_effectiveKey(carId));
+    final initial = legacy ?? fallbackBaseMileage;
+    await prefs.setInt(_baseKey(carId), initial < 0 ? 0 : initial);
+    return _recomputeEffective(carId: carId);
+  }
+
+  static Future<void> setManualBaseMileage({
+    required int carId,
+    required int baseMileage,
+    bool resetTelematicsDelta = true,
+    bool fromUserSave = false,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final normalized = baseMileage < 0 ? 0 : baseMileage;
+    if (!fromUserSave) {
+      final locked = await isManualMileageLocked(carId);
+      if (locked) {
+        final current = prefs.getInt(_baseKey(carId)) ?? normalized;
+        if (normalized > current) return;
+      }
+    }
+    await prefs.setInt(_baseKey(carId), normalized);
+    if (resetTelematicsDelta) {
+      await prefs.remove(_satelliteKmKey(carId));
+      await prefs.remove(_lastLatKey(carId));
+      await prefs.remove(_lastLonKey(carId));
+      await prefs.remove(_lastTsKey(carId));
+    }
+    if (fromUserSave) {
+      await prefs.setString(
+        _manualLockKey(carId),
+        DateTime.now().add(const Duration(hours: 24)).toIso8601String(),
+      );
+    }
+    await _recomputeEffective(carId: carId);
+  }
+
+  static Future<bool> isManualMileageLocked(int carId) async {
+    final prefs = await SharedPreferences.getInstance();
+    final until =
+        DateTime.tryParse(prefs.getString(_manualLockKey(carId)) ?? '');
+    return until != null && DateTime.now().isBefore(until);
+  }
+
+  static Future<int> getEffectiveMileage({
+    required int carId,
+    required int fallbackBaseMileage,
+  }) async {
+    await getManualBaseMileage(
+      carId: carId,
+      fallbackBaseMileage: fallbackBaseMileage,
+    );
+    return _recomputeEffective(carId: carId);
+  }
+
+  static Future<int> _recomputeEffective({required int carId}) async {
+    final prefs = await SharedPreferences.getInstance();
+    final base = prefs.getInt(_baseKey(carId)) ?? 0;
+    final satellite = prefs.getDouble(_satelliteKmKey(carId)) ?? 0.0;
+    final effective = math.max(0, base + satellite.round());
+    await prefs.setInt(_effectiveKey(carId), effective);
+    return effective;
+  }
+
+  /// Дельта только от трекерных координат (не phone GPS).
+  static Future<int> updateFromTelemetryPoint({
+    required int carId,
+    required int fallbackBaseMileage,
+    required double latitude,
+    required double longitude,
+    String? timestampIso,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await getManualBaseMileage(
+      carId: carId,
+      fallbackBaseMileage: fallbackBaseMileage,
+    );
+
+    if (!GpsSegmentFilter.isTrustworthyCoord(latitude, longitude)) {
+      return _recomputeEffective(carId: carId);
+    }
+
+    final prevTs = prefs.getString(_lastTsKey(carId));
+    if (timestampIso != null &&
+        timestampIso.isNotEmpty &&
+        prevTs != null &&
+        prevTs == timestampIso) {
+      return _recomputeEffective(carId: carId);
+    }
+
+    final prevLat = prefs.getDouble(_lastLatKey(carId));
+    final prevLon = prefs.getDouble(_lastLonKey(carId));
+    if (prevLat != null && prevLon != null) {
+      final distanceKm = GpsSegmentFilter.haversineKm(
+        prevLat,
+        prevLon,
+        latitude,
+        longitude,
+      );
+      final prevDt = DateTime.tryParse(prevTs ?? '');
+      final currDt = DateTime.tryParse(timestampIso ?? '');
+      final seconds = (prevDt != null && currDt != null)
+          ? currDt.difference(prevDt).inSeconds
+          : null;
+      if (GpsSegmentFilter.isTrustworthySegmentKm(
+        distanceKm: distanceKm,
+        dtSeconds: seconds,
+      )) {
+        final old = prefs.getDouble(_satelliteKmKey(carId)) ?? 0.0;
+        await prefs.setDouble(_satelliteKmKey(carId), old + distanceKm);
+      }
+    }
+
+    await prefs.setDouble(_lastLatKey(carId), latitude);
+    await prefs.setDouble(_lastLonKey(carId), longitude);
+    if (timestampIso != null && timestampIso.isNotEmpty) {
+      await prefs.setString(_lastTsKey(carId), timestampIso);
+    }
+    return _recomputeEffective(carId: carId);
+  }
+}

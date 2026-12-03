@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../utils/telemetry_link.dart';
 import '../utils/telemetry_time_utils.dart';
+import 'virtual_odometer_service.dart';
 
 /// Урезанный порт правил движения Android `CarTelemetryCache.writeMotion`
 /// (streak «Едет», статус, last ts) — без tow/charge alerts.
@@ -76,6 +77,18 @@ class CarTelemetryMotion {
       await sp.setDouble(_latKey(carId), lat);
       await sp.setDouble(_lonKey(carId), lon);
       await sp.setString(_moveTsKey(carId), clock.toIso8601String());
+      // Трекерный пробег (не phone GPS).
+      final fallback =
+          (_num(location, const ['mileage', 'odometer_km']) ?? 0).round();
+      final ts = pointAt?.toUtc().toIso8601String() ??
+          location?['timestamp']?.toString();
+      await VirtualOdometerService.updateFromTelemetryPoint(
+        carId: carId,
+        fallbackBaseMileage: fallback > 0 ? fallback : 0,
+        latitude: lat,
+        longitude: lon,
+        timestampIso: ts,
+      );
     }
     return statusText;
   }
