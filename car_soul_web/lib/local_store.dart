@@ -8,6 +8,17 @@ class LocalStore {
 
   static Future<SharedPreferences> get _p => SharedPreferences.getInstance();
 
+  static Future<SharedPreferences> sharedPreferences() => _p;
+
+  static String localSyncRevKey(int carId) => 'car_${carId}_local_sync_rev_ms';
+
+  static Future<int> loadLocalSyncRev(int carId) async =>
+      (await _p).getInt(localSyncRevKey(carId)) ?? 0;
+
+  static Future<void> saveLocalSyncRev(int carId, int ms) async {
+    await (await _p).setInt(localSyncRevKey(carId), ms);
+  }
+
   static String _carKey(String prefix, Object? carId) =>
       '${prefix}_${carId ?? 0}';
 
@@ -142,6 +153,13 @@ class LocalStore {
   ) async {
     final all = await loadDocuments(carId);
     all[kindId] = doc;
+    await saveDocumentsMap(carId, all);
+  }
+
+  static Future<void> saveDocumentsMap(
+    Object? carId,
+    Map<String, Map<String, dynamic>> all,
+  ) async {
     await (await _p).setString(
       _carKey('car_documents_v1', carId),
       jsonEncode(all),

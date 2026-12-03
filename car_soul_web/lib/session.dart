@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_client.dart';
+import 'services/car_documents_cloud_sync.dart';
 import 'services/osago_calculation_job_service.dart';
 
 class Session extends ChangeNotifier {
@@ -187,6 +188,10 @@ class Session extends ChangeNotifier {
     selectedCar = car;
     await _persist();
     notifyListeners();
+    final id = selectedCarId;
+    if (id != null && id > 0 && isLoggedIn) {
+      unawaited(CarDocumentsCloudSync.pullDocumentsIfNewer(api, id));
+    }
   }
 
   /// После create/update: обновить список и выбрать авто без reload страницы.

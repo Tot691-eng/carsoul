@@ -1,9 +1,9 @@
 # WEB_PARITY_STAGE3_5_REPORT — OSAGO + KASKO + Documents
 
-**Статус документа:** 3.5.1 DONE · 3.5.2 DONE · 3.5.3 DONE · 3.5.4 NOT STARTED  
+**Статус документа:** 3.5.1 DONE · 3.5.2 DONE · 3.5.3 DONE · 3.5.4 DONE  
 **Дата:** 2026-12-03 (Europe/Moscow)  
-**База:** Stage 3.4 `e308b3bb1af200055d48b50774b19f303fa5ee37` · Web **1.0.16+18**  
-**Локальные commits 3.5.1–3.5.2** на `cursor/web-parity-audit-934b` · push не выполнялся  
+**База:** Stage 3.4 `e308b3bb1af200055d48b50774b19f303fa5ee37` · Web **1.0.17+19**  
+**Локальные commits 3.5.1–3.5.4** на `cursor/web-parity-audit-934b` · push не выполнялся  
 **Опора:** `WEB_PARITY_STAGE3_5_AUDIT.md` + подтверждённая архитектура трёх контуров
 
 ---
@@ -39,7 +39,7 @@ Web интегрирует реальный Backend `/partners/polis-online/*` +
 **Сознательно отложено (не 3.5.1):**
 - `OsagoOffersScreen` / payment-link → **3.5.2 DONE**
 - ~~KASKO form → 3.5.3 (SnackBar)~~ → **3.5.3 DONE**
-- Documents editor → 3.5.4
+- ~~Documents editor → 3.5.4~~ → **3.5.4 DONE**
 - previous-osago UI
 - KBM без `preview_whitelist`
 
@@ -68,7 +68,7 @@ Web интегрирует реальный Backend `/partners/polis-online/*` +
 | 3.5.1 Economy + Calculator | **DONE** (локальный commit) |
 | 3.5.2 Offers + Payment | **DONE** |
 | 3.5.3 KASKO Request | **DONE** |
-| 3.5.4 Car Documents | **NOT STARTED** |
+| 3.5.4 Car Documents | **DONE** |
 
 ---
 
@@ -184,6 +184,78 @@ Web интегрирует реальный Backend `/partners/polis-online/*` +
 | `flutter analyze lib test` | **No issues** |
 | `flutter test test/osago_stage353_kasko_parity_test.dart` | **5/5 passed** |
 
-## 9. Следующий шаг
+## 9. Stage 3.5.4 — Car Documents
 
-**3.5.4** Car Documents — отдельный этап; KASKO/OSAGO payment logic не трогаем.
+| Компонент | Файл | Статус |
+|-----------|------|--------|
+| Model + kinds/fields (ОСАГО/КАСКО/права/СТС/ПТС) | `lib/models/car_document.dart` | DONE |
+| Local store (один слот / kind) | `lib/services/car_documents_store.dart` + `LocalStore` `car_documents_v1_$carId` | DONE |
+| Editor (поля, delete, файл, OCR API) | `lib/screens/car_document_editor_screen.dart` | DONE |
+| Shared sheet «Всё под рукой» | `lib/widgets/car_documents_sheet.dart` | DONE |
+| Hub + Economy entry | `hub_screen.dart`, `economy_screen.dart` | DONE |
+| Soft expiry ≤14 дн. (Android insight texts) | `lib/services/car_documents_expiry.dart` + `dd_mm_yyyy.dart` | DONE |
+| Cloud sync documents blob (merge, не wipe payload) | `lib/services/car_documents_cloud_sync.dart` + ApiClient local-sync | DONE |
+| Server OCR helper | `lib/services/document_recognition.dart` | DONE |
+| Pull docs on car switch | `session.selectCar` → `pullDocumentsIfNewer` | DONE |
+| Тесты 3.5.4 | `test/osago_stage354_docs_parity_test.dart` | DONE |
+
+**Перенесено с Android:** создание/редактирование/удаление; страховщик, номер, даты, заметка; один слот на тип; прикрепление файла; серверный OCR; soft hint ≤14 дней; изоляция по `carId`; optional local-sync documents.
+
+**API:** `GET/PUT /cars/{id}/local-sync` (`updated_at_ms`, `payload.documents`), `POST /ai/recognize-document` (multipart `file`, `doc_type`), `POST /media/upload?purpose=docs`.
+
+**Ограничения браузера:** нет ML Kit / native camera scan flow; распознавание только через сервер после входа (без fake OCR); вложения offline — data URL до ~1.5 МБ, иначе upload `docs`; data URL не открывается как файл на диске; нет push-планировщика напоминаний (как на Android — только soft hint).
+
+**Не в scope:** без изменений логики оплаты ОСАГО/КАСКО; Backend/Android не менялись.
+
+### 9.1 Verify 3.5.4 — автотесты vs code review vs браузер
+
+| Сценарий | Как проверен |
+|----------|----------------|
+| Модель полей / kinds | **Автотест** |
+| LocalStore ключ + один слот + изоляция carId + delete | **Автотест** |
+| Soft expiry ≤14 / приоритет ОСАГО при равном сроке | **Автотест** |
+| API contracts local-sync / recognize / purpose=docs | **Автотест** (source) |
+| Hub + Economy → sheet | **Автотест** (source) |
+| Legacy note → fields.note | **Автотест** |
+| Cloud sync merge payload / debounce push | **Code review** |
+| OCR с живым Backend | **Не E2E** |
+| Ручной браузер F5 / upload | **Не выполнялся** |
+
+### 9.2 Verify 3.5.4 (run)
+
+| Check | Result |
+|-------|--------|
+| `flutter analyze lib test` | **No issues** |
+| `flutter test test/osago_stage354_docs_parity_test.dart` | **9/9 passed** |
+| `flutter test` (весь suite) | **53/53 passed** |
+| `flutter build web --release` | **OK** (`build/web`) |
+
+---
+
+## 10. Финальный аудит Stage 3.5 (3.5.1–3.5.4)
+
+### 10.1 Сводная таблица
+
+| Этап | Реализация | Тесты | Analyze | Build | Commit |
+|------|------------|-------|---------|-------|--------|
+| 3.5.1 Economy + OSAGO Calculator | DONE | suite incl. 351 | No issues | OK | `3a5a378` (+ restore `e256dc9`, `63d125e`) |
+| 3.5.2 OSAGO Offers + Payment | DONE | suite incl. 352 | No issues | OK | `3fd02c9` + audit `be7a52f` |
+| 3.5.3 KASKO Request | DONE | 5/5 + suite | No issues | OK | `1f7b905` |
+| 3.5.4 Car Documents | DONE | 9/9 + suite 53/53 | No issues | OK | _(этот commit)_ |
+
+### 10.2 Связный сценарий (статус проверки)
+
+| # | Шаг | Статус |
+|---|-----|--------|
+| 1–8 | Economy → ОСАГО calc → restore → offers → pay external | Автотесты + code review; **не** браузер E2E / живой Polis |
+| 9 | Полис сам не пишется в документы | Code review (offers не трогают LocalStore docs) |
+| 10 | KASKO request mid-office | Автотесты UI/API keys; **не** живой POST |
+| 11–15 | Docs open/edit/delete/file/OCR/car switch/hints | Автотесты store/expiry/nav source; OCR/sync **не** live |
+
+### 10.3 Ограничения Stage 3.5
+
+- Живой Polis / mid-office / OCR / media upload в браузере не прогонялись.
+- Web OCR без ML Kit.
+- Documents cloud sync — только блок `documents` с merge remote payload (полный Android car-cloud payload на Web не портирован).
+- Soft hint ≠ система push-уведомлений.
+- Push в remote **запрещён** по заданию.

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../local_store.dart';
 import '../session.dart';
 import '../ui/car_name_hint.dart';
 import '../ui/hub_theme.dart';
@@ -19,6 +18,7 @@ import 'map_screen.dart';
 import 'my_garage_screen.dart';
 import 'repairs_screen.dart';
 import 'routes_screen.dart';
+import '../widgets/car_documents_sheet.dart';
 import 'scan_screen.dart';
 import 'service_screen.dart';
 import 'trip_history_screen.dart';
@@ -294,156 +294,7 @@ class _HubScreenState extends State<HubScreen> {
     );
   }
 
-  Future<void> _openDocuments() async {
-    final session = context.read<Session>();
-    final carId = session.selectedCarId;
-    final docs = await LocalStore.loadDocuments(carId);
-    if (!mounted) return;
-
-    const kinds = <(String, String, IconData)>[
-      ('osago', 'ОСАГО', Icons.shield_outlined),
-      ('kasko', 'КАСКО', Icons.verified_user_outlined),
-      ('license', 'Права', Icons.badge_outlined),
-      ('sts', 'СТС', Icons.directions_car_outlined),
-      ('pts', 'ПТС', Icons.description_outlined),
-    ];
-
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      backgroundColor: HubTheme.panelOf(context),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (ctx) {
-        return SafeArea(
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 16, 8),
-                child: Text(
-                  'Всё под рукой',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 17,
-                    color: Theme.of(ctx).colorScheme.primary,
-                  ),
-                ),
-              ),
-              for (final k in kinds)
-                ListTile(
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
-                  leading: Icon(k.$3, color: HubTheme.primary, size: 26),
-                  title: Text(
-                    k.$2,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 16,
-                      color: HubTheme.textOf(ctx),
-                    ),
-                  ),
-                  subtitle: Text(
-                    () {
-                      final note =
-                          (docs[k.$1]?['note'] ?? docs[k.$1]?['number'] ?? '')
-                              .toString()
-                              .trim();
-                      return note.isEmpty ? 'Не заполнено' : note;
-                    }(),
-                    style: TextStyle(
-                      color: HubTheme.mutedTextOf(ctx),
-                      fontSize: 13,
-                    ),
-                  ),
-                  trailing: Icon(
-                    Icons.chevron_right,
-                    color: HubTheme.mutedTextOf(ctx),
-                  ),
-                  onTap: () async {
-                    Navigator.pop(ctx);
-                    await _editDocument(
-                      kindId: k.$1,
-                      title: k.$2,
-                      initial: docs[k.$1],
-                    );
-                  },
-                ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Future<void> _editDocument({
-    required String kindId,
-    required String title,
-    Map<String, dynamic>? initial,
-  }) async {
-    final note = TextEditingController(
-      text: (initial?['note'] ?? initial?['number'] ?? '').toString(),
-    );
-    final ok = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      backgroundColor: HubTheme.panelOf(context),
-      builder: (ctx) {
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            8,
-            20,
-            20 + MediaQuery.viewInsetsOf(ctx).bottom,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Сохраняется локально для выбранного авто (как Android «Всё под рукой»). '
-                'Скан камеры / OCR — ограничение браузера: внеси номер или заметку вручную.',
-                style: TextStyle(color: HubTheme.mutedTextOf(ctx), height: 1.35),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: note,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'Номер / заметка',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              FilledButton(
-                style:
-                    FilledButton.styleFrom(backgroundColor: HubTheme.primary),
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Сохранить'),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-    if (ok != true || !mounted) return;
-    final session = context.read<Session>();
-    await LocalStore.saveDocument(session.selectedCarId, kindId, {
-      'note': note.text.trim(),
-      'updated_at': DateTime.now().toIso8601String(),
-    });
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('$title сохранено')),
-    );
-  }
+  Future<void> _openDocuments() => showCarDocumentsSheet(context);
 
   void _openSettings() {
     Navigator.of(context).push(

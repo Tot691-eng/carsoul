@@ -386,6 +386,76 @@ class ApiClient {
     return await get('/cars/$carId');
   }
 
+  /// Облачный снимок локальных данных машины (как Android `getCarLocalSync`).
+  Future<Map<String, dynamic>> getCarLocalSync(int carId) async {
+    return await get('/cars/$carId/local-sync');
+  }
+
+  Future<Map<String, dynamic>> putCarLocalSync(
+    int carId, {
+    required int updatedAtMs,
+    required Map<String, dynamic> payload,
+  }) async {
+    return await put('/cars/$carId/local-sync', {
+      'updated_at_ms': updatedAtMs,
+      'payload': payload,
+    });
+  }
+
+  /// Распознать документ: multipart `file` + `doc_type` (+ optional `local_ocr`).
+  Future<Map<String, dynamic>> recognizeDocumentFromPhoto({
+    required List<int> bytes,
+    required String filename,
+    required String docType,
+    String localOcr = '',
+    String contentType = 'image/jpeg',
+  }) async {
+    Future<http.StreamedResponse> send() async {
+      final req = http.MultipartRequest(
+        'POST',
+        Uri.parse('$_api/ai/recognize-document'),
+      );
+      req.headers.addAll({
+        'Accept': 'application/json',
+        'X-Product': 'carsoul',
+        if (accessToken != null && accessToken!.isNotEmpty)
+          'Authorization': 'Bearer $accessToken',
+      });
+      req.fields['doc_type'] = docType;
+      req.fields['local_ocr'] = localOcr;
+      req.files.add(
+        http.MultipartFile.fromBytes(
+          'file',
+          bytes,
+          filename: filename,
+          contentType: MediaType.parse(contentType),
+        ),
+      );
+      return req.send().timeout(const Duration(seconds: 90));
+    }
+
+    var streamed = await send();
+    var res = await http.Response.fromStream(streamed);
+    if (_isAuthFailure(res.statusCode, null) && await refreshAccessToken()) {
+      streamed = await send();
+      res = await http.Response.fromStream(streamed);
+    }
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      String detail = 'Ошибка распознавания ${res.statusCode}';
+      try {
+        final body = jsonDecode(utf8.decode(res.bodyBytes));
+        if (body is Map && body['detail'] != null) {
+          detail = body['detail'].toString();
+        }
+      } catch (_) {}
+      throw ApiException(detail, statusCode: res.statusCode);
+    }
+    final raw = jsonDecode(utf8.decode(res.bodyBytes));
+    if (raw is Map<String, dynamic>) return raw;
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+    throw ApiException('Пустой ответ recognize-document');
+  }
+
   /// Справочник: марки / модели / поколения / годы (как Android ApiService).
   Future<List<String>> vehicleCatalogBrands({String? q}) async {
     final data = await get('/vehicle-catalog/brands');

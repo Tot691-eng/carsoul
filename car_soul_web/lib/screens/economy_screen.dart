@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../local_store.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
+import '../widgets/car_documents_sheet.dart';
 import 'economy_save_sheet.dart';
 import 'scan_screen.dart';
 
@@ -317,15 +318,7 @@ class _EconomyScreenState extends State<EconomyScreen> {
                         _roundAction(
                           icon: Icons.folder_outlined,
                           label: 'Всё под\nрукой',
-                          onTap: () {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Документы — кнопка «Всё под рукой» на главной',
-                                ),
-                              ),
-                            );
-                          },
+                          onTap: () => showCarDocumentsSheet(context),
                         ),
                         const SizedBox(width: 14),
                         _roundAction(
