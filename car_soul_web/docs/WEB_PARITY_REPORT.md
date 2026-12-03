@@ -1,102 +1,91 @@
 # WEB_PARITY_REPORT — соответствие Web ↔ Android
 
-**Дата обновления:** 2026-12-03 (Europe/Moscow) — **Stage 2.1**  
+**Дата обновления:** 2026-12-03 (Europe/Moscow) — **Stage 3 audit**  
 **Web:** `car_soul_web` **1.0.9+11**  
 **Эталон:** `car_soul_flutter` (текущий Hub)  
 **Статус продукта:** частичный перенос — **не** полный parity.  
-**Детали 2.1:** `WEB_PARITY_STAGE2_1_REPORT.md`
+**Stage 2.1:** точка отсчёта — `WEB_PARITY_STAGE2_1_REPORT.md` (commit `4b54d44`)  
+**Stage 3:** аудит MISSING + план — `WEB_PARITY_STAGE3_AUDIT.md`, `WEB_PARITY_STAGE3_ROADMAP.md`  
+**Массовый перенос Stage 3:** не начат (только документация).
 
 Легенда: **FULL** / **PARTIAL** / **MISSING** / **BLOCKED** / **NOT TESTED**
 
 ---
 
-## Сводная таблица (Stage 2.1)
+## Сводная таблица
 
 | Раздел | Android | Web | Паритет | Комментарий |
 |--------|---------|-----|---------|-------------|
-| Splash / бренд | полный | splash | FULL | headless скрин |
-| Login | полный | labels+API | PARTIAL | live login NOT TESTED |
-| Register / Forgot | полный | API+упрощённый UI | PARTIAL | |
-| Hub home / wave / dock | полный | близко | PARTIAL | STT BLOCKED |
-| Hub+ меню | полный | 1:1 порядок | FULL | по коду |
-| Chat | полный | API chat | PARTIAL | inline actions слабее |
-| Drive Sheet | полный | commands+SOS | PARTIAL | GPS record BLOCKED |
-| Documents | полный | LocalStore | PARTIAL | OCR BLOCKED |
-| Map FABs / markers | полный | близко | PARTIAL | 3D/music BLOCKED |
-| Geocode / route ask | полный | API | PARTIAL | |
-| Community / SOS | полный | API | PARTIAL | friend push MISSING |
-| Trip history | полный | trips API | PARTIAL | track draw остаётся |
-| Routes library | полный | local | PARTIAL | |
-| Service / Economy | полный | local | PARTIAL | graphs/parts MISSING |
-| Achievements | полный | UI без фейка | PARTIAL | нет bond sync |
-| Garage feed | полный | posts API | PARTIAL | DM MISSING |
-| AddCar / Settings / Parts / OSAGO / Billing / Push | полный | — | MISSING | следующий этап |
+| Splash / бренд | полный | splash | FULL | |
+| Login / Register / Forgot | полный | API+UI | PARTIAL | live login NOT TESTED |
+| Hub+ меню | полный | 1:1 | FULL | |
+| Hub / Chat / Drive | полный | API+команды | PARTIAL | STT/GPS record BLOCKED |
+| Map / SOS / Community | полный | API | PARTIAL | 3D/music BLOCKED |
+| Trips / Routes | полный | API/local | PARTIAL | track draw → Stage 3.0 |
+| Service / Economy | полный | local | PARTIAL | Parts/OSAGO MISSING |
+| Achievements / Bond | local Android | «нет данных» | PARTIAL | **нет sync API** |
+| Garage feed | полный | posts API | PARTIAL | |
+| **AddCar / CarDetails** | полный | list only; `createCar` idle | **MISSING** | catalog API READY; `updateCar` PATCH≠PUT |
+| **Settings / UserAccount** | полный | map layer sheet | **MISSING** | |
+| **Parts ZZap** | полный | snackbar stub | **MISSING** | `/parts/*` READY |
+| **OSAGO / KASKO** | полный | stub | **MISSING** | Polis/support READY |
+| **Garage DM** | полный | `_ChatsStub` | **MISSING** | `/social/messages/*` READY |
+| **Billing** | полный | нет | **MISSING** | YooKassa `/billing/*` READY |
+| **Push** | FCM | нет | **BLOCKED** | нужен Webpush или LIMIT |
 
 ---
 
-## Реализованные экраны (фокус Stage 2 / 2.1)
+## Реализованный слой (Stage 2 / 2.1)
 
-| Экран/функция | Паритет | Функц. | Визуал | Stage 2.1 | Осталось |
-|---------------|---------|--------|--------|-----------|----------|
-| Splash | FULL | FULL | FULL | — | — |
-| Login | PARTIAL | PARTIAL | PARTIAL | labels Android; live NOT TESTED | EmotionalSlogan |
-| Register | PARTIAL | PARTIAL | PARTIAL | API ок | Layout 1:1 |
-| Forgot password | PARTIAL | PARTIAL | PARTIAL | initialEmail | Layout |
-| Auth refresh / me | PARTIAL | FULL | n/a | — | Профиль UI |
-| Cars list | PARTIAL | PARTIAL | PARTIAL | — | AddCar вне этапа |
-| Hub home | PARTIAL | PARTIAL | PARTIAL | composer mic↔send | STT, music |
-| Hub chat | PARTIAL | PARTIAL | PARTIAL | api.chat | Inline actions |
-| Hub «+» меню | FULL | FULL | FULL | порядок 1:1 | — |
-| Drive Sheet | PARTIAL | PARTIAL | PARTIAL | `_send` bool + fail status; запись = LIMIT | Phone GPS recorder |
-| Documents | PARTIAL | PARTIAL | PARTIAL | LocalStore | OCR |
-| Map + FABs | PARTIAL | PARTIAL | PARTIAL | save center → LocalStore; music LIMIT | MapKit 3D |
-| Map markers | PARTIAL | PARTIAL | PARTIAL | car icon / me | Background GPS |
-| Geocode + routing | PARTIAL | PARTIAL | PARTIAL | API | Geometry |
-| Community map | PARTIAL | PARTIAL | PARTIAL | Fetch+markers | Rich cards |
-| SOS | PARTIAL | PARTIAL | PARTIAL | Real POST | Friend poll |
-| Trip history | PARTIAL | PARTIAL | PARTIAL | label «Как маршрут» | Track draw |
-| Routes | PARTIAL | PARTIAL | PARTIAL | без demo seed | GPX depth |
-| Service | PARTIAL | PARTIAL | PARTIAL | parts без фейка поиска | Full depth |
-| Economy | PARTIAL | PARTIAL | PARTIAL | Clipboard share | Graphs |
-| Achievements | PARTIAL | PARTIAL | PARTIAL | «нет данных» вместо демо | Bond API |
-| My Garage | PARTIAL | PARTIAL | PARTIAL | без демо-поста | DM вне этапа |
+| Экран/функция | Паритет | Комментарий |
+|---------------|---------|-------------|
+| Splash / Login / Register / Forgot | PARTIAL–FULL | labels; E2E NOT TESTED |
+| Hub+ / chat / drive / documents | PARTIAL | без фейков 2.1 |
+| Map / geocode / community / SOS | PARTIAL | |
+| Trip history | PARTIAL | «Как маршрут» без geometry |
+| Routes / Service / Economy | PARTIAL | |
+| Garage feed | PARTIAL | чаты stub |
+| Achievements | PARTIAL | без демо-цифр |
+
+Проверки 2.1: analyze clean · test 4/4 · web release OK · API login 401 probe.
 
 ---
 
-## Вне текущего этапа (MISSING)
+## Очередь Stage 3 (из Roadmap)
 
-| Функция | Статус |
-|---------|--------|
-| AddCar / CarDetails full | MISSING |
-| App settings full | MISSING |
-| Parts / OSAGO / KASKO flows | MISSING |
-| Garage DM / friends depth | MISSING |
-| Billing | MISSING |
-| Push FCM / Web Push | BLOCKED / MISSING |
+| Этап | Фокус | Backend |
+|------|-------|---------|
+| 3.0 | PUT fix + trip track + E2E runbook | track READY |
+| **3.1** | **AddCar + CarDetails** (рекомендуемый первый перенос) | cars + catalog READY |
+| 3.2 | Settings + UserAccount + Billing card | READY |
+| 3.3 | Garage DM | READY |
+| 3.4 | Parts | READY (+ ZZAP key) |
+| 3.5 | OSAGO/KASKO | READY (+ Polis env) |
+| 3.6 | Push LIMIT или Web Push | Webpush = gap |
+| 3.7 | Bond local или sync API | sync = gap |
+
+---
+
+## Backend gaps (зафиксированы аудитом)
+
+1. Нет Bond/Achievements sync API.  
+2. FCM send без `WebpushConfig` / web platform tokens.  
+3. Нет user-facing `GET /billing/payments` (если потребуется история сверх Android UI).  
+4. `Car.generation` не в таблице cars (Android: prefs) — не баг Web, продуктовое решение.  
+5. Web `updateCar` → PATCH при backend PUT — **клиентский дефект** до Stage 3.1.
 
 ---
 
 ## Платформенные ограничения (BLOCKED)
 
-1. Фоновая геолокация / Workmanager запись маршрута  
+1. Фоновая геолокация / запись маршрута  
 2. Native Yandex MapKit / 3D  
-3. FCM → полноценный Web Push  
-4. Полноценный STT/TTS как Android  
+3. FCM → Web Push (пока не сделан)  
+4. Полноценный STT/TTS  
 5. Contacts matching  
 
 ---
 
-## Проверки Stage 2.1
+См. также: `WEB_PARITY_AUDIT.md`, `WEB_PARITY_SPEC.md`, `WEB_PARITY_STAGE2_REPORT.md`, `WEB_PARITY_STAGE2_1_REPORT.md`, **`WEB_PARITY_STAGE3_AUDIT.md`**, **`WEB_PARITY_STAGE3_ROADMAP.md`**.
 
-| Проверка | Результат |
-|----------|-----------|
-| `flutter test` | 4/4 passed |
-| `flutter analyze lib` | No issues |
-| `flutter build web --release` | OK |
-| API `/auth/login` probe | 401 на bad creds (сервер жив) |
-| Browser `127.0.0.1:8765` | HTTP 200; headless — splash |
-| Authenticated E2E | NOT TESTED (нет секретов) |
-
-См. также: `WEB_PARITY_STAGE2_REPORT.md`, `WEB_PARITY_STAGE2_1_REPORT.md`.
-
-**Полный parity не заявляется. Критические фейки Stage 2 слоя в 2.1 сняты.**
+**Полный parity не заявляется. Stage 3 = карта переноса, не реализация семи разделов.**
