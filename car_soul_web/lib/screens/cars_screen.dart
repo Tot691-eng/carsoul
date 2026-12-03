@@ -1,12 +1,30 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../local_store.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
+import 'add_car_screen.dart';
+import 'car_details_screen.dart';
 
-/// Выбор автомобиля (как CarSelectionScreen в Android).
+/// Выбор автомобиля (как CarSelectionScreen в Android) + AddCar / CarDetails.
 class CarsScreen extends StatelessWidget {
   const CarsScreen({super.key});
+
+  Future<void> _openAdd(BuildContext context) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const AddCarScreen()),
+    );
+  }
+
+  Future<void> _openDetails(
+    BuildContext context,
+    Map<String, dynamic> car,
+  ) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => CarDetailsScreen(car: car)),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -37,24 +55,46 @@ class CarsScreen extends StatelessWidget {
           ),
         ],
       ),
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: HubTheme.primary,
+        foregroundColor: Colors.white,
+        onPressed: () => _openAdd(context),
+        icon: const Icon(Icons.add),
+        label: const Text('Добавить'),
+      ),
       body: session.cars.isEmpty
           ? Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text(
-                  'Пока нет автомобилей в аккаунте.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: HubTheme.mutedTextOf(context)),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Пока нет автомобилей в аккаунте.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: HubTheme.mutedTextOf(context)),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: HubTheme.primary,
+                      ),
+                      onPressed: () => _openAdd(context),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Добавить автомобиль'),
+                    ),
+                  ],
                 ),
               ),
             )
           : ListView.separated(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
               itemCount: session.cars.length,
               separatorBuilder: (_, __) => const SizedBox(height: 10),
               itemBuilder: (context, i) {
                 final car = session.cars[i];
-                final selected = session.selectedCar?['id'] == car['id'];
+                final selected = session.selectedCar?['id'] == car['id'] ||
+                    '${session.selectedCar?['id']}' == '${car['id']}';
                 final nick =
                     (car['nickname'] ?? car['name'] ?? 'Авто').toString();
                 final brand = (car['brand'] ?? '').toString();
@@ -87,13 +127,27 @@ class CarsScreen extends StatelessWidget {
                       ),
                       child: Row(
                         children: [
-                          CircleAvatar(
-                            backgroundColor:
-                                HubTheme.primary.withValues(alpha: 0.12),
-                            child: const Icon(
-                              Icons.directions_car,
-                              color: HubTheme.primary,
+                          FutureBuilder<String?>(
+                            future: LocalStore.loadCarField(
+                              car['id'],
+                              'avatar_url',
                             ),
+                            builder: (context, snap) {
+                              final url = snap.data;
+                              return CircleAvatar(
+                                backgroundColor:
+                                    HubTheme.primary.withValues(alpha: 0.12),
+                                backgroundImage: (url != null && url.isNotEmpty)
+                                    ? NetworkImage(url)
+                                    : null,
+                                child: (url == null || url.isEmpty)
+                                    ? const Icon(
+                                        Icons.directions_car,
+                                        color: HubTheme.primary,
+                                      )
+                                    : null,
+                              );
+                            },
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -116,6 +170,11 @@ class CarsScreen extends StatelessWidget {
                                   ),
                               ],
                             ),
+                          ),
+                          IconButton(
+                            tooltip: 'Данные автомобиля',
+                            onPressed: () => _openDetails(context, car),
+                            icon: const Icon(Icons.tune_rounded),
                           ),
                           if (selected)
                             const Icon(

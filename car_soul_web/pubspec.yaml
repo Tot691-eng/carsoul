@@ -1,7 +1,7 @@
 name: car_soul_web
 description: Car Soul client for browsers and iPhone Home Screen.
 publish_to: "none"
-version: 1.0.10+12
+version: 1.0.11+13
 
 environment:
   sdk: ^3.10.7
@@ -19,6 +19,8 @@ dependencies:
   latlong2: ^0.9.1
   geolocator: ^13.0.2
   url_launcher: ^6.3.1
+  image_picker: ^1.2.3
+  http_parser: ^4.1.2
 
 dev_dependencies:
   flutter_test:

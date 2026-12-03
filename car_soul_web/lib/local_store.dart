@@ -157,6 +157,75 @@ class LocalStore {
     await (await _p).setString('map_provider', id);
   }
 
+  // —— Prefs авто (как Android car_{id}_*) ——
+  static String _carField(Object? carId, String field) =>
+      'car_${carId ?? 0}_$field';
+
+  static Future<String?> loadCarField(Object? carId, String field) async {
+    return (await _p).getString(_carField(carId, field));
+  }
+
+  static Future<void> saveCarField(
+    Object? carId,
+    String field,
+    String value,
+  ) async {
+    await (await _p).setString(_carField(carId, field), value);
+  }
+
+  static Future<void> saveCarProfileLocals(
+    Object? carId, {
+    String? brand,
+    String? model,
+    String? generation,
+    String? year,
+    String? vin,
+    String? licensePlate,
+    String? nickname,
+    String? personalityType,
+    String? carGender,
+    String? avatarUrl,
+  }) async {
+    final p = await _p;
+    Future<void> put(String k, String? v) async {
+      if (v == null) return;
+      await p.setString(_carField(carId, k), v);
+    }
+
+    await put('brand', brand);
+    await put('model', model);
+    await put('generation', generation);
+    await put('year', year);
+    await put('vin', vin);
+    await put('license_plate', licensePlate);
+    await put('nickname', nickname);
+    await put('personality_type', personalityType);
+    await put('car_gender', carGender);
+    await put('avatar_url', avatarUrl);
+  }
+
+  static Future<Map<String, String>> loadCarProfileLocals(Object? carId) async {
+    final p = await _p;
+    String? g(String k) => p.getString(_carField(carId, k));
+    final out = <String, String>{};
+    for (final k in [
+      'brand',
+      'model',
+      'generation',
+      'year',
+      'vin',
+      'license_plate',
+      'nickname',
+      'personality_type',
+      'car_gender',
+      'avatar_url',
+    ]) {
+      final v = g(k);
+      if (v != null && v.isNotEmpty) out[k] = v;
+    }
+    return out;
+  }
+
   static List<Map<String, dynamic>> _decodeList(String? raw) {
     if (raw == null || raw.isEmpty) return [];
     try {

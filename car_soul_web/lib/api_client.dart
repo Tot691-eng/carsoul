@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
 
 class ApiException implements Exception {
   ApiException(this.message, {this.statusCode});
@@ -324,6 +325,152 @@ class ApiClient {
     Map<String, dynamic> body,
   ) async {
     return await put('/cars/$carId', body);
+  }
+
+  Future<Map<String, dynamic>> getCar(int carId) async {
+    return await get('/cars/$carId');
+  }
+
+  /// Справочник: марки / модели / поколения / годы (как Android ApiService).
+  Future<List<String>> vehicleCatalogBrands({String? q}) async {
+    final data = await get('/vehicle-catalog/brands');
+    final items = data['items'] as List<dynamic>? ?? const [];
+    var names = items
+        .map((e) => (e is Map ? e['name'] : null)?.toString().trim() ?? '')
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final needle = (q ?? '').trim().toLowerCase();
+    if (needle.isNotEmpty) {
+      names = names.where((b) => b.toLowerCase().contains(needle)).toList();
+    }
+    return names;
+  }
+
+  Future<List<String>> vehicleCatalogModels(String brand, {String? q}) async {
+    final qs = 'brand=${Uri.encodeQueryComponent(brand.trim())}';
+    final data = await get('/vehicle-catalog/models?$qs');
+    final items = data['items'] as List<dynamic>? ?? const [];
+    var names = items
+        .map((e) => (e is Map ? e['name'] : null)?.toString().trim() ?? '')
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final needle = (q ?? '').trim().toLowerCase();
+    if (needle.isNotEmpty) {
+      names = names.where((n) => n.toLowerCase().contains(needle)).toList();
+    }
+    return names;
+  }
+
+  /// name = код поколения, label = отображение с годами.
+  Future<List<({String name, String label})>> vehicleCatalogGenerations(
+    String brand,
+    String model, {
+    String? q,
+  }) async {
+    final params = <String, String>{
+      'brand': brand.trim(),
+      'model': model.trim(),
+    };
+    if (q != null && q.trim().isNotEmpty) params['q'] = q.trim();
+    final qs = params.entries
+        .map((e) =>
+            '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}')
+        .join('&');
+    final data = await get('/vehicle-catalog/generations?$qs');
+    final items = data['items'] as List<dynamic>? ?? const [];
+    final out = <({String name, String label})>[];
+    for (final e in items) {
+      if (e is! Map) continue;
+      final name = (e['name']?.toString() ?? '').trim();
+      if (name.isEmpty) continue;
+      final yFrom = (e['year_from'] as num?)?.toInt();
+      final yTo = (e['year_to'] as num?)?.toInt();
+      var label = name;
+      if (yFrom != null && yTo != null) {
+        label = '$name · $yFrom–$yTo';
+      } else if (yFrom != null) {
+        label = '$name · с $yFrom';
+      }
+      out.add((name: name, label: label));
+    }
+    return out;
+  }
+
+  Future<List<String>> vehicleCatalogYears(
+    String brand,
+    String model, {
+    String? generation,
+  }) async {
+    final params = <String, String>{
+      'brand': brand.trim(),
+      'model': model.trim(),
+    };
+    if (generation != null && generation.trim().isNotEmpty) {
+      params['generation'] = generation.trim();
+    }
+    final qs = params.entries
+        .map((e) =>
+            '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}')
+        .join('&');
+    final data = await get('/vehicle-catalog/years?$qs');
+    final years = data['years'] as List<dynamic>? ?? const [];
+    return years.map((e) => e.toString()).toList();
+  }
+
+  /// POST /media/upload?purpose=… — multipart field `file`.
+  Future<String> uploadMediaBytes(
+    List<int> bytes, {
+    required String filename,
+    String purpose = 'car_avatar',
+    String contentType = 'image/jpeg',
+  }) async {
+    Future<http.StreamedResponse> send() async {
+      final req = http.MultipartRequest(
+        'POST',
+        Uri.parse(
+          '$_api/media/upload?purpose=${Uri.encodeQueryComponent(purpose)}',
+        ),
+      );
+      req.headers.addAll({
+        'Accept': 'application/json',
+        'X-Product': 'carsoul',
+        if (accessToken != null && accessToken!.isNotEmpty)
+          'Authorization': 'Bearer $accessToken',
+      });
+      req.files.add(
+        http.MultipartFile.fromBytes(
+          'file',
+          bytes,
+          filename: filename,
+          contentType: MediaType.parse(contentType),
+        ),
+      );
+      return req.send().timeout(const Duration(seconds: 60));
+    }
+
+    var streamed = await send();
+    var res = await http.Response.fromStream(streamed);
+    if (_isAuthFailure(res.statusCode, null) && await refreshAccessToken()) {
+      streamed = await send();
+      res = await http.Response.fromStream(streamed);
+    }
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      String detail = 'Ошибка загрузки ${res.statusCode}';
+      try {
+        final body = jsonDecode(utf8.decode(res.bodyBytes));
+        if (body is Map && body['detail'] != null) {
+          detail = body['detail'].toString();
+        }
+      } catch (_) {}
+      throw ApiException(detail, statusCode: res.statusCode);
+    }
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (body is! Map) throw ApiException('Пустой ответ media upload');
+    final url = (body['url'] ?? body['public_url'] ?? body['path'])?.toString();
+    if (url == null || url.isEmpty) {
+      throw ApiException('Сервер не вернул URL файла');
+    }
+    return url;
   }
 
   /// GET /telemetry/{carId}/track?from=&to=&limit=

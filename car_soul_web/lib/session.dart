@@ -183,6 +183,40 @@ class Session extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// После create/update: обновить список и выбрать авто без reload страницы.
+  Future<void> upsertAndSelectCar(Map<String, dynamic> car) async {
+    final id = car['id'];
+    final next = <Map<String, dynamic>>[];
+    var replaced = false;
+    for (final c in cars) {
+      if (c['id'] == id || '${c['id']}' == '$id') {
+        next.add(Map<String, dynamic>.from(car));
+        replaced = true;
+      } else {
+        next.add(c);
+      }
+    }
+    if (!replaced) next.insert(0, Map<String, dynamic>.from(car));
+    cars = next;
+    selectedCar = Map<String, dynamic>.from(car);
+    await _persist();
+    notifyListeners();
+    // Подтянуть актуальный список с сервера (не блокируем UI при сбое).
+    try {
+      await refreshCars();
+      if (id != null) {
+        for (final c in cars) {
+          if (c['id'] == id || '${c['id']}' == '$id') {
+            selectedCar = c;
+            await _persist();
+            notifyListeners();
+            break;
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
   Future<void> logout() async {
     api.accessToken = null;
     api.refreshToken = null;
