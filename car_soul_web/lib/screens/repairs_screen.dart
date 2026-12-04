@@ -16,7 +16,9 @@ class RepairsScreen extends StatefulWidget {
 
 class _RepairsScreenState extends State<RepairsScreen> {
   List<Map<String, dynamic>> _items = [];
+  List<Map<String, dynamic>> _trash = [];
   bool _loading = true;
+  bool _trashExpanded = false;
 
   Object? get _carId => context.read<Session>().selectedCar?['id'];
 
@@ -28,38 +30,45 @@ class _RepairsScreenState extends State<RepairsScreen> {
 
   Future<void> _load() async {
     final items = await LocalStore.loadRepairs(_carId);
+    final trash = await LocalStore.loadRepairsTrash(_carId);
     if (!mounted) return;
     setState(() {
       _items = items;
+      _trash = trash;
       _loading = false;
     });
   }
 
-  Future<void> _add() async {
-    final title = TextEditingController();
-    final cost = TextEditingController();
-    final note = TextEditingController();
+  Future<void> _edit({Map<String, dynamic>? existing}) async {
+    final title = TextEditingController(text: existing?['title']?.toString());
+    final cost = TextEditingController(
+      text: existing == null ? '' : '${existing['cost'] ?? ''}',
+    );
+    final note = TextEditingController(text: existing?['note']?.toString());
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Новый ремонт'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: title,
-              decoration: const InputDecoration(labelText: 'Что сделали'),
-            ),
-            TextField(
-              controller: cost,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Сумма, ₽'),
-            ),
-            TextField(
-              controller: note,
-              decoration: const InputDecoration(labelText: 'Комментарий'),
-            ),
-          ],
+        title: Text(existing == null ? 'Новый ремонт' : 'Редактировать'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: title,
+                decoration: const InputDecoration(labelText: 'Что сделали'),
+              ),
+              TextField(
+                controller: cost,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Сумма, ₽'),
+              ),
+              TextField(
+                controller: note,
+                decoration: const InputDecoration(labelText: 'Комментарий'),
+                maxLines: 2,
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(
@@ -77,96 +86,167 @@ class _RepairsScreenState extends State<RepairsScreen> {
     final t = title.text.trim();
     if (t.isEmpty) return;
     final item = {
-      'id': DateTime.now().millisecondsSinceEpoch.toString(),
+      'id': existing?['id'] ??
+          DateTime.now().millisecondsSinceEpoch.toString(),
       'title': t,
       'cost': int.tryParse(cost.text.trim()) ?? 0,
       'note': note.text.trim(),
-      'date': DateTime.now().toIso8601String(),
+      'date': existing?['date'] ?? DateTime.now().toIso8601String(),
     };
-    setState(() => _items.insert(0, item));
+    setState(() {
+      if (existing == null) {
+        _items.insert(0, item);
+      } else {
+        final i = _items.indexWhere((e) => e['id'] == existing['id']);
+        if (i >= 0) _items[i] = item;
+      }
+    });
     await LocalStore.saveRepairs(_carId, _items);
+  }
+
+  Future<void> _moveToTrash(int index) async {
+    final item = _items.removeAt(index);
+    setState(() {
+      _trash.insert(0, item);
+    });
+    await LocalStore.saveRepairs(_carId, _items);
+    await LocalStore.saveRepairsTrash(_carId, _trash);
+  }
+
+  Future<void> _restore(int index) async {
+    final item = _trash.removeAt(index);
+    setState(() {
+      _items.insert(0, item);
+    });
+    await LocalStore.saveRepairs(_carId, _items);
+    await LocalStore.saveRepairsTrash(_carId, _trash);
+  }
+
+  Future<void> _emptyTrash() async {
+    setState(() => _trash = []);
+    await LocalStore.saveRepairsTrash(_carId, _trash);
+  }
+
+  Widget _repairTile(Map<String, dynamic> e, {required bool inTrash, required int index}) {
+    final when = DateTime.tryParse('${e['date']}');
+    final dateLabel = when == null
+        ? ''
+        : '${when.day.toString().padLeft(2, '0')}.'
+            '${when.month.toString().padLeft(2, '0')}.${when.year}';
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: HubTheme.hairlineOf(context)),
+        boxShadow: HubTheme.softShadow,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            inTrash ? Icons.delete_outline : Icons.build_outlined,
+            color: HubTheme.primary,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: InkWell(
+              onTap: inTrash ? null : () => _edit(existing: e),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${e['title']}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    [
+                      if (dateLabel.isNotEmpty) dateLabel,
+                      if ((e['cost'] as num?)?.toInt() != 0) '${e['cost']} ₽',
+                      if ((e['note']?.toString() ?? '').isNotEmpty)
+                        e['note'].toString(),
+                    ].join(' · '),
+                    style: TextStyle(
+                      color: HubTheme.mutedTextOf(context),
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (inTrash)
+            IconButton(
+              tooltip: 'Восстановить',
+              onPressed: () => _restore(index),
+              icon: const Icon(Icons.restore, color: HubTheme.primary),
+            )
+          else
+            IconButton(
+              tooltip: 'В корзину',
+              onPressed: () => _moveToTrash(index),
+              icon: Icon(
+                Icons.delete_outline,
+                color: HubTheme.mutedTextOf(context),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   Widget get _body {
     if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_items.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            'История ремонтов пуста.\nДобавь заказ-наряд или запись вручную.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: HubTheme.mutedTextOf(context)),
-          ),
-        ),
-      );
-    }
-    return ListView.separated(
+    return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-      itemCount: _items.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 10),
-      itemBuilder: (context, i) {
-        final e = _items[i];
-        final when = DateTime.tryParse('${e['date']}');
-        final dateLabel = when == null
-            ? ''
-            : '${when.day.toString().padLeft(2, '0')}.'
-                '${when.month.toString().padLeft(2, '0')}.${when.year}';
-        return Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: HubTheme.hairlineOf(context)),
-            boxShadow: HubTheme.softShadow,
+      children: [
+        if (_items.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 32),
+            child: Text(
+              'История ремонтов пуста.\nДобавь заказ-наряд или запись вручную.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: HubTheme.mutedTextOf(context)),
+            ),
+          )
+        else
+          for (var i = 0; i < _items.length; i++) ...[
+            _repairTile(_items[i], inTrash: false, index: i),
+            const SizedBox(height: 10),
+          ],
+        if (_trash.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.delete_sweep_outlined),
+            title: Text(
+              'Корзина (${_trash.length})',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            trailing: Icon(
+              _trashExpanded ? Icons.expand_less : Icons.expand_more,
+            ),
+            onTap: () => setState(() => _trashExpanded = !_trashExpanded),
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(Icons.build_outlined, color: HubTheme.primary),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${e['title']}',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 15,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      [
-                        if (dateLabel.isNotEmpty) dateLabel,
-                        if ((e['cost'] as num?)?.toInt() != 0)
-                          '${e['cost']} ₽',
-                        if ((e['note']?.toString() ?? '').isNotEmpty)
-                          e['note'].toString(),
-                      ].join(' · '),
-                      style: TextStyle(
-                        color: HubTheme.mutedTextOf(context),
-                        fontSize: 13,
-                      ),
-                    ),
-                  ],
-                ),
+          if (_trashExpanded) ...[
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: _emptyTrash,
+                child: const Text('Очистить корзину'),
               ),
-              IconButton(
-                onPressed: () async {
-                  setState(() => _items.removeAt(i));
-                  await LocalStore.saveRepairs(_carId, _items);
-                },
-                icon: Icon(
-                  Icons.delete_outline,
-                  color: HubTheme.mutedTextOf(context),
-                ),
-              ),
+            ),
+            for (var i = 0; i < _trash.length; i++) ...[
+              _repairTile(_trash[i], inTrash: true, index: i),
+              const SizedBox(height: 10),
             ],
-          ),
-        );
-      },
+          ],
+        ],
+      ],
     );
   }
 
@@ -178,7 +258,7 @@ class _RepairsScreenState extends State<RepairsScreen> {
           Align(
             alignment: Alignment.centerRight,
             child: TextButton.icon(
-              onPressed: _add,
+              onPressed: () => _edit(),
               icon: const Icon(Icons.add),
               label: const Text('Добавить'),
             ),
@@ -194,12 +274,12 @@ class _RepairsScreenState extends State<RepairsScreen> {
         surfaceTintColor: Colors.transparent,
         title: const Text('История ремонтов'),
         actions: [
-          IconButton(onPressed: _add, icon: const Icon(Icons.add)),
+          IconButton(onPressed: () => _edit(), icon: const Icon(Icons.add)),
         ],
       ),
       floatingActionButton: FloatingActionButton(
         backgroundColor: HubTheme.primary,
-        onPressed: _add,
+        onPressed: () => _edit(),
         child: const Icon(Icons.add, color: Colors.white),
       ),
       body: _body,

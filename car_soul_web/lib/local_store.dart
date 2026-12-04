@@ -48,6 +48,22 @@ class LocalStore {
     await (await _p).setString(_carKey('repairs', carId), jsonEncode(items));
   }
 
+  /// Корзина ремонтов (soft-delete) — паритет Android `repairs_trash_car_*`.
+  static Future<List<Map<String, dynamic>>> loadRepairsTrash(
+    Object? carId,
+  ) async {
+    final raw = (await _p).getString(_carKey('repairs_trash', carId));
+    return _decodeList(raw);
+  }
+
+  static Future<void> saveRepairsTrash(
+    Object? carId,
+    List<Map<String, dynamic>> items,
+  ) async {
+    await (await _p)
+        .setString(_carKey('repairs_trash', carId), jsonEncode(items));
+  }
+
   // —— Маршруты ——
   static Future<List<Map<String, dynamic>>> loadRoutes(Object? carId) async {
     final raw = (await _p).getString(_carKey('routes', carId));
