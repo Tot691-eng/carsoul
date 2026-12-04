@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,6 +23,7 @@ import '../local_store.dart';
 import '../models/saved_place.dart';
 import '../services/car_documents_expiry.dart';
 import '../services/car_documents_hint_service.dart';
+import '../services/car_speech_web.dart';
 import '../services/proactive_chat_web.dart';
 import '../utils/chat_safety.dart';
 import '../utils/hub_chat_tier_errors.dart';
@@ -342,6 +345,19 @@ class _HubScreenState extends State<HubScreen> {
     );
   }
 
+  Future<void> _speakAssistant(String reply) async {
+    if (_ttsMuted || !mounted) return;
+    final api = context.read<Session>().api;
+    CarVoiceWave.instance.speaking();
+    await CarSpeechWeb.instance.speak(
+      api,
+      reply,
+      muted: _ttsMuted,
+    );
+    if (!mounted) return;
+    CarVoiceWave.instance.idle();
+  }
+
   Future<void> _replyLocalAndPersist({
     required int carId,
     required String userText,
@@ -355,9 +371,10 @@ class _HubScreenState extends State<HubScreen> {
     CarVoiceWave.instance.speaking();
     setState(() => _bubbles.add(_ChatBubble(text: reply, mine: false)));
     if (carId > 0) await _persistChat(carId);
+    unawaited(_speakAssistant(reply));
     Future<void>.delayed(const Duration(milliseconds: 500), () {
       if (!mounted) return;
-      CarVoiceWave.instance.idle();
+      if (!CarSpeechWeb.instance.isSpeaking) CarVoiceWave.instance.idle();
       after?.call();
     });
     await _refreshBondMood();
@@ -602,8 +619,11 @@ class _HubScreenState extends State<HubScreen> {
       if (_history.length > 24) _history.removeRange(0, _history.length - 24);
       CarVoiceWave.instance.speaking();
       setState(() => _bubbles.add(_ChatBubble(text: reply, mine: false)));
+      unawaited(_speakAssistant(reply));
       Future<void>.delayed(const Duration(milliseconds: 900), () {
-        if (mounted) CarVoiceWave.instance.idle();
+        if (mounted && !CarSpeechWeb.instance.isSpeaking) {
+          CarVoiceWave.instance.idle();
+        }
       });
       await _persistChat(carId);
       await _refreshBondMood();
@@ -959,13 +979,15 @@ class _HubScreenState extends State<HubScreen> {
                       onPlus: _openPlus,
                       onMic: _toggleMic,
                       onToggleTts: () {
-                        // Честный LIMIT: на Web нет TTS/Silero — mute ничего не озвучивает.
-                        setState(() => _ttsMuted = true);
+                        setState(() => _ttsMuted = !_ttsMuted);
+                        if (_ttsMuted) CarSpeechWeb.instance.stop();
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
+                          SnackBar(
                             content: Text(
-                              'BROWSER_LIMIT: TTS/Silero на Web нет — '
-                              'озвучка ответов недоступна',
+                              _ttsMuted
+                                  ? 'Озвучка выключена'
+                                  : 'Озвучка: Silero через /ai/speech '
+                                      '(если NEURAL_TTS включён на сервере)',
                             ),
                           ),
                         );
@@ -1548,10 +1570,14 @@ class _Composer extends StatelessWidget {
       children: [
         if (chatMode) ...[
           IconButton(
-            tooltip: 'BROWSER_LIMIT: TTS/Silero на Web нет',
+            tooltip: ttsMuted
+                ? 'Включить озвучку (Silero)'
+                : 'Выключить озвучку',
             onPressed: onToggleTts,
             icon: Icon(
-              Icons.volume_off_outlined,
+              ttsMuted
+                  ? Icons.volume_off_outlined
+                  : Icons.volume_up_outlined,
               color: HubTheme.mutedTextOf(context),
             ),
           ),

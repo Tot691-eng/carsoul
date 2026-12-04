@@ -12,7 +12,7 @@ class WebSpeechListen {
 
   static const limitHint =
       'BROWSER_LIMIT: голосовой ввод работает в Chrome/Edge по HTTPS. '
-      'Иначе пишите в чат. TTS/Silero на Web не перенесены.';
+      'Иначе пишите в чат. Озвучка — Silero /ai/speech (если включена на сервере).';
 
   static Future<void> start({
     String lang = 'ru-RU',

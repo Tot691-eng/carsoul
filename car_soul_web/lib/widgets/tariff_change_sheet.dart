@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../local_store.dart';
 import '../screens/privacy_policy_screen.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
@@ -65,9 +68,9 @@ Future<void> showTariffChangeSheet(BuildContext context) async {
               ),
               const SizedBox(height: 4),
               Text(
-                'Заявка уйдёт менеджеру через поддержку — мгновенного переключения '
-                'тарифа здесь нет (LIMIT). Live YooKassa из этого sheet — LIMIT; '
-                'оплата/продление: Настройки → Подписка (реальный /billing).',
+                'Оплата — реальный YooKassa через POST /billing/create-payment '
+                '(как в Настройки → Подписка). Заявка менеджеру — для тарифов '
+                'с оборудованием/монтажом, где нужен ручной переход.',
                 style: TextStyle(
                   color: HubTheme.mutedTextOf(context),
                   height: 1.35,
@@ -141,18 +144,33 @@ Future<void> showTariffChangeSheet(BuildContext context) async {
                               '${installNote.isNotEmpty ? ' · $installNote' : ''}',
                             ),
                             const SizedBox(height: 10),
-                            FilledButton(
-                              onPressed: isCurrent
-                                  ? null
-                                  : () => _submitTariffChangeRequest(
-                                        context: ctx,
-                                        session: session,
-                                        tariff: t,
-                                      ),
-                              child: Text(
-                                isCurrent ? 'Уже выбран' : 'Выбрать',
+                            if (isCurrent)
+                              const FilledButton(
+                                onPressed: null,
+                                child: Text('Уже выбран'),
+                              )
+                            else ...[
+                              FilledButton.icon(
+                                onPressed: () => unawaited(
+                                  _payTariffYookassa(
+                                    context: ctx,
+                                    session: session,
+                                    tariff: t,
+                                  ),
+                                ),
+                                icon: const Icon(Icons.payment_outlined),
+                                label: const Text('Оплатить в ЮKassa'),
                               ),
-                            ),
+                              const SizedBox(height: 8),
+                              OutlinedButton(
+                                onPressed: () => _submitTariffChangeRequest(
+                                  context: ctx,
+                                  session: session,
+                                  tariff: t,
+                                ),
+                                child: const Text('Заявка менеджеру'),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -166,6 +184,60 @@ Future<void> showTariffChangeSheet(BuildContext context) async {
       );
     },
   );
+}
+
+Future<void> _payTariffYookassa({
+  required BuildContext context,
+  required Session session,
+  required Map<String, dynamic> tariff,
+}) async {
+  final key = (tariff['key'] ?? '').toString().trim();
+  if (key.isEmpty) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('У тарифа нет ключа для оплаты')),
+      );
+    }
+    return;
+  }
+  try {
+    final data = await session.api.createBillingPayment(tariffKey: key);
+    final paymentId =
+        (data['payment_id'] ?? data['id'] ?? '').toString().trim();
+    if (paymentId.isNotEmpty) {
+      await LocalStore.saveLastYookassaPaymentId(paymentId);
+    }
+    final url = (data['confirmation_url'] ?? '').toString().trim();
+    if (url.isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Сервер не вернул ссылку оплаты')),
+        );
+      }
+      return;
+    }
+    if (context.mounted) Navigator.of(context).maybePop();
+    final ok = await launchUrl(
+      Uri.parse(url),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось открыть оплату ЮKassa')),
+      );
+      return;
+    }
+    try {
+      await session.api.syncBillingPayment(paymentId: paymentId);
+      await session.refreshMe();
+    } catch (_) {}
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Оплата: $e')),
+      );
+    }
+  }
 }
 
 Future<void> _submitTariffChangeRequest({

@@ -412,11 +412,11 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
                       subtitle: Text(
                         FeatureFlags.webSpeechSttAvailable
                             ? 'STT: Web Speech API (Chrome/Edge, HTTPS). '
-                                'Нажмите микрофон на Hub — итог уйдёт в чат. '
-                                'TTS/Silero на Web не перенесены (BROWSER_LIMIT).'
-                            : 'BROWSER_LIMIT: Web Speech API недоступен в этой '
-                                'среде — пишите в чат. TTS/Silero и полные '
-                                'настройки голоса — в Android.',
+                                'TTS: Silero через POST /ai/speech '
+                                '(нужен NEURAL_TTS_ENABLED на сервере).'
+                            : 'BROWSER_LIMIT: Web Speech STT недоступен здесь — '
+                                'пишите в чат. TTS: Silero /ai/speech при '
+                                'включённом NEURAL_TTS на сервере.',
                         style: TextStyle(
                           color: HubTheme.mutedTextOf(context),
                           fontSize: 13,

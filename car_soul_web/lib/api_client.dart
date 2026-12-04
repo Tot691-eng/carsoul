@@ -736,6 +736,87 @@ class ApiClient {
     return out;
   }
 
+  /// Каталог серверных голосов Silero (`GET /ai/voices`).
+  Future<Map<String, dynamic>> listSpeechVoices() async {
+    return await get('/ai/voices');
+  }
+
+  /// Синтез Silero → сырые байты WAV (`POST /ai/speech`).
+  /// При 503 (TTS выключен на сервере) возвращает `null`, не бросает.
+  Future<({List<int> bytes, String mime})?> synthesizeSpeech({
+    required String text,
+    bool female = true,
+    String? voice,
+    Duration timeout = const Duration(seconds: 25),
+    int authAttempt = 0,
+  }) async {
+    final plain = text.trim();
+    if (plain.isEmpty) return null;
+    final body = <String, dynamic>{
+      'text': plain.length > 4000 ? plain.substring(0, 4000) : plain,
+      'female': female,
+      if (voice != null && voice.trim().isNotEmpty) 'voice': voice.trim(),
+    };
+    final headers = _headers(auth: true);
+    headers['Accept'] = 'audio/wav, audio/*, application/octet-stream, */*';
+    final res = await http
+        .post(
+          Uri.parse('$_api/ai/speech'),
+          headers: headers,
+          body: jsonEncode(body),
+        )
+        .timeout(timeout);
+
+    if (res.statusCode == 401 || res.statusCode == 403) {
+      if (authAttempt == 0 && await refreshAccessToken()) {
+        return synthesizeSpeech(
+          text: text,
+          female: female,
+          voice: voice,
+          timeout: timeout,
+          authAttempt: 1,
+        );
+      }
+      // Как Android: один анонимный retry, если SPEECH_ALLOW_ANONYMOUS.
+      if (authAttempt < 2) {
+        final anonHeaders = <String, String>{
+          'Content-Type': 'application/json',
+          'Accept': 'audio/wav, audio/*, application/octet-stream, */*',
+          'X-Product': 'carsoul',
+        };
+        final anon = await http
+            .post(
+              Uri.parse('$_api/ai/speech'),
+              headers: anonHeaders,
+              body: jsonEncode(body),
+            )
+            .timeout(timeout);
+        if (anon.statusCode >= 200 &&
+            anon.statusCode < 300 &&
+            anon.bodyBytes.isNotEmpty) {
+          final mime = anon.headers['content-type'] ?? 'audio/wav';
+          return (bytes: anon.bodyBytes, mime: mime);
+        }
+      }
+      return null;
+    }
+
+    if (res.statusCode == 503) return null;
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      String detail = 'Ошибка озвучки (${res.statusCode})';
+      try {
+        final raw = jsonDecode(utf8.decode(res.bodyBytes));
+        if (raw is Map && raw['detail'] != null) {
+          detail = raw['detail'].toString();
+        }
+      } catch (_) {}
+      throw ApiException(detail, statusCode: res.statusCode);
+    }
+    if (res.bodyBytes.isEmpty) return null;
+    final mime = res.headers['content-type'] ?? 'audio/wav';
+    return (bytes: res.bodyBytes, mime: mime);
+  }
+
   Future<String> chat(
     String message, {
     List<Map<String, dynamic>>? history,
