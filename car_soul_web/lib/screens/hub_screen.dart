@@ -2,6 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../services/car_bond_service.dart';
+import '../services/feature_tour_service.dart';
+import '../services/hub_daily_insights_service.dart';
+import '../services/service_due_notices.dart';
+import '../services/virtual_odometer_service.dart';
 import '../services/web_speech_listen.dart';
 import '../session.dart';
 import '../ui/car_name_hint.dart';
@@ -14,6 +18,7 @@ import '../utils/hub_chat_intent.dart';
 import '../utils/hub_expense_chat_intent.dart';
 import '../utils/parts_chat_intent.dart';
 import '../widgets/drive_controls_sheet.dart';
+import '../widgets/feature_tour_overlay.dart';
 import '../widgets/hub_voice_wave.dart';
 import '../widgets/telematics_strip.dart';
 import 'achievements_screen.dart';
@@ -67,11 +72,17 @@ class _HubScreenState extends State<HubScreen> {
   String _moodLabel = 'Мне спокойно';
   String _moodKey = 'calm';
   String? _docExpiryHint;
+  String? _serviceDueLine;
+  String? _insightLine;
+  int? _tourStep;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _refreshBondMood());
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await _refreshBondMood();
+      await _maybeStartTour();
+    });
   }
 
   @override
@@ -91,10 +102,49 @@ class _HubScreenState extends State<HubScreen> {
     if (id > 0) await CarBondService.touchOpened(id);
     final bond = await CarBondService.load(carId: id, car: car);
     String? docHint;
+    String? serviceLine;
+    String? insightLine;
     if (id > 0) {
       try {
         final docs = await CarDocumentsStore.load(id);
         docHint = CarDocumentsExpiry.softHint(docs);
+      } catch (_) {}
+      try {
+        final dates = await LocalStore.loadComponentDates(id);
+        final mileageRaw =
+            car?['mileage'] ?? car?['odometer_km'] ?? 0;
+        final fallback = mileageRaw is num
+            ? mileageRaw.round()
+            : int.tryParse('$mileageRaw') ?? 0;
+        final km = await VirtualOdometerService.getEffectiveMileage(
+          carId: id,
+          fallbackBaseMileage: fallback,
+        );
+        final oilRaw = car?['oil_change_interval'];
+        final oilInterval =
+            oilRaw is num ? oilRaw.round() : int.tryParse('$oilRaw');
+        final notices = ServiceDueNotices.collect(
+          carId: id,
+          mileage: km,
+          lastDates: dates,
+          baselineInstallKm: fallback > 0 ? fallback : null,
+          oilIntervalKm: oilInterval,
+        );
+        serviceLine = ServiceDueNotices.stripLine(notices);
+        await ServiceDueNotices.saveLine(id, serviceLine);
+        final insights = await HubDailyInsightsService.load(
+          carId: id,
+          mileage: km,
+          lastDates: dates,
+          baselineInstallKm: fallback > 0 ? fallback : null,
+          oilIntervalKm: oilInterval,
+          existingDocHint: docHint,
+        );
+        final extras = insights.extraTexts;
+        insightLine = extras.isEmpty ? null : extras.first;
+        if (insights.askTodayKm && insightLine == null) {
+          insightLine = 'Сколько сегодня проехали? Напишите число км.';
+        }
       } catch (_) {}
     }
     if (!mounted) return;
@@ -102,7 +152,27 @@ class _HubScreenState extends State<HubScreen> {
       _moodLabel = bond.moodLabel;
       _moodKey = bond.moodKey;
       _docExpiryHint = docHint;
+      _serviceDueLine = serviceLine;
+      _insightLine = insightLine;
     });
+  }
+
+  Future<void> _maybeStartTour() async {
+    final session = context.read<Session>();
+    final uidRaw = session.me?['id'];
+    final uid = uidRaw is int ? uidRaw : int.tryParse('$uidRaw');
+    if (!await FeatureTourService.shouldShow(userId: uid)) return;
+    if (!mounted) return;
+    setState(() => _tourStep = 0);
+  }
+
+  Future<void> _finishTour() async {
+    final session = context.read<Session>();
+    final uidRaw = session.me?['id'];
+    final uid = uidRaw is int ? uidRaw : int.tryParse('$uidRaw');
+    await FeatureTourService.markCompleted(userId: uid);
+    if (!mounted) return;
+    setState(() => _tourStep = null);
   }
 
   void _ensureGreeting() {
@@ -526,8 +596,12 @@ class _HubScreenState extends State<HubScreen> {
   Widget build(BuildContext context) {
     final session = context.watch<Session>();
     final name = session.carTitle;
+    final tourSteps = FeatureTourService.steps();
+    final tourIndex = _tourStep;
 
-    return ColoredBox(
+    return Stack(
+      children: [
+        ColoredBox(
       color: _sceneColor(context),
       child: Column(
         children: [
@@ -641,6 +715,26 @@ class _HubScreenState extends State<HubScreen> {
           ),
         ],
       ),
+        ),
+        if (tourIndex != null &&
+            tourIndex >= 0 &&
+            tourIndex < tourSteps.length)
+          FeatureTourOverlay(
+            step: tourSteps[tourIndex],
+            index: tourIndex,
+            total: tourSteps.length,
+            onSkip: () {
+              _finishTour();
+            },
+            onNext: () {
+              if (tourSteps[tourIndex].isLast) {
+                _finishTour();
+              } else {
+                setState(() => _tourStep = tourIndex + 1);
+              }
+            },
+          ),
+      ],
     );
   }
 
@@ -695,6 +789,54 @@ class _HubScreenState extends State<HubScreen> {
                               color: HubTheme.mutedTextOf(context)),
                         ],
                       ),
+                    ),
+                  ),
+                ),
+              ],
+              if (_serviceDueLine != null) ...[
+                const SizedBox(height: 8),
+                Material(
+                  color: HubTheme.panelOf(context),
+                  borderRadius: BorderRadius.circular(12),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => _push(const ServiceScreen()),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.build_circle_outlined,
+                              color: HubTheme.primary, size: 20),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _serviceDueLine!,
+                              style: const TextStyle(fontSize: 13, height: 1.3),
+                            ),
+                          ),
+                          Icon(Icons.chevron_right,
+                              color: HubTheme.mutedTextOf(context)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+              if (_insightLine != null &&
+                  _insightLine != _docExpiryHint &&
+                  _insightLine != _serviceDueLine) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    _insightLine!,
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 1.35,
+                      color: HubTheme.mutedTextOf(context),
                     ),
                   ),
                 ),

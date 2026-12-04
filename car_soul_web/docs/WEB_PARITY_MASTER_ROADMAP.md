@@ -308,6 +308,56 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 - `parseHubExpenseChat` → LocalStore expenses (+ refuel for fuel).
 - Full ChatIntent / AI confirm — LIMIT.
 
+### Stage 3.48 — Service due notices — **DONE (PARTIAL)** ✓
+
+- `ServiceDueNotices` strip on Hub + Service banner.
+- Spoken / push funnels — LIMIT.
+
+### Stage 3.49 — Voltage hub alerts — **DONE (PARTIAL / BROWSER_LIMIT)** ✓
+
+- `VoltageHubAlertLogic` on LiveTelematicsStrip.
+- Background alerts / push — BROWSER_LIMIT / BLOCKED.
+
+### Stage 3.50 — Hub daily insights — **DONE (PARTIAL)** ✓
+
+- Local summary / ₽/км / service line under telematics.
+- Weekly / LLM polish — LIMIT.
+
+### Stage 3.51 — Maintenance expenses — **DONE (PARTIAL)** ✓
+
+- `MaintenanceExpensesScreen` + repair cost → ledger.
+- Cloud expense sync — LIMIT.
+
+### Stage 3.52 — Economy savings depth — **DONE (PARTIAL)** ✓
+
+- Period filter, honest empty, ₽/km; demo only whitelist.
+- Bank/OCR proofs — LIMIT.
+
+### Stage 3.53 — Repair component update — **DONE (PARTIAL)** ✓
+
+- Multi-match + newer-date guard dialog on repair save.
+- HistoryScreen split — LIMIT.
+
+### Stage 3.54 — Route difficulty — **DONE (PARTIAL)** ✓
+
+- `RouteDifficulty` on routes / GPX / garage location JSON.
+- Auto elevation difficulty — LIMIT.
+
+### Stage 3.55 — Garage route compose — **DONE (PARTIAL)** ✓
+
+- Prefill compose + difficulty + thumb before publish.
+- Multi-cover Android temp files — BROWSER_LIMIT.
+
+### Stage 3.56 — Trip map thumbnails — **DONE (PARTIAL / BROWSER_LIMIT)** ✓
+
+- Vector `TripMapThumbCache` on trip list.
+- MapKit tile mosaic — BROWSER_LIMIT.
+
+### Stage 3.57 — Feature discovery tour — **DONE (PARTIAL)** ✓
+
+- Hub overlay tour + Settings reset.
+- Spotlight hole animation — LIMIT.
+
 ---
 
 ## Регрессия на каждом коммите

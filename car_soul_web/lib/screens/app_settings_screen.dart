@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../local_store.dart';
 import '../map_tiles.dart';
+import '../services/feature_tour_service.dart';
 import '../session.dart';
 import '../theme_controller.dart';
 import '../ui/hub_theme.dart';
@@ -632,6 +633,23 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
                       leading: Icon(Icons.info_outline),
                       title: Text('Car Soul Web'),
                       subtitle: Text('Версия 1.0.12 · Stage 3.2'),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.school_outlined),
+                      title: const Text('Показать подсказки'),
+                      subtitle: const Text('Пройти обучение хаба снова'),
+                      onTap: () async {
+                        await FeatureTourService.reset();
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Тур сброшен — откройте хаб, чтобы пройти снова',
+                            ),
+                          ),
+                        );
+                      },
                     ),
                     const Divider(height: 1),
                     ListTile(
