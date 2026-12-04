@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../api_client.dart';
+import '../screens/map_screen.dart';
 import '../screens/tracker_benefits_screen.dart';
 import '../services/engine_run_web.dart';
 import '../session.dart';
@@ -462,11 +463,13 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
                       onPressed: sending
                           ? null
                           : () {
-                              // Фоновая запись GPS как на Android в браузере
-                              // недоступна полностью — не имитируем успех.
-                              _toast(
-                                'Запись маршрута в фоне — ограничение браузера. '
-                                'Используй Android-приложение или оставь карту открытой (следующий этап).',
+                              Navigator.of(context).pop();
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const MapScreen(
+                                    startRecording: true,
+                                  ),
+                                ),
                               );
                             },
                       child: const Row(

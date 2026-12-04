@@ -14,6 +14,7 @@ import '../map_tiles.dart';
 import '../models/community_map_point.dart';
 import '../models/saved_place.dart';
 import '../services/car_telemetry_motion.dart';
+import '../services/phone_route_recorder_web.dart';
 import '../session.dart';
 import '../ui/car_name_hint.dart';
 import '../ui/hub_state_widgets.dart';
@@ -43,6 +44,8 @@ class MapScreen extends StatefulWidget {
     this.onBackToHub,
     this.initialTrack,
     this.trackLabel,
+    this.initialPlaceIcon,
+    this.startRecording = false,
   });
 
   final bool embedInShell;
@@ -51,6 +54,12 @@ class MapScreen extends StatefulWidget {
   /// Реальный трек поездки (из `/telemetry/{id}/track`), без demo.
   final List<LatLng>? initialTrack;
   final String? trackLabel;
+
+  /// `home` / `work` — построить маршрут к сохранённому месту.
+  final String? initialPlaceIcon;
+
+  /// Открыть карту и начать foreground-запись трека.
+  final bool startRecording;
 
   @override
   State<MapScreen> createState() => _MapScreenState();
@@ -121,7 +130,101 @@ class _MapScreenState extends State<MapScreen> {
         if (!mounted) return;
         unawaited(_locateCar(context.read<Session>(), silent: true));
       });
+      final icon = widget.initialPlaceIcon?.trim();
+      if (icon != null && icon.isNotEmpty) {
+        unawaited(_routeToPlaceIcon(icon));
+      }
+      if (widget.startRecording) {
+        unawaited(_beginRecording());
+      }
     });
+  }
+
+  Future<void> _routeToPlaceIcon(String iconId) async {
+    await _loadSavedPlaces();
+    if (!mounted) return;
+    SavedPlace? place;
+    for (final p in _savedPlaces) {
+      if (p.iconId == iconId) {
+        place = p;
+        break;
+      }
+    }
+    if (place == null) {
+      final label = iconId == SavedPlaceIcons.home
+          ? 'Дом'
+          : (iconId == SavedPlaceIcons.work ? 'Работа' : iconId);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Точка «$label» не сохранена. Добавьте её в местах на карте.',
+          ),
+        ),
+      );
+      return;
+    }
+    await _routeToSavedPlace(place);
+  }
+
+  Future<void> _beginRecording() async {
+    final ok = await PhoneRouteRecorderWeb.start();
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Нет доступа к геолокации. Запись только при открытой карте (BROWSER_LIMIT).',
+          ),
+        ),
+      );
+      return;
+    }
+    setState(() {
+      _cardOpen = true;
+      _cardText = 'Запись маршрута… оставьте вкладку открытой';
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Запись начата. Фон браузера недоступен — не сворачивайте вкладку.',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _stopRecordingAndSave() async {
+    if (!PhoneRouteRecorderWeb.isActive) return;
+    final track = await PhoneRouteRecorderWeb.stop();
+    if (!mounted) return;
+    if (track.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Мало точек для сохранения')),
+      );
+      return;
+    }
+    final pts = [for (final p in track) LatLng(p.lat, p.lon)];
+    setState(() {
+      _routeLine = pts;
+      _trackStart = pts.first;
+      _trackEnd = pts.last;
+      _cardText = 'Запись остановлена · ${pts.length} точек';
+    });
+    _fitTrack();
+    final session = context.read<Session>();
+    final item = SavedRoutesUtils.buildLibraryItem(
+      title: 'Запись ${DateTime.now().day}.${DateTime.now().month}',
+      track: track,
+    );
+    final items = await LocalStore.loadRoutes(session.selectedCar?['id']);
+    items.insert(0, item);
+    await LocalStore.saveRoutes(
+      session.selectedCar?['id'],
+      SavedRoutesUtils.capKept(items),
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Маршрут сохранён: ${item['title']}')),
+    );
   }
 
   Future<void> _persistCommunityPrefs() async {
@@ -1787,6 +1890,12 @@ class _MapScreenState extends State<MapScreen> {
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
         actions: [
+          if (PhoneRouteRecorderWeb.isActive)
+            IconButton(
+              tooltip: 'Остановить запись',
+              icon: const Icon(Icons.stop_circle_outlined, color: Colors.redAccent),
+              onPressed: () => unawaited(_stopRecordingAndSave()),
+            ),
           if (_routeLine.length >= 2)
             IconButton(
               tooltip: 'Сохранить маршрут',
