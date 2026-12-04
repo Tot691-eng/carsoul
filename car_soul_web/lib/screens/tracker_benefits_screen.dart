@@ -3,11 +3,11 @@ import 'package:provider/provider.dart';
 
 import '../session.dart';
 import '../ui/hub_theme.dart';
+import '../widgets/tariff_change_sheet.dart';
 import 'app_settings_screen.dart';
 
 /// Экран преимуществ телематического трекера (апселл Free → tracker).
-/// Паритет Android `tracker_benefits_screen.dart` без TariffChangeSheet:
-/// CTA ведёт в Настройки → Подписка / оплату.
+/// Паритет Android: CTA оплаты + TariffChangeSheet заявка менеджеру.
 class TrackerBenefitsScreen extends StatelessWidget {
   const TrackerBenefitsScreen({super.key});
 
@@ -23,6 +23,10 @@ class TrackerBenefitsScreen extends StatelessWidget {
     await Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const AppSettingsScreen()),
     );
+  }
+
+  Future<void> _openTariffSheet(BuildContext context) async {
+    await showTariffChangeSheet(context);
   }
 
   @override
@@ -127,13 +131,18 @@ class TrackerBenefitsScreen extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           OutlinedButton(
+            onPressed: () => _openTariffSheet(context),
+            child: const Text('Сменить тариф'),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton(
             onPressed: () => Navigator.of(context).maybePop(),
             child: const Text('Продолжить в режиме ежедневника'),
           ),
           const SizedBox(height: 12),
           Text(
-            'Оплата и смена тарифа — через Настройки → Подписка '
-            '(YooKassa /billing). Отдельный TariffChangeSheet на Web не порт.',
+            '«Сменить тариф» — заявка менеджеру (support). '
+            'Оплата — Настройки → Подписка (YooKassa /billing).',
             style: TextStyle(fontSize: 12, color: muted, height: 1.35),
           ),
         ],
