@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:shared_preferences/shared_preferences.dart';
+
 import '../api_client.dart';
 import '../services/car_telemetry_motion.dart';
+import '../services/voltage_hub_alert.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
 import '../utils/telemetry_fields.dart';
@@ -25,6 +28,7 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
   String _state = 'нет данных';
   bool _ok = false;
   String? _alert;
+  VoltageHubAlert? _voltageAlert;
   Timer? _poll;
 
   @override
@@ -63,7 +67,26 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
       final (lat, lon) = ApiClient.parseLatLon(loc);
       final speed = TelemetryFields.resolveSpeed(merged);
       final volt = TelemetryFields.resolveVoltage(merged);
+      final ign = TelemetryFields.resolveIgnition(merged);
       final state = await CarTelemetryMotion.hubStateLine(id, now: now);
+      VoltageHubAlert? vAlert;
+      if (volt != null && volt > 0) {
+        final prefs = await SharedPreferences.getInstance();
+        final running = VoltageHubAlertLogic.resolveEngineRunning(
+          prefs: prefs,
+          carId: id,
+          ignitionOn: ign,
+          speedKmh: speed,
+          voltageV: volt,
+          supplyVoltageV: volt >= 18 ? 24 : 12,
+          movementLabel: state,
+        );
+        vAlert = VoltageHubAlertLogic.fromTelemetry(
+          voltageV: volt,
+          supplyVoltageV: volt >= 18 ? 24 : 12,
+          engineRunning: running,
+        );
+      }
 
       if (!mounted) return;
       final alert = CarTelemetryMotion.lastTowChargeAlert;
@@ -75,6 +98,7 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
         // Зелёный только при свежей точке с координатами (не тишина трекера).
         _ok = link == TelemetryLinkKind.fresh && lat != null && lon != null;
         _alert = alert;
+        _voltageAlert = vAlert;
       });
       if (alert != null && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -93,6 +117,7 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
         _state = 'нет данных';
         _ok = false;
         _alert = null;
+        _voltageAlert = null;
       });
     }
   }
@@ -119,60 +144,89 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
       );
     }
 
-    return GestureDetector(
-      onTap: _refresh,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: HubTheme.panelOf(context),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: HubTheme.hairlineOf(context)),
-          boxShadow: HubTheme.softShadowOf(context),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    cell(Icons.speed_outlined, _speed),
-                    _div(context),
-                    cell(Icons.bolt_outlined, _volt),
-                    _div(context),
-                    cell(Icons.sensors_rounded, _state),
-                  ],
+    final voltColor = _voltageAlert == null
+        ? null
+        : (_voltageAlert!.critical ? Colors.redAccent : Colors.orange);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        GestureDetector(
+          onTap: _refresh,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: HubTheme.panelOf(context),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: voltColor ?? HubTheme.hairlineOf(context),
+                width: voltColor == null ? 1 : 1.4,
+              ),
+              boxShadow: HubTheme.softShadowOf(context),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        cell(Icons.speed_outlined, _speed),
+                        _div(context),
+                        cell(Icons.bolt_outlined, _volt),
+                        _div(context),
+                        cell(Icons.sensors_rounded, _state),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
+                Container(
+                  width: 1,
+                  height: 16,
+                  margin: const EdgeInsets.symmetric(horizontal: 8),
+                  color: HubTheme.hairlineOf(context),
+                ),
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: _voltageAlert != null
+                        ? (_voltageAlert!.critical
+                            ? Colors.redAccent
+                            : Colors.orange)
+                        : (_ok ? HubTheme.statusOk : HubTheme.statusWarn),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    _voltageAlert?.stripText ??
+                        (_alert != null
+                            ? 'проверь питание/эвакуацию'
+                            : (_ok ? 'предупреждений нет' : 'проверь связь')),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: voltColor ?? muted,
+                      fontWeight: _voltageAlert != null
+                          ? FontWeight.w700
+                          : FontWeight.w400,
+                    ),
+                  ),
+                ),
+              ],
             ),
-            Container(
-              width: 1,
-              height: 16,
-              margin: const EdgeInsets.symmetric(horizontal: 8),
-              color: HubTheme.hairlineOf(context),
-            ),
-            Container(
-              width: 7,
-              height: 7,
-              decoration: BoxDecoration(
-                color: _ok ? HubTheme.statusOk : HubTheme.statusWarn,
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                _alert != null
-                    ? 'проверь питание/эвакуацию'
-                    : (_ok ? 'предупреждений нет' : 'проверь связь'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, color: muted),
-              ),
-            ),
-          ],
+          ),
         ),
-      ),
+        if (_voltageAlert != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            _voltageAlert!.cardText,
+            style: TextStyle(fontSize: 12, height: 1.3, color: muted),
+          ),
+        ],
+      ],
     );
   }
 
