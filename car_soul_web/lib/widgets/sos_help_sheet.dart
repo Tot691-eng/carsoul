@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../api_client.dart';
 import '../local_store.dart';
+import '../session.dart';
 import '../ui/hub_theme.dart';
 
 /// Экстренный SOS-sheet (паритет Android `sos_help_sheet.dart`).
@@ -94,7 +97,36 @@ class _SosHelpBodyState extends State<_SosHelpBody> {
     final phones = _phones;
     final body = _smsBody();
     if (phones.isEmpty) return;
-    // sms: на desktop часто не работает — fallback clipboard.
+
+    // 1) Серверный SMS-шлюз (если включён).
+    try {
+      final api = context.read<Session>().api;
+      final st = await api.smsGatewayStatus();
+      if (st['enabled'] == true) {
+        final res = await api.sendSmsBlast(text: body, phones: phones);
+        final sent = (res['sent'] as num?)?.toInt() ?? 0;
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                sent > 0
+                    ? 'SMS-шлюз: отправлено $sent из ${phones.length}'
+                    : 'SMS-шлюз не доставил сообщения',
+              ),
+            ),
+          );
+        }
+        if (sent > 0) return;
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('SMS-шлюз: ${e.message}')),
+        );
+      }
+    } catch (_) {}
+
+    // 2) Системный sms: — часто BROWSER_LIMIT на desktop.
     final uri = Uri(
       scheme: 'sms',
       queryParameters: {
@@ -259,8 +291,8 @@ class _SosHelpBodyState extends State<_SosHelpBody> {
               ),
               const SizedBox(height: 6),
               Text(
-                'SMS на Web: BROWSER_LIMIT (нужен клиент сообщений). '
-                'Иначе используйте копирование. Push друзьям — BLOCKED (3.6.10).',
+                'SMS: сначала шлюз сервера (SMS_GATEWAY_*), иначе sms:/буфер '
+                '(BROWSER_LIMIT без клиента). Push друзьям — FCM + Web Push.',
                 style: TextStyle(fontSize: 11, color: muted),
               ),
             ],

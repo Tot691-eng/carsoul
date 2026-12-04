@@ -239,6 +239,7 @@ class LocalStore {
   static const notificationLevelKey = 'app_notification_level_v1';
   static const enhancedTelemetryKey = 'app_enhanced_telemetry_control';
   static const sosFriendNotifyKey = 'sos_friend_notifications_enabled_v1';
+  static const webPushEnabledKey = 'web_push_enabled_v1';
   static const mapWeatherOptInKey = 'app_map_weather_opt_in_v1';
   static const sosContactsKey = 'sos_emergency_contacts_v1';
   static const mapFabRightKey = 'map_car_me_fab_right';
@@ -284,6 +285,14 @@ class LocalStore {
 
   static Future<void> saveSosFriendNotify(bool v) async {
     await (await _p).setBool(sosFriendNotifyKey, v);
+  }
+
+  static Future<bool> loadWebPushEnabled() async {
+    return (await _p).getBool(webPushEnabledKey) ?? false;
+  }
+
+  static Future<void> saveWebPushEnabled(bool v) async {
+    await (await _p).setBool(webPushEnabledKey, v);
   }
 
   static Future<bool> loadMapFabRight() async {

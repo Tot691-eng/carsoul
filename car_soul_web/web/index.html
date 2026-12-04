@@ -56,18 +56,31 @@
       var err = document.getElementById('loadErr');
       if (err) err.style.display = 'block';
     }, 20000);
-    // Сброс битого service worker под /app/ (частая причина «не грузит» на iPhone).
+    // Сброс битых SW (Flutter cache / старый /app/), но сохраняем push_sw.js.
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.getRegistrations().then(function (regs) {
-        regs.forEach(function (r) { r.unregister(); });
+        regs.forEach(function (r) {
+          var url = '';
+          try {
+            url = (r.active && r.active.scriptURL) ||
+              (r.waiting && r.waiting.scriptURL) ||
+              (r.installing && r.installing.scriptURL) || '';
+          } catch (_) {}
+          if (url.indexOf('push_sw.js') === -1) {
+            r.unregister();
+          }
+        });
       }).catch(function () {});
       if (window.caches && caches.keys) {
         caches.keys().then(function (keys) {
-          keys.forEach(function (k) { caches.delete(k); });
+          keys.forEach(function (k) {
+            if (String(k).indexOf('push') === -1) caches.delete(k);
+          });
         }).catch(function () {});
       }
     }
   </script>
+  <script src="push_bridge.js"></script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

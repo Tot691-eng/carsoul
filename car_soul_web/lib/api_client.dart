@@ -408,6 +408,33 @@ class ApiClient {
     );
   }
 
+  /// DELETE с JSON-телом (WebPush unsubscribe).
+  Future<Map<String, dynamic>> deleteWithBody(
+    String path,
+    Map<String, dynamic> body, {
+    bool auth = true,
+    Duration timeout = const Duration(seconds: 30),
+    int authAttempt = 0,
+  }) async {
+    final req = http.Request('DELETE', Uri.parse('$_api$path'))
+      ..headers.addAll(_headers(auth: auth))
+      ..body = jsonEncode(body);
+    final streamed = await http.Client().send(req).timeout(timeout);
+    final res = await http.Response.fromStream(streamed);
+    return _decode(
+      res,
+      auth: auth,
+      authAttempt: authAttempt,
+      retry: () => deleteWithBody(
+        path,
+        body,
+        auth: auth,
+        timeout: timeout,
+        authAttempt: authAttempt + 1,
+      ),
+    );
+  }
+
   /// Семейный доступ (паритет Android ApiService share*).
   Future<Map<String, dynamic>> createCarShareInvite(int carId) async {
     return await post('/cars/$carId/share/invite', {});
@@ -734,6 +761,61 @@ class ApiClient {
       ));
     }
     return out;
+  }
+
+  /// Публичный VAPID-ключ (можно без JWT).
+  Future<Map<String, dynamic>> webPushVapidPublicKey() async {
+    return await get('/push/webpush/vapid-public-key', auth: false);
+  }
+
+  Future<Map<String, dynamic>> registerWebPushSubscription({
+    required String endpoint,
+    required String p256dh,
+    required String auth,
+    String? userAgent,
+  }) async {
+    return await post('/push/webpush-subscription', {
+      'endpoint': endpoint,
+      'keys': {'p256dh': p256dh, 'auth': auth},
+      if (userAgent != null && userAgent.isNotEmpty) 'user_agent': userAgent,
+    });
+  }
+
+  Future<Map<String, dynamic>> unregisterWebPushSubscription({
+    required String endpoint,
+    required String p256dh,
+    required String auth,
+  }) async {
+    return await deleteWithBody('/push/webpush-subscription', {
+      'endpoint': endpoint,
+      'keys': {'p256dh': p256dh, 'auth': auth},
+    });
+  }
+
+  Future<Map<String, dynamic>> smsGatewayStatus() async {
+    return await get('/sms/gateway-status', auth: false);
+  }
+
+  Future<Map<String, dynamic>> sendSmsCommand({
+    required int carId,
+    required String text,
+    String? phone,
+  }) async {
+    return await post('/sms/command', {
+      'car_id': carId,
+      'text': text,
+      if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
+    });
+  }
+
+  Future<Map<String, dynamic>> sendSmsBlast({
+    required String text,
+    required List<String> phones,
+  }) async {
+    return await post('/sms/blast', {
+      'text': text,
+      'phones': phones,
+    });
   }
 
   /// Каталог серверных голосов Silero (`GET /ai/voices`).

@@ -92,12 +92,14 @@ void main() {
   });
 
   group('3.23 engine SMS honesty', () {
-    test('drive sheet documents BROWSER_LIMIT SMS fallback', () {
+    test('drive sheet offers SMS gateway then BROWSER_LIMIT', () {
       final src =
           File('lib/widgets/drive_controls_sheet.dart').readAsStringSync();
       expect(src, contains('_offerSmsFallbackHonesty'));
       expect(src, contains('BROWSER_LIMIT'));
-      expect(src, contains('SMS недоступен'));
+      expect(src, contains('smsGatewayStatus'));
+      expect(src, contains('sendSmsCommand'));
     });
   });
 }
+

@@ -23,8 +23,10 @@ import '../local_store.dart';
 import '../models/saved_place.dart';
 import '../services/car_documents_expiry.dart';
 import '../services/car_documents_hint_service.dart';
+import '../services/car_place_geofence_web.dart';
 import '../services/car_speech_web.dart';
 import '../services/proactive_chat_web.dart';
+import '../services/web_push_service.dart';
 import '../utils/chat_safety.dart';
 import '../utils/hub_chat_tier_errors.dart';
 import '../utils/hub_chat_intent.dart';
@@ -95,6 +97,7 @@ class _HubScreenState extends State<HubScreen> {
   String? _insightLine;
   int? _tourStep;
   int _loadedChatCarId = 0;
+  Timer? _geofenceTimer;
 
   @override
   void initState() {
@@ -109,15 +112,65 @@ class _HubScreenState extends State<HubScreen> {
       await _refreshBondMood();
       await _maybeInjectProactiveTip(id);
       await _maybeStartTour();
+      unawaited(
+        WebPushService.instance.ensureRegisteredIfEnabled(session.api),
+      );
+      _geofenceTimer?.cancel();
+      _geofenceTimer = Timer.periodic(
+        const Duration(seconds: 45),
+        (_) => unawaited(_tickPlaceGeofence()),
+      );
+      unawaited(_tickPlaceGeofence());
     });
   }
 
   @override
   void dispose() {
+    _geofenceTimer?.cancel();
     WebSpeechListen.abort();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  Future<void> _tickPlaceGeofence() async {
+    if (!mounted) return;
+    final session = context.read<Session>();
+    final car = session.selectedCar;
+    final idRaw = car?['id'];
+    final id = idRaw is int ? idRaw : int.tryParse('$idRaw') ?? 0;
+    if (id <= 0) return;
+    final loc = await session.api.carLocation(id);
+    if (loc == null || !mounted) return;
+    final latRaw = loc['latitude'] ?? loc['lat'];
+    final lonRaw = loc['longitude'] ?? loc['lon'] ?? loc['lng'];
+    final lat = latRaw is num ? latRaw.toDouble() : double.tryParse('$latRaw');
+    final lon = lonRaw is num ? lonRaw.toDouble() : double.tryParse('$lonRaw');
+    if (lat == null || lon == null) return;
+    final email = (session.me?['email'] ?? '').toString();
+    final nick = (car?['nickname'] ?? '').toString().trim();
+    final brand = (car?['brand'] ?? '').toString().trim();
+    final model = (car?['model'] ?? '').toString().trim();
+    final label = nick.isNotEmpty
+        ? nick
+        : ('$brand $model').trim().isEmpty
+            ? 'Car Soul'
+            : ('$brand $model').trim();
+    final tip = await CarPlaceGeofenceWeb.maybeEnterMessage(
+      carId: id,
+      userEmail: email,
+      carLabel: label,
+      latitude: lat,
+      longitude: lon,
+    );
+    if (tip == null || !mounted) return;
+    if (_bubbles.any((b) => !b.mine && b.text == tip)) return;
+    setState(() {
+      if (_bubbles.isEmpty) _ensureGreeting();
+      _bubbles.add(_ChatBubble(text: tip, mine: false));
+    });
+    await _persistChat(id);
+    unawaited(_speakAssistant(tip));
   }
 
   Future<void> _refreshBondMood() async {

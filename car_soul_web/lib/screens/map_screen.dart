@@ -184,7 +184,9 @@ class _MapScreenState extends State<MapScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Нет доступа к геолокации. Запись только при открытой карте (BROWSER_LIMIT).',
+            'Нет доступа к геолокации телефона. Запись phone-GPS только при '
+                'открытой карте (BROWSER_LIMIT). Геозоны мест — по трекеру '
+                'во вкладке (300 м / 180 с).',
           ),
         ),
       );

@@ -192,27 +192,78 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
     }
   }
 
-  /// Android предлагает SMS после ожидания; в браузере — честный BROWSER_LIMIT.
+  /// SMS-шлюз сервера, иначе честный BROWSER_LIMIT (нет системного sms:).
   Future<void> _offerSmsFallbackHonesty({required String command}) async {
+    if (!mounted) return;
+    final session = context.read<Session>();
+    var gatewayOn = false;
+    try {
+      final st = await session.api.smsGatewayStatus();
+      gatewayOn = st['enabled'] == true;
+    } catch (_) {}
     if (!mounted) return;
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Доставка команды'),
         content: Text(
-          'Подтверждение с трекера не получено вовремя для «$command».\n\n'
-          'На Android можно отправить команду по SMS. '
-          'В браузере SMS недоступен (BROWSER_LIMIT) — '
-          'используйте приложение Car Soul на телефоне с SIM.',
+          gatewayOn
+              ? 'Подтверждение с трекера не получено для «$command».\n\n'
+                  'Можно отправить ту же команду через SMS-шлюз на SIM трекера.'
+              : 'Подтверждение с трекера не получено для «$command».\n\n'
+                  'SMS-шлюз на сервере выключен. Системный sms: в браузере — '
+                  'BROWSER_LIMIT; включите SMS_GATEWAY_* на API или используйте '
+                  'приложение с SIM.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Понятно'),
+            child: const Text('Закрыть'),
           ),
+          if (gatewayOn)
+            FilledButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await _sendViaSmsGateway(command);
+              },
+              child: const Text('SMS-шлюз'),
+            ),
         ],
       ),
     );
+  }
+
+  Future<void> _sendViaSmsGateway(String command) async {
+    final session = context.read<Session>();
+    final id = session.selectedCarId;
+    if (id == null) {
+      _toast('Авто не выбрано');
+      return;
+    }
+    setState(() {
+      sending = true;
+      statusLine = 'SMS-шлюз: $command…';
+    });
+    try {
+      final res = await session.api.sendSmsCommand(carId: id, text: command);
+      if (!mounted) return;
+      final ok = res['ok'] == true;
+      final line = ok
+          ? 'SMS-команда отправлена'
+          : 'SMS не ушло: ${res['detail'] ?? res['result'] ?? res}';
+      setState(() => statusLine = line);
+      _toast(line);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => statusLine = e.message);
+      _toast(e.message);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => statusLine = '$e');
+      _toast('$e');
+    } finally {
+      if (mounted) setState(() => sending = false);
+    }
   }
 
   Future<String?> _pollCommandStatus(

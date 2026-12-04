@@ -119,7 +119,7 @@ Future<void> showCarDocumentsSheet(BuildContext context) async {
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
               child: Text(
                 'Подсказки по срокам — только в приложении. '
-                'Push-напоминания BLOCKED без WebPush/VAPID.',
+                'Push-напоминания: включите Web Push в Настройках (VAPID).',
                 style: TextStyle(
                   fontSize: 12.5,
                   height: 1.35,

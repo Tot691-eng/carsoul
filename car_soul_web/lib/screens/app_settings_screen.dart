@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../local_store.dart';
 import '../map_tiles.dart';
 import '../services/feature_tour_service.dart';
+import '../services/web_push_service.dart';
 import '../session.dart';
 import '../theme_controller.dart';
 import '../ui/hub_theme.dart';
@@ -31,6 +32,11 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
   bool _enhancedTelemetry = true;
   String _notifLevel = 'all';
   bool _mapWeatherOptIn = false;
+  bool _sosFriendNotify = true;
+  bool _webPushOn = false;
+  bool _webPushServer = false;
+  bool _webPushBusy = false;
+  String _webPushHint = '';
   List<Map<String, dynamic>> _sosContacts = const [];
   bool _prefsReady = false;
 
@@ -43,6 +49,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
       if (!mounted) return;
       unawaited(context.read<Session>().refreshMe());
       unawaited(_syncPaymentSilent());
+      unawaited(_refreshWebPushStatus());
     });
   }
 
@@ -66,6 +73,8 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
     final tel = await LocalStore.loadEnhancedTelemetry();
     final notif = await LocalStore.loadNotificationLevel();
     final weather = await LocalStore.loadMapWeatherOptIn();
+    final sosNotify = await LocalStore.loadSosFriendNotify();
+    final webPush = await LocalStore.loadWebPushEnabled();
     final contacts = await LocalStore.loadSosContacts();
     if (!mounted) return;
     setState(() {
@@ -74,9 +83,56 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
       _enhancedTelemetry = tel;
       _notifLevel = notif;
       _mapWeatherOptIn = weather;
+      _sosFriendNotify = sosNotify;
+      _webPushOn = webPush;
       _sosContacts = contacts;
       _prefsReady = true;
     });
+  }
+
+  Future<void> _refreshWebPushStatus() async {
+    final session = context.read<Session>();
+    final st = await WebPushService.instance.status(session.api);
+    if (!mounted) return;
+    setState(() {
+      _webPushServer = st.serverEnabled;
+      _webPushOn = st.localEnabled;
+      _webPushHint = st.serverEnabled
+          ? (WebPushService.instance.isSupported
+              ? 'Сервер готов (VAPID). Включите, чтобы получать SOS/алерты во вкладке.'
+              : 'BROWSER_LIMIT: PushManager недоступен в этом браузере.')
+          : 'Сервер: WEBPUSH_ENABLED=false или нет VAPID-ключей.';
+    });
+  }
+
+  Future<void> _toggleWebPush(bool on) async {
+    if (_webPushBusy) return;
+    setState(() => _webPushBusy = true);
+    final session = context.read<Session>();
+    try {
+      final msg = on
+          ? await WebPushService.instance.enable(session.api)
+          : await WebPushService.instance.disable(session.api);
+      if (!mounted) return;
+      if (on && msg != 'ok') {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        setState(() {
+          _webPushOn = false;
+          _webPushBusy = false;
+        });
+        return;
+      }
+      setState(() {
+        _webPushOn = on;
+        _webPushBusy = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Web Push: $e')),
+      );
+      setState(() => _webPushBusy = false);
+    }
   }
 
   Future<void> _syncPaymentSilent() async {
@@ -490,6 +546,19 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
                       ),
                     ),
                     const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.radar_outlined),
+                      title: const Text('Геозоны мест'),
+                      subtitle: Text(
+                        '300 м / dwell 180 с по GPS трекера, пока вкладка открыта. '
+                        'Фоновый phone GPS — BROWSER_LIMIT.',
+                        style: TextStyle(
+                          color: HubTheme.mutedTextOf(context),
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                    const Divider(height: 1),
                     SwitchListTile(
                       secondary: const Icon(Icons.wb_cloudy_outlined),
                       title: const Text('Погода на карте'),
@@ -554,12 +623,31 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
                         ),
                       ),
                     ),
+                    SwitchListTile(
+                      secondary: const Icon(Icons.notifications_outlined),
+                      title: const Text('Web Push (браузер)'),
+                      subtitle: Text(
+                        _webPushHint.isEmpty
+                            ? 'VAPID-подписка для SOS и телематики'
+                            : _webPushHint,
+                        style: TextStyle(
+                          color: HubTheme.mutedTextOf(context),
+                          fontSize: 13,
+                        ),
+                      ),
+                      value: _webPushOn && _webPushServer,
+                      onChanged: (!_webPushServer ||
+                              !WebPushService.instance.isSupported ||
+                              _webPushBusy)
+                          ? null
+                          : _toggleWebPush,
+                    ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                       child: Text(
-                        'BLOCKED: push в браузере недоступен без Backend WebPush/VAPID '
-                        '(сейчас только FCM для Android/iOS). Уровень влияет только на '
-                        'локальные подсказки в Hub — токен не регистрируется.',
+                        'Уровень выше — локальные подсказки Hub. '
+                        'Web Push — отдельная подписка (не FCM). '
+                        'Без HTTPS / разрешения браузера push не доставится.',
                         style: TextStyle(
                           fontSize: 12.5,
                           color: HubTheme.mutedTextOf(context),
@@ -571,15 +659,18 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
                       secondary: const Icon(Icons.emergency_outlined),
                       title: const Text('Уведомления друзей о SOS'),
                       subtitle: Text(
-                        'BLOCKED: WebPush/VAPID; без регистрации FCM. '
-                        'Контакты SOS ниже — через SMS/tel.',
+                        'Сервер шлёт FCM + WebPush принятым друзьям. '
+                        'Контакты ниже — SMS-шлюз / sms: / tel:.',
                         style: TextStyle(
                           color: HubTheme.mutedTextOf(context),
                           fontSize: 13,
                         ),
                       ),
-                      value: false,
-                      onChanged: null,
+                      value: _sosFriendNotify,
+                      onChanged: (v) async {
+                        await LocalStore.saveSosFriendNotify(v);
+                        setState(() => _sosFriendNotify = v);
+                      },
                     ),
                     const Divider(height: 1),
                     ListTile(

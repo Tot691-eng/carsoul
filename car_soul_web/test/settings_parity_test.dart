@@ -42,11 +42,12 @@ void main() {
     }
 
     await reveal('Голос');
-    expect(find.textContaining('BROWSER_LIMIT'), findsOneWidget);
+    expect(find.textContaining('BROWSER_LIMIT'), findsWidgets);
     await reveal('Карта');
+    expect(find.textContaining('Геозоны мест'), findsOneWidget);
+    expect(find.textContaining('BLOCKED'), findsAtLeastNWidgets(1)); // MapKit 3D
     await reveal('Чат и телематика');
-    expect(find.textContaining('BLOCKED'), findsAtLeastNWidgets(1));
-    expect(find.textContaining('WebPush/VAPID'), findsAtLeastNWidgets(1));
+    expect(find.textContaining('Web Push'), findsAtLeastNWidgets(1));
     await reveal('Сменить пароль');
     await reveal('Политика конфиденциальности');
   });
