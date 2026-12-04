@@ -1,13 +1,13 @@
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
 import '../api_client.dart';
-import '../services/garage_route_service.dart';
+import '../models/route_difficulty.dart';
+import '../services/garage_route_compose_flow.dart';
 import '../services/tracker_trip_library_sync.dart';
 import '../services/trip_history_dedupe.dart';
+import '../services/trip_map_thumb_cache.dart';
 import '../services/trip_track_quality.dart';
 import '../session.dart';
 import '../ui/hub_state_widgets.dart';
@@ -92,12 +92,20 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
           if (dur.isNotEmpty) dur,
           src,
         ];
+        final track = TripTrackQuality.trackFromTripItem(m);
+        final thumbKey =
+            'trip_${started?.toUtc().toIso8601String() ?? when}';
+        if (track.length >= 2) {
+          TripMapThumbCache.put(thumbKey, track);
+        }
         parsed.add(
           _TripItem(
             when: when,
             meta: metaParts.join(' • '),
             startedAt: started,
             endedAt: ended,
+            track: track,
+            thumbKey: thumbKey,
           ),
         );
       }
@@ -186,15 +194,19 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
         return;
       }
       final track = [for (final p in parsed) (lat: p.lat, lon: p.lon)];
-      await GarageRouteService.publishTrip(
-        api: session.api,
+      TripMapThumbCache.put(trip.thumbKey, track);
+      if (!mounted) return;
+      final api = session.api;
+      await GarageRouteComposeFlow.composeAndPublish(
+        context: context,
+        api: api,
         title: 'Поездка ${trip.when}',
         track: track,
-        meta: trip.meta,
+        notes: trip.meta,
+        createdMs: trip.startedAt?.millisecondsSinceEpoch,
         carId: carId,
+        difficulty: RouteDifficulty.medium,
       );
-      if (!mounted) return;
-      _toast('Поездка опубликована в гараже');
     } catch (e) {
       if (!mounted) return;
       _toast('Не удалось опубликовать: $e');
@@ -296,20 +308,10 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
                     children: [
                       ClipRRect(
                         borderRadius: BorderRadius.circular(12),
-                        child: Container(
-                          width: 88,
-                          height: 88,
-                          color: const Color(0xFFE8EEF5),
-                          child: CustomPaint(
-                            painter: _MiniRoutePainter(),
-                            child: const Center(
-                              child: Icon(
-                                Icons.map_outlined,
-                                color: HubTheme.primary,
-                                size: 28,
-                              ),
-                            ),
-                          ),
+                        child: TripMapThumbCache.buildThumb(
+                          key: trip.thumbKey,
+                          track: trip.track,
+                          size: 88,
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -411,33 +413,15 @@ class _TripItem {
   const _TripItem({
     required this.when,
     required this.meta,
+    required this.thumbKey,
     this.startedAt,
     this.endedAt,
+    this.track = const [],
   });
   final String when;
   final String meta;
+  final String thumbKey;
   final DateTime? startedAt;
   final DateTime? endedAt;
-}
-
-class _MiniRoutePainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..color = HubTheme.primary.withValues(alpha: 0.35)
-      ..strokeWidth = 2.2
-      ..style = PaintingStyle.stroke;
-    final path = ui.Path()
-      ..moveTo(size.width * 0.15, size.height * 0.7)
-      ..quadraticBezierTo(
-        size.width * 0.4,
-        size.height * 0.2,
-        size.width * 0.85,
-        size.height * 0.45,
-      );
-    canvas.drawPath(path, p);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  final List<({double lat, double lon})> track;
 }
