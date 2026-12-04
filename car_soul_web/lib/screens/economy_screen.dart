@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../local_store.dart';
+import '../services/mileage_catchup_service.dart';
+import '../services/virtual_odometer_service.dart';
 import '../session.dart';
 import '../ui/hub_state_widgets.dart';
 import '../ui/hub_theme.dart';
@@ -42,6 +44,8 @@ class _EconomyScreenState extends State<EconomyScreen> {
   List<Map<String, dynamic>> _items = [];
   bool _loading = true;
   String _period = 'год';
+  int? _mileageKm;
+  double? _rubPerKm;
 
   Object? get _carId => context.read<Session>().selectedCar?['id'];
 
@@ -52,10 +56,41 @@ class _EconomyScreenState extends State<EconomyScreen> {
   }
 
   Future<void> _load() async {
+    final session = context.read<Session>();
+    final car = session.selectedCar;
+    final carId = session.selectedCarId;
     final items = await LocalStore.loadExpenses(_carId);
+    int? km;
+    double? rpk;
+    if (carId != null) {
+      final mileageRaw = car?['mileage'] ?? car?['odometer_km'] ?? 0;
+      final fallback = mileageRaw is num
+          ? mileageRaw.round()
+          : int.tryParse('$mileageRaw') ?? 0;
+      try {
+        await MileageCatchupService.runIfNeeded(
+          api: session.api,
+          carId: carId,
+          fallbackBaseMileage: fallback,
+        );
+      } catch (_) {}
+      km = await VirtualOdometerService.getEffectiveMileage(
+        carId: carId,
+        fallbackBaseMileage: fallback,
+      );
+      final total = items.fold<int>(
+        0,
+        (s, e) => s + ((e['amount'] as num?)?.toInt() ?? 0),
+      );
+      if (km > 0 && total > 0) {
+        rpk = total / km;
+      }
+    }
     if (!mounted) return;
     setState(() {
       _items = items;
+      _mileageKm = km;
+      _rubPerKm = rpk;
       _loading = false;
     });
   }
@@ -64,6 +99,14 @@ class _EconomyScreenState extends State<EconomyScreen> {
         0,
         (s, e) => s + ((e['amount'] as num?)?.toInt() ?? 0),
       );
+
+  String get _mileageLine {
+    final km = _mileageKm;
+    final rpk = _rubPerKm;
+    final kmPart = km == null ? '—' : '$km км';
+    final rpkPart = rpk == null ? '—' : '${rpk.toStringAsFixed(1)} ₽/км';
+    return 'Пробег: $kmPart · стоимость км: $rpkPart';
+  }
 
   int _sumCat(String id) => _items
       .where((e) => e['category'] == id)
@@ -203,7 +246,7 @@ class _EconomyScreenState extends State<EconomyScreen> {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Пробег: — · стоимость км: —',
+                            _mileageLine,
                             style: TextStyle(
                               color: HubTheme.mutedTextOf(context),
                             ),
