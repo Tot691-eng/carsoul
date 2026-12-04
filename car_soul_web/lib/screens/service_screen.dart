@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../local_store.dart';
+import '../services/service_wear_calculator.dart';
+import '../services/virtual_odometer_service.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
 import 'nearest_inspection_stations_screen.dart';
@@ -55,6 +57,8 @@ class _ServiceScreenState extends State<ServiceScreen> {
 
   Set<String> _hidden = {};
   Map<String, String> _dates = {};
+  Map<String, double?> _wear = {};
+  int? _mileageKm;
   bool _loading = true;
   bool _recsOpen = false;
   bool _compsOpen = true;
@@ -66,15 +70,50 @@ class _ServiceScreenState extends State<ServiceScreen> {
   }
 
   Future<void> _load() async {
-    final id = context.read<Session>().selectedCar?['id'];
+    final session = context.read<Session>();
+    final id = session.selectedCar?['id'];
+    final carId = session.selectedCarId;
     final hidden = await LocalStore.loadHiddenRecs(id);
     final dates = await LocalStore.loadComponentDates(id);
+    int? km;
+    final wear = <String, double?>{};
+    if (carId != null) {
+      final mileageRaw =
+          session.selectedCar?['mileage'] ?? session.selectedCar?['odometer_km'] ?? 0;
+      final fallback = mileageRaw is num
+          ? mileageRaw.round()
+          : int.tryParse('$mileageRaw') ?? 0;
+      km = await VirtualOdometerService.getEffectiveMileage(
+        carId: carId,
+        fallbackBaseMileage: fallback,
+      );
+      final oilRaw = session.selectedCar?['oil_change_interval'];
+      final oilInterval = oilRaw is num ? oilRaw.round() : int.tryParse('$oilRaw');
+      for (final c in _comps) {
+        wear[c.id] = ServiceWearCalculator.wearProgress(
+          componentId: c.id,
+          currentMileage: km,
+          lastDates: dates,
+          baselineInstallKm: fallback > 0 ? fallback : null,
+          oilIntervalKm: oilInterval,
+        );
+      }
+    }
     if (!mounted) return;
     setState(() {
       _hidden = hidden;
       _dates = dates;
+      _wear = wear;
+      _mileageKm = km;
       _loading = false;
     });
+  }
+
+  String _wearLine(String id, {required String fallback}) {
+    final w = _wear[id];
+    if (w == null) return 'Нет базы замены · $fallback';
+    final pct = (w * 100).round();
+    return 'Износ ~$pct% · $fallback';
   }
 
   Future<void> _markDone(String id) async {
@@ -90,6 +129,8 @@ class _ServiceScreenState extends State<ServiceScreen> {
         '${now.day.toString().padLeft(2, '0')}.${now.month.toString().padLeft(2, '0')}.${now.year}';
     setState(() => _dates[c.id] = label);
     await LocalStore.saveComponentDates(carId, _dates);
+    // Stage 3.41: пересчитать wear после фиксации даты замены.
+    await _load();
   }
 
   Future<void> _openServiceMenu() async {
@@ -176,7 +217,15 @@ class _ServiceScreenState extends State<ServiceScreen> {
     final model = (car?['model'] ?? '').toString();
     final vin = (car?['vin'] ?? '').toString();
     final plate = (car?['license_plate'] ?? '').toString();
-    final visibleRecs = _comps.where((e) => !_hidden.contains(e.id)).toList();
+    final visibleRecs = _comps
+        .where((e) => !_hidden.contains(e.id))
+        .where((e) => ServiceWearCalculator.shouldRecommend(_wear[e.id]))
+        .toList()
+      ..sort((a, b) {
+        final wa = _wear[a.id] ?? 0;
+        final wb = _wear[b.id] ?? 0;
+        return wb.compareTo(wa);
+      });
 
     final body = _loading
         ? const Center(child: CircularProgressIndicator())
@@ -211,7 +260,9 @@ class _ServiceScreenState extends State<ServiceScreen> {
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          'Пробег: — км',
+                          _mileageKm == null
+                              ? 'Пробег: — км'
+                              : 'Пробег: $_mileageKm км',
                           style: TextStyle(
                             fontWeight: FontWeight.w600,
                             color: HubTheme.textOf(context),
@@ -308,7 +359,7 @@ class _ServiceScreenState extends State<ServiceScreen> {
                                       ),
                                     ),
                                     subtitle: Text(
-                                      'Проверить / заменить: ${c.interval}',
+                                      _wearLine(c.id, fallback: c.interval),
                                     ),
                                     trailing: TextButton(
                                       onPressed: () => _markDone(c.id),
@@ -366,10 +417,24 @@ class _ServiceScreenState extends State<ServiceScreen> {
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
-                              subtitle: Text(
-                                _dates[_comps[i].id] == null
-                                    ? _comps[i].interval
-                                    : 'Последняя замена: ${_dates[_comps[i].id]}',
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _dates[_comps[i].id] == null
+                                        ? _comps[i].interval
+                                        : 'Последняя замена: ${_dates[_comps[i].id]}',
+                                  ),
+                                  const SizedBox(height: 4),
+                                  LinearProgressIndicator(
+                                    value: (_wear[_comps[i].id] ?? 0).clamp(0.0, 1.0),
+                                    backgroundColor: HubTheme.hairlineOf(context),
+                                    color: (_wear[_comps[i].id] ?? 0) >= 0.85
+                                        ? Colors.redAccent
+                                        : HubTheme.primary,
+                                    minHeight: 4,
+                                  ),
+                                ],
                               ),
                               trailing: TextButton(
                                 onPressed: () => _setReplaced(_comps[i]),
