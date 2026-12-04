@@ -5,15 +5,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/telemetry_fields.dart';
 import '../utils/telemetry_link.dart';
 import '../utils/telemetry_time_utils.dart';
+import 'tow_charge_alerts.dart';
 import 'virtual_odometer_service.dart';
 
 /// Урезанный порт правил движения Android `CarTelemetryCache.writeMotion`
-/// (streak «Едет», статус, last ts) — без tow/charge alerts.
+/// (streak «Едет», статус, last ts) + tow/charge evaluate hook.
 class CarTelemetryMotion {
   CarTelemetryMotion._();
 
   static const double kMovingSpeedKmh = 5.0;
   static const int kMovingConfirmTicks = 2;
+
+  /// Последний текст tow/charge после ingest (если был).
+  static String? lastTowChargeAlert;
 
   static String _statusKey(int carId) => 'car_${carId}_movement_status';
   static String _tsKey(int carId) => 'car_${carId}_last_telemetry_ts';
@@ -30,6 +34,7 @@ class CarTelemetryMotion {
     required Map<String, dynamic>? location,
     Map<String, dynamic>? sensors,
     DateTime? now,
+    int supplyVoltageV = 12,
   }) async {
     final clock = now ?? DateTime.now();
     final sp = await SharedPreferences.getInstance();
@@ -87,6 +92,12 @@ class CarTelemetryMotion {
         timestampIso: ts,
       );
     }
+    lastTowChargeAlert = await TowChargeAlerts.evaluateAfterIngest(
+      carId: carId,
+      location: location,
+      sensors: sensors,
+      supplyVoltageV: supplyVoltageV,
+    );
     return statusText;
   }
 

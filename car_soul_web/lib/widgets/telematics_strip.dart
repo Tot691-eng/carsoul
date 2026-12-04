@@ -24,6 +24,7 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
   String _volt = '— V';
   String _state = 'нет данных';
   bool _ok = false;
+  String? _alert;
   Timer? _poll;
 
   @override
@@ -65,6 +66,7 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
       final state = await CarTelemetryMotion.hubStateLine(id, now: now);
 
       if (!mounted) return;
+      final alert = CarTelemetryMotion.lastTowChargeAlert;
       setState(() {
         // Android Hub: speed == null → «—», не «0 км/ч».
         _speed = speed == null ? '— км/ч' : '${speed.round()} км/ч';
@@ -72,7 +74,17 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
         _state = state;
         // Зелёный только при свежей точке с координатами (не тишина трекера).
         _ok = link == TelemetryLinkKind.fresh && lat != null && lon != null;
+        _alert = alert;
       });
+      if (alert != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(alert),
+            duration: const Duration(seconds: 6),
+          ),
+        );
+        CarTelemetryMotion.lastTowChargeAlert = null;
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -80,6 +92,7 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
         _volt = '— V';
         _state = 'нет данных';
         _ok = false;
+        _alert = null;
       });
     }
   }
@@ -149,7 +162,9 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
             const SizedBox(width: 6),
             Flexible(
               child: Text(
-                _ok ? 'предупреждений нет' : 'проверь связь',
+                _alert != null
+                    ? 'проверь питание/эвакуацию'
+                    : (_ok ? 'предупреждений нет' : 'проверь связь'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 12, color: muted),
