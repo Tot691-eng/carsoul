@@ -6,6 +6,7 @@ import '../services/web_speech_listen.dart';
 import '../session.dart';
 import '../ui/car_name_hint.dart';
 import '../ui/hub_theme.dart';
+import '../utils/hub_chat_intent.dart';
 import '../utils/parts_chat_intent.dart';
 import '../widgets/drive_controls_sheet.dart';
 import '../widgets/hub_voice_wave.dart';
@@ -19,6 +20,8 @@ import 'hub_tab_host_screen.dart';
 import 'car_memory_screen.dart';
 import 'map_screen.dart';
 import 'my_garage_screen.dart';
+import 'nearest_parking_screen.dart';
+import 'nearest_service_stations_screen.dart';
 import 'parts_search_screen.dart';
 import 'repairs_screen.dart';
 import 'routes_screen.dart';
@@ -106,6 +109,29 @@ class _HubScreenState extends State<HubScreen> {
     );
   }
 
+  void _openHubIntent(HubChatIntent intent) {
+    switch (intent) {
+      case HubChatIntent.economy:
+        _push(const EconomyScreen());
+        return;
+      case HubChatIntent.parking:
+        _push(const NearestParkingScreen());
+        return;
+      case HubChatIntent.sto:
+        _push(const NearestServiceStationsScreen());
+        return;
+      case HubChatIntent.service:
+        _push(const ServiceScreen());
+        return;
+      case HubChatIntent.mapHome:
+      case HubChatIntent.mapWork:
+        _push(const MapScreen());
+        return;
+      case HubChatIntent.none:
+        return;
+    }
+  }
+
   Future<void> _send([String? forced]) async {
     final text = (forced ?? _input.text).trim();
     if (text.isEmpty || _sending) return;
@@ -144,6 +170,25 @@ class _HubScreenState extends State<HubScreen> {
             CarVoiceWave.instance.idle();
             _openPartsSearch(initialQuery: q.isEmpty ? null : q);
           }
+        });
+        await _refreshBondMood();
+        return;
+      }
+
+      // Stage 3.35: slim Hub intents → реальные экраны.
+      final intent = detectHubChatIntent(text);
+      if (intent != HubChatIntent.none) {
+        final reply = hubChatIntentReply(intent);
+        _history
+          ..add({'role': 'user', 'content': text})
+          ..add({'role': 'assistant', 'content': reply});
+        if (_history.length > 24) _history.removeRange(0, _history.length - 24);
+        CarVoiceWave.instance.speaking();
+        setState(() => _bubbles.add(_ChatBubble(text: reply, mine: false)));
+        Future<void>.delayed(const Duration(milliseconds: 450), () {
+          if (!mounted) return;
+          CarVoiceWave.instance.idle();
+          _openHubIntent(intent);
         });
         await _refreshBondMood();
         return;
