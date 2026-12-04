@@ -41,7 +41,7 @@
 | Onboarding / intro / phases | Splash only | — | PARTIAL | Marketing/onboarding flows |
 | Tracker benefits | — | — | MISSING | Информационный экран |
 | Parking / toll / fuel deals | Economy cats only | — | MISSING | Отдельные экраны Android |
-| Nearest service/inspection | — | places? | MISSING | Порт |
+| Nearest service/inspection | screens + Service entry | OSM NearbyPoi | **PARTIAL** | 3.8; booking LIMIT |
 | Privacy policy | Есть | — | FULL | — |
 
 ---

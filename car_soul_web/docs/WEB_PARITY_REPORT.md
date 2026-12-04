@@ -1,6 +1,6 @@
 # WEB_PARITY_REPORT — соответствие Web ↔ Android
 
-**Дата обновления:** 2026-12-04 (Europe/Moscow) — **Stage 3.7**  
+**Дата обновления:** 2026-12-04 (Europe/Moscow) — **Stage 3.8**  
 **Web:** `car_soul_web` **1.0.17+19**  
 **Эталон:** `car_soul_flutter`  
 **Статус:** частичный перенос — **не** полный parity.  
@@ -36,4 +36,4 @@
 
 ## Stage 3.6 кратко
 
-Сделано: **3.6.1–3.6.10** + **3.7** Bond local. Push — **BLOCKED**. Server bond sync — LIMIT.
+Сделано: **3.6–3.8** (Bond local + nearest STO/ТО). Push — **BLOCKED**. Online booking / server bond — LIMIT.

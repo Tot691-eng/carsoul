@@ -100,6 +100,12 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 - `AchievementsScreen` показывает реальные счётчики; Hub mood из bond.
 - Server bond sync / полный milestone catalog / bg tow-battery в score — **LIMIT**.
 
+### Stage 3.8 — Nearest STO + техосмотр — **DONE (PARTIAL)** ✓
+
+- `NearestServiceStationsScreen` / `NearestInspectionStationsScreen` (OSM 10 км).
+- Service «Записаться на СТО» / «Пройти техосмотр» → эти экраны.
+- Онлайн-запись / in-app map pins — LIMIT; GPS — BROWSER_LIMIT.
+
 ---
 
 ## Регрессия на каждом коммите

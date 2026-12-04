@@ -5,6 +5,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../local_store.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
+import 'nearest_inspection_stations_screen.dart';
+import 'nearest_service_stations_screen.dart';
 import 'parts_search_screen.dart';
 
 class ServiceScreen extends StatefulWidget {
@@ -130,9 +132,9 @@ class _ServiceScreenState extends State<ServiceScreen> {
                 ),
               ),
               row(Icons.calendar_today, 'Записаться на СТО', () {
-                launchUrl(
-                  Uri.parse(
-                    'https://yandex.ru/maps/?text=${Uri.encodeComponent('автосервис')}',
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const NearestServiceStationsScreen(),
                   ),
                 );
               }),
@@ -149,9 +151,9 @@ class _ServiceScreenState extends State<ServiceScreen> {
                 );
               }),
               row(Icons.fact_check_outlined, 'Пройти техосмотр', () {
-                launchUrl(
-                  Uri.parse(
-                    'https://yandex.ru/maps/?text=${Uri.encodeComponent('пункт техосмотра')}',
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const NearestInspectionStationsScreen(),
                   ),
                 );
               }),
