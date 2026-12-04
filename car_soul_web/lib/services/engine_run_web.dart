@@ -30,7 +30,8 @@ class EngineRunWeb {
     );
   }
 
-  static Future<EngineRunDisplay> refreshDisplay({
+  static Future<({EngineRunDisplay display, String? transition})>
+      refreshDisplay({
     required int carId,
     required Map<String, dynamic>? location,
     Map<String, dynamic>? sensors,
@@ -44,14 +45,20 @@ class EngineRunWeb {
       supplyVoltageV: supplyVoltageV,
     );
     var session = EngineRunStore.load(prefs, carId);
-    final (next, _) = EngineRunLogic.advance(session, evidence, now);
+    final (next, transition) = EngineRunLogic.advance(session, evidence, now);
     if (next.phase != session.phase ||
         next.commandAtMs != session.commandAtMs ||
         next.confirmedAtMs != session.confirmedAtMs) {
       await EngineRunStore.save(prefs, carId, next);
       session = next;
     }
-    return EngineRunLogic.display(session, evidence, now);
+    final text = transition == null
+        ? null
+        : EngineRunLogic.transitionText(transition, evidence);
+    return (
+      display: EngineRunLogic.display(session, evidence, now),
+      transition: text,
+    );
   }
 
   static Future<String?> applyCommand({

@@ -90,16 +90,21 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
     final loc = await session.api.carLocation(id);
     final sensors = await session.api.carSensors(id);
     final supply = _supplyFromCar(session.selectedCar);
-    final display = await EngineRunWeb.refreshDisplay(
+    final refreshed = await EngineRunWeb.refreshDisplay(
       carId: id,
       location: loc,
       sensors: sensors,
       supplyVoltageV: supply,
     );
     if (!mounted) return;
+    final display = refreshed.display;
+    final transition = refreshed.transition;
     setState(() {
       engineRunning = display.tapStops;
       engineStatus = display.status;
+      if (transition != null && transition.isNotEmpty) {
+        statusLine = transition;
+      }
     });
   }
 
@@ -258,13 +263,13 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
     final sensors = await session.api.carSensors(id);
     final supply = _supplyFromCar(session.selectedCar);
     // Актуальный display (не устаревший engineRunning из setState).
-    final display = await EngineRunWeb.refreshDisplay(
+    final before = await EngineRunWeb.refreshDisplay(
       carId: id,
       location: loc,
       sensors: sensors,
       supplyVoltageV: supply,
     );
-    final start = !display.tapStops;
+    final start = !before.display.tapStops;
     final ok = await _send(
       start ? 'start' : 'stop',
       okLabel: start
@@ -286,9 +291,14 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
       supplyVoltageV: supply,
     );
     if (!mounted) return;
+    final display = after.display;
+    final transition = after.transition;
     setState(() {
-      engineRunning = after.tapStops;
-      engineStatus = after.status;
+      engineRunning = display.tapStops;
+      engineStatus = display.status;
+      if (transition != null && transition.isNotEmpty) {
+        statusLine = transition;
+      }
     });
   }
 

@@ -35,14 +35,16 @@ void main() {
   });
 
   test('startCommand then advance confirms running on charge rise', () async {
-    final now = DateTime(2026, 12, 3, 12);
+    // commandAtMs = wall clock; confirmation point must be ≥ +3s after it.
+    // TelemetryFields.resolveVoltage reads `voltage`, not `voltage_v`.
+    final wall = DateTime.now().toUtc();
     const carId = 77;
     await EngineRunWeb.applyCommand(
       carId: carId,
       start: true,
       location: {
-        'timestamp': now.toUtc().toIso8601String(),
-        'voltage_v': 12.5,
+        'timestamp': wall.toIso8601String(),
+        'voltage': 12.5,
         'ignition': false,
       },
     );
@@ -50,13 +52,15 @@ void main() {
       carId: carId,
       location: {
         'timestamp':
-            now.add(const Duration(seconds: 10)).toUtc().toIso8601String(),
-        'voltage_v': 14.0,
+            wall.add(const Duration(seconds: 5)).toIso8601String(),
+        'voltage': 14.0,
         'ignition': true,
       },
       sensors: null,
     );
-    expect(after.tapStops, isTrue);
-    expect(after.status.toLowerCase(), contains('двигатель'));
+    expect(after.display.tapStops, isTrue);
+    expect(after.display.status.toLowerCase(), contains('двигатель'));
+    expect(after.transition, isNotNull);
+    expect(after.transition!.toLowerCase(), contains('двигатель'));
   });
 }
