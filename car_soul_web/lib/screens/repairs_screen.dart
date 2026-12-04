@@ -7,6 +7,7 @@ import '../api_client.dart';
 import '../local_store.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
+import '../utils/service_component_map.dart';
 import 'nearest_service_stations_screen.dart';
 
 class RepairsScreen extends StatefulWidget {
@@ -168,13 +169,16 @@ class _RepairsScreenState extends State<RepairsScreen> {
     if (ok != true || !mounted) return;
     final t = title.text.trim();
     if (t.isEmpty) return;
+    final noteText = note.text.trim();
+    final componentId = ServiceComponentMap.guessId(t, note: noteText);
     final item = {
       'id': existing?['id'] ??
           DateTime.now().millisecondsSinceEpoch.toString(),
       'title': t,
       'cost': int.tryParse(cost.text.trim()) ?? 0,
-      'note': note.text.trim(),
+      'note': noteText,
       'date': existing?['date'] ?? DateTime.now().toIso8601String(),
+      if (componentId != null) 'component_id': componentId,
     };
     setState(() {
       if (existing == null) {
@@ -185,6 +189,20 @@ class _RepairsScreenState extends State<RepairsScreen> {
       }
     });
     await LocalStore.saveRepairs(_carId, _items);
+    if (componentId != null) {
+      final dates = await LocalStore.loadComponentDates(_carId);
+      dates[componentId] = ServiceComponentMap.todayLabel();
+      await LocalStore.saveComponentDates(_carId, dates);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Сервис: «$componentId» отмечен на ${dates[componentId]}',
+            ),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _moveToTrash(int index) async {
