@@ -29,7 +29,7 @@ import 'app_settings_screen.dart';
 import 'cars_screen.dart';
 import 'economy_fuel_deals_screen.dart';
 import 'nearest_service_stations_screen.dart';
-import 'parking_screen.dart';
+import 'nearest_parking_screen.dart';
 import 'routes_screen.dart';
 import 'tracker_benefits_screen.dart';
 import 'trip_history_screen.dart';
@@ -76,6 +76,7 @@ class _MapScreenState extends State<MapScreen> {
   List<CommunityMapPoint> _communityPoints = const [];
   Set<String> _communityEnabledCategories = {...CommunityMapCategories.allIds};
   List<SavedPlace> _savedPlaces = const [];
+  Timer? _communityReloadDebounce;
   List<LatLng> _routeLine = const [];
   LatLng? _trackStart;
   LatLng? _trackEnd;
@@ -132,6 +133,7 @@ class _MapScreenState extends State<MapScreen> {
   void dispose() {
     _posSub?.cancel();
     _carPoll?.cancel();
+    _communityReloadDebounce?.cancel();
     _ask.dispose();
     super.dispose();
   }
@@ -409,7 +411,9 @@ class _MapScreenState extends State<MapScreen> {
             onParking: () {
               Navigator.pop(ctx);
               Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const ParkingScreen()),
+                MaterialPageRoute(
+                  builder: (_) => const NearestParkingScreen(),
+                ),
               );
             },
             onOpenRoutes: () {
@@ -834,6 +838,15 @@ class _MapScreenState extends State<MapScreen> {
         _communityPoints,
         _communityEnabledCategories,
       );
+
+  /// Как Android `_scheduleCommunityReload`: debounce после жеста карты.
+  void _scheduleCommunityReload() {
+    _communityReloadDebounce?.cancel();
+    _communityReloadDebounce = Timer(const Duration(milliseconds: 600), () {
+      if (!mounted || !_communityOn) return;
+      unawaited(_loadCommunity());
+    });
+  }
 
   Widget _buildCommunityCategoryFilterRail() {
     final allIds = CommunityMapCategories.list.map((e) => e['id']!).toList();
@@ -1748,6 +1761,9 @@ class _MapScreenState extends State<MapScreen> {
               onPositionChanged: (pos, hasGesture) {
                 if (hasGesture && _followMe) {
                   setState(() => _followMe = false);
+                }
+                if (hasGesture && _communityOn) {
+                  _scheduleCommunityReload();
                 }
               },
               onLongPress: (tap, point) {

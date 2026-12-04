@@ -15,6 +15,9 @@ enum NearbyPoiKind {
 
   /// АЗС
   fuel,
+
+  /// Парковка
+  parking,
 }
 
 /// Ближайшая точка интереса (СТО / ТО / АЗС).
@@ -180,6 +183,10 @@ class NearbyPoiService {
         NearbyPoiKind.inspection => (
             const ['техосмотр', 'пункт техосмотра', 'ПТО'],
             'Пункт техосмотра',
+          ),
+        NearbyPoiKind.parking => (
+            const ['парковка', 'parking', 'автостоянка'],
+            'Парковка',
           ),
       };
       list = await _searchNominatimNearby(
@@ -435,6 +442,11 @@ nwr["office"="vehicle_inspection"](around:$radiusM,$lat,$lon);
         return '''
 nwr["amenity"="fuel"](around:$radiusM,$lat,$lon);
 ''';
+      case NearbyPoiKind.parking:
+        return '''
+nwr["amenity"="parking"](around:$radiusM,$lat,$lon);
+nwr["amenity"="parking_entrance"](around:$radiusM,$lat,$lon);
+''';
     }
   }
 
@@ -450,6 +462,8 @@ nwr["amenity"="fuel"](around:$radiusM,$lat,$lon);
         return 'Пункт техосмотра';
       case NearbyPoiKind.fuel:
         return 'АЗС';
+      case NearbyPoiKind.parking:
+        return 'Парковка';
     }
   }
 
