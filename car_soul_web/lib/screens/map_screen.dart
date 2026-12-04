@@ -21,6 +21,7 @@ import '../widgets/map_markers.dart';
 import 'app_settings_screen.dart';
 import 'cars_screen.dart';
 import 'routes_screen.dart';
+import 'tracker_benefits_screen.dart';
 import 'trip_history_screen.dart';
 
 class MapScreen extends StatefulWidget {
@@ -384,6 +385,16 @@ class _MapScreenState extends State<MapScreen> {
             Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const TripHistoryScreen()),
             );
+          },
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.gps_fixed_outlined, color: HubTheme.primary),
+          title: const Text('Возможности с трекером'),
+          subtitle: const Text('Что даёт телематика после подключения'),
+          onTap: () {
+            Navigator.pop(context);
+            TrackerBenefitsScreen.open(context);
           },
         ),
         ListTile(

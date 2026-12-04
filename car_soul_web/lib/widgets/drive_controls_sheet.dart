@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../api_client.dart';
+import '../screens/tracker_benefits_screen.dart';
 import '../services/engine_run_web.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
@@ -471,6 +472,14 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
                 Text(
                   'Команды кнопок пока не включены в админке.',
                   style: TextStyle(color: HubTheme.mutedTextOf(context)),
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(context);
+                    TrackerBenefitsScreen.open(context);
+                  },
+                  child: const Text('Возможности с трекером'),
                 ),
               ],
               if (!menuLoaded) ...[

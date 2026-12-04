@@ -106,6 +106,12 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 - Service «Записаться на СТО» / «Пройти техосмотр» → эти экраны.
 - Онлайн-запись / in-app map pins — LIMIT; GPS — BROWSER_LIMIT.
 
+### Stage 3.9 — Tracker benefits — **DONE (PARTIAL)** ✓
+
+- `TrackerBenefitsScreen` (апселл Free); CTA → AppSettings Подписка.
+- Entry: Settings (Free), Map track panel, Drive sheet (onlyVoice).
+- TariffChangeSheet / voice launcher — LIMIT.
+
 ---
 
 ## Регрессия на каждом коммите

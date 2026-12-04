@@ -39,7 +39,7 @@
 | Achievements / bond | Achievements shell | local | PARTIAL | Sync/backend bond if required |
 | Car memory / Our path | — | local insights | MISSING | Порт экранов |
 | Onboarding / intro / phases | Splash only | — | PARTIAL | Marketing/onboarding flows |
-| Tracker benefits | — | — | MISSING | Информационный экран |
+| Tracker benefits | экран + Settings/Map/Drive | — | **PARTIAL** | 3.9; TariffChangeSheet LIMIT |
 | Parking / toll / fuel deals | Economy cats only | — | MISSING | Отдельные экраны Android |
 | Nearest service/inspection | screens + Service entry | OSM NearbyPoi | **PARTIAL** | 3.8; booking LIMIT |
 | Privacy policy | Есть | — | FULL | — |

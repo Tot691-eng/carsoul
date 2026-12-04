@@ -12,6 +12,7 @@ import '../ui/hub_theme.dart';
 import '../utils/feature_flags.dart';
 import 'forgot_password_screen.dart';
 import 'privacy_policy_screen.dart';
+import 'tracker_benefits_screen.dart';
 import 'user_account_screen.dart';
 
 /// Настройки приложения — структура секций как Android AppSettingsScreen.
@@ -734,6 +735,16 @@ class _SubscriptionCard extends StatelessWidget {
               icon: const Icon(Icons.refresh),
             ),
           ),
+          if (isFree) ...[
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.gps_fixed_outlined),
+              title: const Text('Возможности с трекером'),
+              subtitle: const Text('Что даёт телематика после подключения'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => TrackerBenefitsScreen.open(context),
+            ),
+          ],
           if (!isFree) ...[
             const Divider(height: 1),
             ListTile(
