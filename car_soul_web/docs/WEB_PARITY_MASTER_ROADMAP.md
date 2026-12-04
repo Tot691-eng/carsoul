@@ -118,6 +118,12 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 - Plus menu «Подобрать запчасть».
 - Full ChatIntent/PartsVocab/inline ZZap chat — LIMIT.
 
+### Stage 3.11 — Map telemetry panel — **DONE (PARTIAL)** ✓
+
+- `MapTelemetryPanel` + FAB «Телематика» на карте.
+- location/sensors + VirtualOdometer; poll 20с.
+- Full Android sensor catalog / overlay pin — LIMIT.
+
 ---
 
 ## Регрессия на каждом коммите

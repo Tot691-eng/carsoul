@@ -18,6 +18,7 @@ import '../ui/hub_theme.dart';
 import '../utils/telemetry_link.dart';
 import '../widgets/hub_voice_wave.dart';
 import '../widgets/map_markers.dart';
+import '../widgets/map_telemetry_panel.dart';
 import 'app_settings_screen.dart';
 import 'cars_screen.dart';
 import 'routes_screen.dart';
@@ -472,6 +473,19 @@ class _MapScreenState extends State<MapScreen> {
       ],
     );
     if (_communityOn) unawaited(_loadCommunity());
+  }
+
+  Future<void> _openTelemetryPanel() async {
+    final session = context.read<Session>();
+    final raw = session.selectedCar?['id'];
+    final id = raw is int ? raw : int.tryParse('$raw');
+    if (id == null || id <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Выберите автомобиль для телематики')),
+      );
+      return;
+    }
+    await MapTelemetryPanel.open(context, carId: id);
   }
 
   void _openSos() {
@@ -1026,6 +1040,12 @@ class _MapScreenState extends State<MapScreen> {
                         icon: Icons.timeline_outlined,
                         tooltip: 'Трек',
                         onTap: _openTrackPanel,
+                      ),
+                      const SizedBox(height: 6),
+                      MapSideFab(
+                        icon: Icons.sensors_outlined,
+                        tooltip: 'Телематика',
+                        onTap: () => unawaited(_openTelemetryPanel()),
                       ),
                       const SizedBox(height: 6),
                       MapSideFab(

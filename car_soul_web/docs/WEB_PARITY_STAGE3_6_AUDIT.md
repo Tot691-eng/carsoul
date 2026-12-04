@@ -29,7 +29,8 @@
 | Community map | Map toggle | `/community-map/points` | PARTIAL | Filters / richness vs Android |
 | Map / navigation | flutter_map OSM/Yandex shell | location, track, routes | PARTIAL | Nav layer, follow camera, phone GPS priority rules |
 | Trips history + track | TripHistory + track load | `/telemetry/.../trips|track` | PARTIAL | Quality filters, duplicate trip guards |
-| Telematics Hub strip | LiveTelematicsStrip | location + sensors | PARTIAL→fix | Null→0 bug; freshness 45м; full motion cache later |
+| Telematics Hub strip | LiveTelematicsStrip | location + sensors | PARTIAL→fix | 3.6.1 trust |
+| Map telemetry panel | map_telemetry.part | MapTelemetryPanel | **PARTIAL** | **3.11**; full sensor catalog LIMIT |
 | Tracker commands / engine run | Drive sheet commands | `/telemetry/.../command` | PARTIAL | EngineRunLogic confirmation, SMS fallback |
 | SOS | Drive/map SOS | `/sos` | PARTIAL | Contacts UX, friend notify depth |
 | Virtual odometer / mileage | car.current_mileage only | car + telemetry mileage | PARTIAL | `VirtualOdometerService` не портирован |
