@@ -42,7 +42,7 @@ void main() {
     }
 
     await reveal('Голос');
-    expect(find.textContaining('ограничены браузером'), findsOneWidget);
+    expect(find.textContaining('BROWSER_LIMIT'), findsOneWidget);
     await reveal('Карта');
     await reveal('Чат и телематика');
     expect(find.textContaining('Stage 3.6'), findsOneWidget);

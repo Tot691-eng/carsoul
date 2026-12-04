@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 
+import '../services/web_speech_listen.dart';
 import '../session.dart';
 
 /// Флаги незавершённых / тестовых разделов — как Android FeatureFlags.
@@ -37,4 +38,8 @@ class FeatureFlags {
   static bool showKbmCheck(BuildContext context) {
     return showIncompleteFeaturesWatch(context);
   }
+
+  /// Web Speech STT доступен только если браузер отдал SpeechRecognition.
+  /// Иначе UI должен показывать BROWSER_LIMIT, не fake listening.
+  static bool get webSpeechSttAvailable => WebSpeechListen.isSupported;
 }

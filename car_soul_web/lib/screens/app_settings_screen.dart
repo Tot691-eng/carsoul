@@ -9,6 +9,7 @@ import '../map_tiles.dart';
 import '../session.dart';
 import '../theme_controller.dart';
 import '../ui/hub_theme.dart';
+import '../utils/feature_flags.dart';
 import 'forgot_password_screen.dart';
 import 'privacy_policy_screen.dart';
 import 'user_account_screen.dart';
@@ -407,8 +408,13 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
                       leading: const Icon(Icons.record_voice_over_outlined),
                       title: const Text('Голосовой помощник'),
                       subtitle: Text(
-                        'STT/TTS и Silero на Web пока ограничены браузером. '
-                        'Полные настройки голоса — в Android.',
+                        FeatureFlags.webSpeechSttAvailable
+                            ? 'STT: Web Speech API (Chrome/Edge, HTTPS). '
+                                'Нажмите микрофон на Hub — итог уйдёт в чат. '
+                                'TTS/Silero на Web не перенесены (BROWSER_LIMIT).'
+                            : 'BROWSER_LIMIT: Web Speech API недоступен в этой '
+                                'среде — пишите в чат. TTS/Silero и полные '
+                                'настройки голоса — в Android.',
                         style: TextStyle(
                           color: HubTheme.mutedTextOf(context),
                           fontSize: 13,

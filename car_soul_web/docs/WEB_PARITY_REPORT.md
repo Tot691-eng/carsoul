@@ -1,6 +1,6 @@
 # WEB_PARITY_REPORT — соответствие Web ↔ Android
 
-**Дата обновления:** 2026-12-04 (Europe/Moscow) — **Stage 3.6.8**  
+**Дата обновления:** 2026-12-04 (Europe/Moscow) — **Stage 3.6.9**  
 **Web:** `car_soul_web` **1.0.17+19**  
 **Эталон:** `car_soul_flutter`  
 **Статус:** частичный перенос — **не** полный parity.  
@@ -18,7 +18,7 @@
 | Hub / Chat / Drive / Map / Trips | полный | API | PARTIAL | polish 3.6.8 |
 | AddCar / catalog | полный | полный | FULL | live VERIFY |
 | CarDetails + Family | полный | core+share | PARTIAL | 3.6.5a |
-| App Settings | полный | секции+API | PARTIAL | Voice/Push LIMIT |
+| App Settings | полный | секции+API | PARTIAL | Voice documented |
 | UserAccount | полный | PATCH me | FULL (core) | live VERIFY |
 | Billing | YooKassa | create/sync/tariffs | PARTIAL | live VERIFY |
 | Theme / empty-error | HubTheme | HubTheme + state widgets | PARTIAL | no rebrand |
@@ -28,11 +28,11 @@
 | Economy depth | fuel/park/toll/save | 3.6.6 | PARTIAL | payment stubs |
 | Car Memory / Our Path | полный | local prefs | PARTIAL | no story/GPT |
 | Telematics Hub/Map | полный | trust+motion+odo+inputs | PARTIAL | panel MISSING |
-| Voice | полный | — | BROWSER_LIMIT | → 3.6.9 |
-| Push | полный | LIMIT | BLOCKED | WebPush backend |
+| **Voice STT** | SpeechToText | Web Speech API | **PARTIAL / BROWSER_LIMIT** | Chrome HTTPS; no TTS/Silero |
+| Push | полный | LIMIT | BLOCKED | → 3.6.10 |
 
 ---
 
 ## Stage 3.6 кратко
 
-Сделано: **3.6.1–3.6.8**. Далее: **3.6.9** Voice Web (честный LIMIT) · **3.6.10** Push BLOCKED.
+Сделано: **3.6.1–3.6.9**. Осталось: **3.6.10** Push — **BLOCKED** без Backend WebPush.

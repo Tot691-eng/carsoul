@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../services/web_speech_listen.dart';
 import '../session.dart';
 import '../ui/car_name_hint.dart';
 import '../ui/hub_theme.dart';
@@ -51,11 +52,13 @@ class _HubScreenState extends State<HubScreen> {
   bool _sending = false;
   bool _micActive = false;
   bool _ttsMuted = false;
+  String? _partialVoice;
 
   static const _moodLabel = 'Мне спокойно';
 
   @override
   void dispose() {
+    WebSpeechListen.abort();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -130,21 +133,59 @@ class _HubScreenState extends State<HubScreen> {
     });
   }
 
-  void _toggleMic() {
-    setState(() => _micActive = !_micActive);
+  void _setMicActive(bool active) {
+    if (!mounted) return;
+    setState(() {
+      _micActive = active;
+      if (!active) _partialVoice = null;
+    });
+    if (!active) CarVoiceWave.instance.idle();
+  }
+
+  Future<void> _toggleMic() async {
     if (_micActive) {
-      CarVoiceWave.instance.listening(force: true);
+      WebSpeechListen.stop();
+      _setMicActive(false);
+      return;
+    }
+    if (!WebSpeechListen.isSupported) {
+      CarVoiceWave.instance.idle();
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text(
-            'Микрофон: визуал волны как Android; Web Speech STT — ограничение браузера, пиши текст',
-          ),
-          duration: Duration(seconds: 3),
+          content: Text(WebSpeechListen.limitHint),
+          duration: Duration(seconds: 4),
         ),
       );
-    } else {
-      CarVoiceWave.instance.idle();
+      return;
     }
+
+    _setMicActive(true);
+    CarVoiceWave.instance.listening(force: true);
+    await WebSpeechListen.start(
+      lang: 'ru-RU',
+      onPartial: (t) {
+        if (!mounted || !_micActive) return;
+        setState(() => _partialVoice = t);
+      },
+      onFinal: (t) async {
+        final text = t.trim();
+        _setMicActive(false);
+        WebSpeechListen.stop();
+        if (text.isEmpty) return;
+        await _send(text);
+      },
+      onError: (msg) {
+        _setMicActive(false);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg), duration: const Duration(seconds: 4)),
+        );
+      },
+      onEnd: () {
+        if (_micActive) _setMicActive(false);
+      },
+    );
   }
 
   void _push(Widget page) {
@@ -386,6 +427,7 @@ class _HubScreenState extends State<HubScreen> {
                       controller: _input,
                       sending: _sending,
                       micActive: _micActive,
+                      partialVoice: _partialVoice,
                       ttsMuted: _ttsMuted,
                       chatMode: _chatOpen,
                       onPlus: _openPlus,
@@ -823,6 +865,7 @@ class _Composer extends StatelessWidget {
     required this.controller,
     required this.sending,
     required this.micActive,
+    this.partialVoice,
     required this.ttsMuted,
     required this.chatMode,
     required this.onPlus,
@@ -835,6 +878,7 @@ class _Composer extends StatelessWidget {
   final TextEditingController controller;
   final bool sending;
   final bool micActive;
+  final String? partialVoice;
   final bool ttsMuted;
   final bool chatMode;
   final VoidCallback onPlus;
@@ -880,9 +924,12 @@ class _Composer extends StatelessWidget {
                         textInputAction: TextInputAction.send,
                         onSubmitted: (_) => onSend(),
                         decoration: InputDecoration(
-                          hintText: chatMode
-                              ? '«Заправка 500 ₽» — запиши'
-                              : carNameAccusativeHint(carName),
+                          hintText: (micActive &&
+                                  (partialVoice?.trim().isNotEmpty ?? false))
+                              ? partialVoice!
+                              : chatMode
+                                  ? '«Заправка 500 ₽» — запиши'
+                                  : carNameAccusativeHint(carName),
                           hintStyle: TextStyle(
                             color: HubTheme.secondaryText
                                 .withValues(alpha: 0.55),

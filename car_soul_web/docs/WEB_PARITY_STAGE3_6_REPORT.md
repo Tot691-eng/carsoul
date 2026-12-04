@@ -1,7 +1,7 @@
 # WEB_PARITY_STAGE3_6_REPORT
 
 **Дата:** 2026-12-03 (Europe/Moscow)  
-**Статус:** Audit DONE · **3.6.1–3.6.8 DONE** · далее 3.6.9 Voice LIMIT  
+**Статус:** Audit DONE · **3.6.1–3.6.9 DONE** · далее 3.6.10 Push BLOCKED  
 **Аудит:** `WEB_PARITY_STAGE3_6_AUDIT.md` · Roadmap: `WEB_PARITY_MASTER_ROADMAP.md`
 
 ---
@@ -219,3 +219,24 @@ Route/GPX posts, likes/comments CRUD, favorites sync, 5-й tab «Мои исто
 | `hub_polish_parity_test` | **3/3** |
 | `flutter analyze` / `flutter test` | **No issues** / **92/92** |
 | `flutter build web --release` | **OK** |
+
+---
+
+## Stage 3.6.9 — Voice Web (honest STT / BROWSER_LIMIT)
+
+### Перенесено
+- `WebSpeechListen` (conditional `package:web` SpeechRecognition)
+- Hub mic: listening **только** при активном recognition; final → `_send`
+- Unsupported / mic denied → snackbar **BROWSER_LIMIT**, без fake wave
+- Settings: Chrome/Edge HTTPS vs LIMIT copy
+
+### Не в scope
+VoiceScreenLauncher / intent router, Silero TTS, `/ai/speech`, Push (3.6.10).
+
+### Verify
+| Check | Result |
+|-------|--------|
+| `voice_web_parity_test` | **4/4** |
+| `flutter analyze` / `flutter test` | **No issues** / **96/96** |
+| `flutter build web --release` | **OK** |
+| Live Chrome STT | **Не E2E** |
