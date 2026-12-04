@@ -98,7 +98,10 @@ void main() {
       expect(ServiceComponentMap.guessId('Свечи NGK'), 'spark_plugs');
       final repairs = File('lib/screens/repairs_screen.dart').readAsStringSync();
       expect(repairs, contains('ServiceComponentMap'));
-      expect(repairs, contains('saveComponentDates'));
+      expect(repairs, contains('RepairComponentUpdateService'));
+      final upd =
+          File('lib/services/repair_component_update_service.dart').readAsStringSync();
+      expect(upd, contains('saveComponentDates'));
     });
   });
 

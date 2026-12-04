@@ -7,6 +7,7 @@ import '../api_client.dart';
 import '../local_store.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
+import '../services/repair_component_update_service.dart';
 import '../utils/service_component_map.dart';
 import 'nearest_service_stations_screen.dart';
 
@@ -170,12 +171,19 @@ class _RepairsScreenState extends State<RepairsScreen> {
     final t = title.text.trim();
     if (t.isEmpty) return;
     final noteText = note.text.trim();
-    final componentId = ServiceComponentMap.guessId(t, note: noteText);
+    final matched = RepairComponentUpdateService.matchComponentsFromWorkNames([
+      t,
+      if (noteText.isNotEmpty) noteText,
+    ]);
+    final componentId = matched.isEmpty
+        ? ServiceComponentMap.guessId(t, note: noteText)
+        : matched.first;
+    final costRub = int.tryParse(cost.text.trim()) ?? 0;
     final item = {
       'id': existing?['id'] ??
           DateTime.now().millisecondsSinceEpoch.toString(),
       'title': t,
-      'cost': int.tryParse(cost.text.trim()) ?? 0,
+      'cost': costRub,
       'note': noteText,
       'date': existing?['date'] ?? DateTime.now().toIso8601String(),
       if (componentId != null) 'component_id': componentId,
@@ -189,18 +197,68 @@ class _RepairsScreenState extends State<RepairsScreen> {
       }
     });
     await LocalStore.saveRepairs(_carId, _items);
-    if (componentId != null) {
-      final dates = await LocalStore.loadComponentDates(_carId);
-      dates[componentId] = ServiceComponentMap.todayLabel();
-      await LocalStore.saveComponentDates(_carId, dates);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+
+    // Stage 3.51: repair cost → maintenance expense ledger.
+    if (costRub > 0 && existing == null) {
+      final expenses = await LocalStore.loadExpenses(_carId);
+      expenses.insert(0, {
+        'id': 'rep_${item['id']}',
+        'category': 'обслуживание',
+        'amount': costRub,
+        'note': t,
+        'date': item['date'],
+        'repair_id': item['id'],
+      });
+      await LocalStore.saveExpenses(_carId, expenses);
+    }
+
+    // Stage 3.53: multi-component update with newer-date guard.
+    final repairDate = DateTime.tryParse('${item['date']}') ?? DateTime.now();
+    final ids = matched.isEmpty && componentId != null
+        ? {componentId}
+        : matched;
+    if (ids.isNotEmpty) {
+      final eligible = await RepairComponentUpdateService.listEligibleUpdates(
+        carId: _carId,
+        repairDate: repairDate,
+        matchedIds: ids,
+      );
+      if (eligible.isNotEmpty && mounted) {
+        final apply = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Обновить сервис?'),
             content: Text(
-              'Сервис: «$componentId» отмечен на ${dates[componentId]}',
+              'Отметить замену:\n${eligible.map((e) => '• ${e.title}').join('\n')}',
             ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Нет'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Да'),
+              ),
+            ],
           ),
         );
+        if (apply == true) {
+          await RepairComponentUpdateService.applyRepairToComponents(
+            carId: _carId,
+            repairDate: repairDate,
+            componentIds: eligible.map((e) => e.id),
+          );
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Сервис обновлён: ${eligible.map((e) => e.title).join(', ')}',
+                ),
+              ),
+            );
+          }
+        }
       }
     }
   }
