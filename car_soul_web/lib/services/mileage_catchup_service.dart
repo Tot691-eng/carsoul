@@ -1,6 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api_client.dart';
+import 'economy_mileage_cache.dart';
 import 'virtual_odometer_service.dart';
 
 /// Slim catchup одометра по `/telemetry/{id}/track` (паритет Android MileageSync).
@@ -42,6 +43,12 @@ class MileageCatchupService {
         fallbackBaseMileage: fallbackBaseMileage,
       );
     }
+    if (await EconomyMileageCache.shouldSkipCatchup(carId)) {
+      return VirtualOdometerService.getEffectiveMileage(
+        carId: carId,
+        fallbackBaseMileage: fallbackBaseMileage,
+      );
+    }
     _running = true;
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -73,6 +80,7 @@ class MileageCatchupService {
         );
       }
       await prefs.setString(_lastSyncKey(carId), now.toIso8601String());
+      await EconomyMileageCache.markCatchupDone(carId);
       return VirtualOdometerService.getEffectiveMileage(
         carId: carId,
         fallbackBaseMileage: fallbackBaseMileage,

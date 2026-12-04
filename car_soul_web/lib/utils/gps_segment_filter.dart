@@ -143,4 +143,31 @@ class GpsSegmentFilter {
   }
 
   static double _rad(double d) => d * math.pi / 180.0;
+
+  /// Перед сохранением маршрута / отрисовкой: убрать мусор GPS, оставить плотный трек.
+  static List<({double lat, double lon})> filterRouteTrack(
+    List<({double lat, double lon})> raw, {
+    double minStepM = 8,
+  }) {
+    if (raw.length < 2) return raw;
+    final out = <({double lat, double lon})>[];
+    for (final p in raw) {
+      if (!isTrustworthyCoord(p.lat, p.lon)) continue;
+      if (out.isEmpty) {
+        out.add(p);
+        continue;
+      }
+      final last = out.last;
+      final dKm = haversineKm(last.lat, last.lon, p.lat, p.lon);
+      if (dKm * 1000 < minStepM) continue;
+      if (!isTrustworthySegmentKm(
+        distanceKm: dKm,
+        dtSeconds: null,
+      )) {
+        continue;
+      }
+      out.add(p);
+    }
+    return out.length >= 2 ? out : raw;
+  }
 }

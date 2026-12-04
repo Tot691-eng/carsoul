@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
@@ -8,6 +9,7 @@ import '../services/garage_route_compose_flow.dart';
 import '../services/tracker_trip_library_sync.dart';
 import '../services/trip_history_dedupe.dart';
 import '../services/trip_map_thumb_cache.dart';
+import '../services/gpx_service.dart';
 import '../services/trip_track_quality.dart';
 import '../session.dart';
 import '../ui/hub_state_widgets.dart';
@@ -52,7 +54,10 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
     }
     try {
       final raw = await session.api.telemetryTrips(id, days: 45);
-      final deduped = TripHistoryDedupe.dedupe(raw);
+      final hidden = await TripHistoryDedupe.loadHiddenTripIds(id);
+      final deduped = TripHistoryDedupe.dedupe(
+        TripHistoryDedupe.applyHidden(raw, hidden: hidden),
+      );
       // Stage 3.44: purge junk + sync good trips into routes library.
       try {
         await TrackerTripLibrarySync.sync(api: session.api, carId: id);
@@ -100,6 +105,7 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
         }
         parsed.add(
           _TripItem(
+            tripId: TripHistoryDedupe.tripIdOf(m),
             when: when,
             meta: metaParts.join(' • '),
             startedAt: started,
@@ -264,6 +270,30 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  Future<void> _copyGpx(_TripItem trip) async {
+    if (trip.track.length < 2) {
+      _toast('Мало точек для GPX');
+      return;
+    }
+    final xml = GpxService.buildXml(
+      title: 'Поездка ${trip.when}',
+      points: trip.track,
+    );
+    await Clipboard.setData(ClipboardData(text: xml));
+    _toast('GPX скопирован в буфер');
+  }
+
+  Future<void> _hideTrip(_TripItem trip) async {
+    final carId = context.read<Session>().selectedCarId;
+    if (carId == null) return;
+    await TripHistoryDedupe.hideTripId(carId, trip.tripId);
+    if (!mounted) return;
+    setState(() {
+      _items = _items.where((t) => t.tripId != trip.tripId).toList();
+    });
+    _toast('Поездка скрыта из списка');
+  }
+
   @override
   Widget build(BuildContext context) {
     final text = HubTheme.textOf(context);
@@ -340,6 +370,20 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
                   const SizedBox(height: 10),
                   Row(
                     children: [
+                      IconButton(
+                        tooltip: 'GPX в буфер',
+                        onPressed: opening ? null : () => _copyGpx(trip),
+                        icon: const Icon(Icons.copy_all_outlined, size: 20),
+                      ),
+                      IconButton(
+                        tooltip: 'Скрыть дубль',
+                        onPressed: opening ? null : () => _hideTrip(trip),
+                        icon: Icon(
+                          Icons.visibility_off_outlined,
+                          size: 20,
+                          color: HubTheme.mutedTextOf(context),
+                        ),
+                      ),
                       Expanded(
                         child: OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
@@ -411,6 +455,7 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
 
 class _TripItem {
   const _TripItem({
+    required this.tripId,
     required this.when,
     required this.meta,
     required this.thumbKey,
@@ -418,6 +463,7 @@ class _TripItem {
     this.endedAt,
     this.track = const [],
   });
+  final String tripId;
   final String when;
   final String meta;
   final String thumbKey;

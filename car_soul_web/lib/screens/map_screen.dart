@@ -20,6 +20,7 @@ import '../ui/car_name_hint.dart';
 import '../ui/hub_state_widgets.dart';
 import '../ui/hub_theme.dart';
 import '../utils/community_map_prefs.dart';
+import '../utils/gps_segment_filter.dart';
 import '../utils/saved_places_storage.dart';
 import '../utils/saved_routes_utils.dart';
 import '../utils/telemetry_link.dart';
@@ -27,6 +28,7 @@ import '../widgets/hub_voice_wave.dart';
 import '../widgets/map_markers.dart';
 import '../widgets/map_places_actions_panel.dart';
 import '../widgets/map_telemetry_panel.dart';
+import '../widgets/map_weather_chip.dart';
 import '../widgets/sos_help_sheet.dart';
 import 'app_settings_screen.dart';
 import 'cars_screen.dart';
@@ -94,6 +96,10 @@ class _MapScreenState extends State<MapScreen> {
   String _cardText =
       'Нажми точку на карте или спроси Птичку. Долгое нажатие — метка.';
 
+  /// `car` | `foot` — передаётся в `POST /routing/route` (`profile`).
+  static const _routingProfileKey = 'map_routing_profile_v1';
+  String _routingProfile = 'car';
+
   @override
   void initState() {
     super.initState();
@@ -109,6 +115,11 @@ class _MapScreenState extends State<MapScreen> {
           : 'Трек поездки · ${seed.length} точек';
     }
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final routePrefs = await SharedPreferences.getInstance();
+      final prof = routePrefs.getString(_routingProfileKey);
+      if (prof == 'foot' && mounted) {
+        setState(() => _routingProfile = 'foot');
+      }
       _provider = await LocalStore.loadMapProvider();
       final email = _userEmail();
       final prefs = await CommunityMapPrefs.load(email);
@@ -192,9 +203,73 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
+  Future<void> _toggleRoutingProfile() async {
+    final next = _routingProfile == 'car' ? 'foot' : 'car';
+    setState(() => _routingProfile = next);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_routingProfileKey, next);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          next == 'foot'
+              ? 'Маршрут пешком (profile=foot). Если сервер вернёт ошибку — LIMIT: только car.'
+              : 'Маршрут на машине (profile=car).',
+        ),
+      ),
+    );
+  }
+
+  List<({double lat, double lon})> _sanitizeTrack(
+    List<({double lat, double lon})> track,
+  ) =>
+      GpsSegmentFilter.filterRouteTrack(track);
+
+  Future<Map<String, dynamic>> _fetchRoute({
+    required double fromLat,
+    required double fromLon,
+    required double toLat,
+    required double toLon,
+  }) async {
+    final api = context.read<Session>().api;
+    try {
+      return await api.route(
+        fromLat: fromLat,
+        fromLon: fromLon,
+        toLat: toLat,
+        toLon: toLon,
+        profile: _routingProfile,
+      );
+    } catch (e) {
+      if (_routingProfile == 'foot') {
+        setState(() => _routingProfile = 'car');
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_routingProfileKey, 'car');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Пеший профиль недоступен на сервере — переключено на автомобиль (LIMIT).',
+              ),
+            ),
+          );
+        }
+        return api.route(
+          fromLat: fromLat,
+          fromLon: fromLon,
+          toLat: toLat,
+          toLon: toLon,
+          profile: 'car',
+        );
+      }
+      rethrow;
+    }
+  }
+
   Future<void> _stopRecordingAndSave() async {
     if (!PhoneRouteRecorderWeb.isActive) return;
-    final track = await PhoneRouteRecorderWeb.stop();
+    var track = await PhoneRouteRecorderWeb.stop();
+    track = _sanitizeTrack(track);
     if (!mounted) return;
     if (track.length < 2) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -271,9 +346,9 @@ class _MapScreenState extends State<MapScreen> {
     if (ok != true || !mounted) return;
     final session = context.read<Session>();
     final carId = session.selectedCar?['id'];
-    final track = [
+    final track = _sanitizeTrack([
       for (final p in _routeLine) (lat: p.latitude, lon: p.longitude),
-    ];
+    ]);
     final item = SavedRoutesUtils.buildLibraryItem(
       title: titleCtrl.text.trim(),
       track: track,
@@ -618,7 +693,6 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _routeToSavedPlace(SavedPlace place) async {
-    final session = context.read<Session>();
     final origin = _me ?? _car ?? _center;
     final dest = LatLng(place.latitude, place.longitude);
     final label = _normalizePlaceName(place.name);
@@ -627,7 +701,7 @@ class _MapScreenState extends State<MapScreen> {
       _cardText = 'Строю маршрут: $label…';
     });
     try {
-      final route = await session.api.route(
+      final route = await _fetchRoute(
         fromLat: origin.latitude,
         fromLon: origin.longitude,
         toLat: place.latitude,
@@ -1632,7 +1706,7 @@ class _MapScreenState extends State<MapScreen> {
         if (lat != null && lon != null) {
           final dest = LatLng(lat, lon);
           try {
-            final route = await session.api.route(
+            final route = await _fetchRoute(
               fromLat: origin.latitude,
               fromLon: origin.longitude,
               toLat: lat,
@@ -1890,12 +1964,33 @@ class _MapScreenState extends State<MapScreen> {
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
         actions: [
+          Builder(
+            builder: (ctx) {
+              final id = ctx.watch<Session>().selectedCarId;
+              if (id == null) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: MapWeatherChip(carId: id),
+              );
+            },
+          ),
           if (PhoneRouteRecorderWeb.isActive)
             IconButton(
               tooltip: 'Остановить запись',
               icon: const Icon(Icons.stop_circle_outlined, color: Colors.redAccent),
               onPressed: () => unawaited(_stopRecordingAndSave()),
             ),
+          IconButton(
+            tooltip: _routingProfile == 'foot'
+                ? 'Режим: пешком'
+                : 'Режим: на машине',
+            icon: Icon(
+              _routingProfile == 'foot'
+                  ? Icons.directions_walk_outlined
+                  : Icons.directions_car_outlined,
+            ),
+            onPressed: _toggleRoutingProfile,
+          ),
           if (_routeLine.length >= 2)
             IconButton(
               tooltip: 'Сохранить маршрут',

@@ -42,4 +42,12 @@ class FeatureFlags {
   /// Web Speech STT доступен только если браузер отдал SpeechRecognition.
   /// Иначе UI должен показывать BROWSER_LIMIT, не fake listening.
   static bool get webSpeechSttAvailable => WebSpeechListen.isSupported;
+
+  /// Погода на карте (Open-Meteo) — выключено по умолчанию (3.82).
+  static bool showMapWeather = false;
+
+  static bool mapWeatherEnabledFor(BuildContext context) {
+    if (!showMapWeather) return false;
+    return showIncompleteFeatures(context);
+  }
 }

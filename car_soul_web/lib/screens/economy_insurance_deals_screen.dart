@@ -9,6 +9,7 @@ import '../services/osago_calculation_job_service.dart';
 import '../services/polis_online_service.dart';
 import '../ui/hub_theme.dart';
 import '../utils/feature_flags.dart';
+import '../widgets/insurance_prefs_section.dart';
 import 'kasko_request_screen.dart';
 import 'osago_calculator_screen.dart';
 import 'osago_offers_screen.dart';
@@ -165,6 +166,8 @@ class _EconomyInsuranceDealsScreenState
                       height: 1.4,
                     ),
                   ),
+                  const SizedBox(height: 16),
+                  const InsurancePrefsSection(compact: true),
                   if (!_cfg.isActive) ...[
                     const SizedBox(height: 12),
                     _InactiveBanner(message: _cfg.message),

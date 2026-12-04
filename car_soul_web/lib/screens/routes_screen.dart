@@ -151,6 +151,72 @@ class _RoutesScreenState extends State<RoutesScreen> {
     );
   }
 
+  Future<void> _editRoute(int index, Map<String, dynamic> r) async {
+    final title = TextEditingController(text: '${r['title'] ?? ''}');
+    final notes = TextEditingController(text: '${r['notes'] ?? ''}'.toString());
+    var difficulty = RouteDifficulty.fromString(r['difficulty']?.toString());
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Редактировать маршрут'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: title,
+                decoration: const InputDecoration(labelText: 'Название'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: notes,
+                minLines: 2,
+                maxLines: 4,
+                decoration: const InputDecoration(labelText: 'Заметки'),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<RouteDifficulty>(
+                initialValue: difficulty,
+                decoration: const InputDecoration(labelText: 'Сложность'),
+                items: [
+                  for (final d in RouteDifficulty.values)
+                    DropdownMenuItem(value: d, child: Text(d.label)),
+                ],
+                onChanged: (v) {
+                  if (v == null) return;
+                  setLocal(() => difficulty = v);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Сохранить'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final t = title.text.trim();
+    if (t.isEmpty) return;
+    setState(() {
+      _items[index] = {
+        ...r,
+        'title': t,
+        'notes': notes.text.trim(),
+        'difficulty': difficulty.apiName,
+        'meta': difficulty.label,
+      };
+    });
+    await LocalStore.saveRoutes(_carId, _items);
+  }
+
   Future<void> _exportGpx(Map<String, dynamic> r) async {
     final track = SavedRoutesUtils.parseTrack(r['track']);
     if (track.length < 2) {
@@ -268,6 +334,14 @@ class _RoutesScreenState extends State<RoutesScreen> {
                                   ),
                                 ),
                               ],
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Редактировать',
+                            onPressed: () => _editRoute(i, r),
+                            icon: Icon(
+                              Icons.edit_outlined,
+                              color: HubTheme.mutedTextOf(context),
                             ),
                           ),
                           TextButton(

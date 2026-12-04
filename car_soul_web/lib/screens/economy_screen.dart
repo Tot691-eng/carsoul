@@ -3,17 +3,17 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../local_store.dart';
+import '../services/economy_mileage_cache.dart';
 import '../services/mileage_catchup_service.dart';
 import '../services/virtual_odometer_service.dart';
 import '../session.dart';
 import '../ui/hub_state_widgets.dart';
 import '../ui/hub_theme.dart';
-import '../widgets/car_documents_sheet.dart';
-import 'economy_save_sheet.dart';
+import '../widgets/economy_actions_panel.dart';
+import '../widgets/economy_daily_chart.dart';
 import 'fuel_detail_screen.dart';
 import 'maintenance_expenses_screen.dart';
 import 'parking_screen.dart';
-import 'scan_screen.dart';
 import 'toll_roads_screen.dart';
 
 class EconomyScreen extends StatefulWidget {
@@ -95,6 +95,7 @@ class _EconomyScreenState extends State<EconomyScreen> {
       _rubPerKm = rpk;
       _loading = false;
     });
+    await _persistMileageChartCache();
   }
 
   int get _total => _items.fold<int>(
@@ -113,6 +114,41 @@ class _EconomyScreenState extends State<EconomyScreen> {
   int _sumCat(String id) => _items
       .where((e) => e['category'] == id)
       .fold<int>(0, (s, e) => s + ((e['amount'] as num?)?.toInt() ?? 0));
+
+  DateTime _periodStart() {
+    final now = DateTime.now();
+    switch (_period) {
+      case 'неделя':
+        return now.subtract(const Duration(days: 7));
+      case 'месяц':
+        return DateTime(now.year, now.month, 1);
+      default:
+        return DateTime(now.year, 1, 1);
+    }
+  }
+
+  List<(DateTime, int)> get _dailyExpenseSeries {
+    final start = _periodStart();
+    final byDay = <DateTime, int>{};
+    for (final e in _items) {
+      final dt = DateTime.tryParse('${e['date'] ?? ''}');
+      if (dt == null) continue;
+      if (dt.isBefore(start)) continue;
+      final key = DateTime(dt.year, dt.month, dt.day);
+      byDay[key] =
+          (byDay[key] ?? 0) + ((e['amount'] as num?)?.toInt() ?? 0);
+    }
+    final keys = byDay.keys.toList()..sort();
+    return [for (final k in keys) (k, byDay[k]!)];
+  }
+
+  Future<void> _persistMileageChartCache() async {
+    final carId = context.read<Session>().selectedCarId;
+    final series = _dailyExpenseSeries;
+    if (carId != null && series.isNotEmpty) {
+      await EconomyMileageCache.save(carId: carId, dailySeries: series);
+    }
+  }
 
   Future<void> _addExpense(String category) async {
     final amountCtrl = TextEditingController();
@@ -257,6 +293,28 @@ class _EconomyScreenState extends State<EconomyScreen> {
                       ),
                     ),
                     const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border:
+                            Border.all(color: HubTheme.hairlineOf(context)),
+                        boxShadow: HubTheme.softShadow,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'По дням',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          const SizedBox(height: 10),
+                          EconomyDailyChart(series: _dailyExpenseSeries),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
                     GridView.count(
                       crossAxisCount: 2,
                       shrinkWrap: true,
@@ -385,40 +443,13 @@ class _EconomyScreenState extends State<EconomyScreen> {
                         ),
                   ],
                 ),
-                Positioned(
+                const Positioned(
                   left: 0,
                   right: 0,
                   bottom: 12,
                   child: SafeArea(
                     top: false,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        _roundAction(
-                          icon: Icons.document_scanner_outlined,
-                          label: 'Скан\nчека',
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => const ScanScreen(),
-                              ),
-                            );
-                          },
-                        ),
-                        const SizedBox(width: 14),
-                        _roundAction(
-                          icon: Icons.folder_outlined,
-                          label: 'Всё под\nрукой',
-                          onTap: () => showCarDocumentsSheet(context),
-                        ),
-                        const SizedBox(width: 14),
-                        _roundAction(
-                          icon: Icons.savings_outlined,
-                          label: 'Давай\nэкономить',
-                          onTap: () => showEconomySaveSheet(context),
-                        ),
-                      ],
-                    ),
+                    child: EconomyActionsBar(),
                   ),
                 ),
               ],
@@ -427,44 +458,4 @@ class _EconomyScreenState extends State<EconomyScreen> {
     );
   }
 
-  Widget _roundAction({
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: Colors.white,
-      shape: const CircleBorder(),
-      elevation: 2,
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
-        child: Container(
-          width: 74,
-          height: 74,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(color: HubTheme.primary, width: 1.5),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, color: HubTheme.primary, size: 20),
-              Text(
-                label,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 9.5,
-                  height: 1.05,
-                  fontWeight: FontWeight.w700,
-                  color: HubTheme.primary,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
