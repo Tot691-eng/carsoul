@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../local_store.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
+import 'nearest_service_stations_screen.dart';
 
 class RepairsScreen extends StatefulWidget {
   const RepairsScreen({super.key, this.embedInParent = false});
@@ -127,6 +129,38 @@ class _RepairsScreenState extends State<RepairsScreen> {
     await LocalStore.saveRepairsTrash(_carId, _trash);
   }
 
+  String _orderText(Map<String, dynamic> e) {
+    final when = DateTime.tryParse('${e['date']}');
+    final dateLabel = when == null
+        ? ''
+        : '${when.day.toString().padLeft(2, '0')}.'
+            '${when.month.toString().padLeft(2, '0')}.${when.year}';
+    final cost = (e['cost'] as num?)?.toInt() ?? 0;
+    final note = (e['note']?.toString() ?? '').trim();
+    return [
+      'Заказ-наряд Car Soul',
+      if (dateLabel.isNotEmpty) 'Дата: $dateLabel',
+      'Работы: ${e['title']}',
+      if (cost > 0) 'Сумма: $cost ₽',
+      if (note.isNotEmpty) 'Комментарий: $note',
+    ].join('\n');
+  }
+
+  Future<void> _shareOrder(Map<String, dynamic> e) async {
+    final text = _orderText(e);
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Заказ-наряд скопирован')),
+    );
+  }
+
+  void _openNearestSto() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const NearestServiceStationsScreen()),
+    );
+  }
+
   Widget _repairTile(Map<String, dynamic> e, {required bool inTrash, required int index}) {
     final when = DateTime.tryParse('${e['date']}');
     final dateLabel = when == null
@@ -185,7 +219,15 @@ class _RepairsScreenState extends State<RepairsScreen> {
               onPressed: () => _restore(index),
               icon: const Icon(Icons.restore, color: HubTheme.primary),
             )
-          else
+          else ...[
+            IconButton(
+              tooltip: 'Копировать заказ-наряд',
+              onPressed: () => _shareOrder(e),
+              icon: Icon(
+                Icons.copy_outlined,
+                color: HubTheme.mutedTextOf(context),
+              ),
+            ),
             IconButton(
               tooltip: 'В корзину',
               onPressed: () => _moveToTrash(index),
@@ -194,6 +236,7 @@ class _RepairsScreenState extends State<RepairsScreen> {
                 color: HubTheme.mutedTextOf(context),
               ),
             ),
+          ],
         ],
       ),
     );
@@ -274,6 +317,11 @@ class _RepairsScreenState extends State<RepairsScreen> {
         surfaceTintColor: Colors.transparent,
         title: const Text('История ремонтов'),
         actions: [
+          IconButton(
+            tooltip: 'Ближайшие СТО',
+            onPressed: _openNearestSto,
+            icon: const Icon(Icons.car_repair_outlined),
+          ),
           IconButton(onPressed: () => _edit(), icon: const Icon(Icons.add)),
         ],
       ),
