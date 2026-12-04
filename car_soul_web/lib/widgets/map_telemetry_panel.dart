@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../api_client.dart';
 import '../services/car_telemetry_motion.dart';
+import '../services/telemetry_poll_gate.dart';
 import '../services/mileage_catchup_service.dart';
 import '../services/virtual_odometer_service.dart';
 import '../session.dart';
@@ -57,6 +58,13 @@ class _MapTelemetryPanelState extends State<MapTelemetryPanel> {
 
   Future<void> _refresh() async {
     if (!mounted) return;
+    final scope = 'map_panel_${widget.carId}';
+    if (!TelemetryPollGate.shouldFetch(
+      scope,
+      interval: const Duration(seconds: 20),
+    )) {
+      return;
+    }
     setState(() {
       _loading = _rows.isEmpty;
       _error = null;
@@ -89,6 +97,7 @@ class _MapTelemetryPanelState extends State<MapTelemetryPanel> {
           );
 
       final rows = _buildRows(merged, effectiveMileage: effective);
+      TelemetryPollGate.markFetched(scope);
       if (!mounted) return;
       setState(() {
         _rows = rows;
@@ -172,7 +181,7 @@ class _MapTelemetryPanelState extends State<MapTelemetryPanel> {
     if (list is List) {
       var added = 0;
       for (final s in list) {
-        if (added >= 8) break;
+        if (added >= 20) break;
         if (s is! Map) continue;
         final title = (s['title'] ?? s['name'] ?? s['sensor_type'] ?? s['type'])
             .toString()

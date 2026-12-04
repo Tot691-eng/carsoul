@@ -117,6 +117,7 @@ class RepairComponentUpdateService {
     required Object? carId,
     required DateTime repairDate,
     required Iterable<String> componentIds,
+    int? repairMileage,
   }) async {
     final dates = await LocalStore.loadComponentDates(carId);
     final label =
@@ -127,5 +128,12 @@ class RepairComponentUpdateService {
       dates[id] = label;
     }
     await LocalStore.saveComponentDates(carId, dates);
+    if (repairMileage != null && repairMileage > 0) {
+      final miles = await LocalStore.loadComponentMileages(carId);
+      for (final id in componentIds) {
+        miles[id] = repairMileage;
+      }
+      await LocalStore.saveComponentMileages(carId, miles);
+    }
   }
 }

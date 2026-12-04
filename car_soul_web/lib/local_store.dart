@@ -154,6 +154,36 @@ class LocalStore {
     await (await _p).setString(_carKey('comp_dates', carId), jsonEncode(map));
   }
 
+  // —— Пробег на момент замены компонента (Stage 3.58) ——
+  static Future<Map<String, int>> loadComponentMileages(Object? carId) async {
+    final raw = (await _p).getString(_carKey('comp_mileage', carId));
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final m = jsonDecode(raw);
+      if (m is! Map) return {};
+      final out = <String, int>{};
+      for (final e in m.entries) {
+        final v = e.value;
+        final n = v is int
+            ? v
+            : v is num
+                ? v.round()
+                : int.tryParse('$v');
+        if (n != null) out['${e.key}'] = n;
+      }
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> saveComponentMileages(
+    Object? carId,
+    Map<String, int> map,
+  ) async {
+    await (await _p).setString(_carKey('comp_mileage', carId), jsonEncode(map));
+  }
+
   // —— Документы «Всё под рукой» (как car_documents_v1_* на Android) ——
   static Future<Map<String, Map<String, dynamic>>> loadDocuments(
     Object? carId,

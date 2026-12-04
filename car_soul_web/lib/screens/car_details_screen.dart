@@ -6,6 +6,7 @@ import '../local_store.dart';
 import '../services/virtual_odometer_service.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
+import '../widgets/vin_entry_sheet.dart';
 import '../widgets/vehicle_catalog_picker.dart';
 import 'family_access_screen.dart';
 
@@ -31,6 +32,7 @@ class _CarDetailsScreenState extends State<CarDetailsScreen> {
 
   bool _saving = false;
   bool _uploadingPhoto = false;
+  bool _manualMileageLocked = false;
   String _personality = 'careful';
   String _gender = 'unknown';
   String? _avatarUrl;
@@ -77,8 +79,10 @@ class _CarDetailsScreenState extends State<CarDetailsScreen> {
 
   Future<void> _loadLocals() async {
     final locals = await LocalStore.loadCarProfileLocals(_carId);
+    final locked = await VirtualOdometerService.isManualMileageLocked(_carId);
     if (!mounted) return;
     setState(() {
+      _manualMileageLocked = locked;
       if (locals['brand'] != null) _brand.text = locals['brand']!;
       if (locals['model'] != null) _model.text = locals['model']!;
       if (locals['generation'] != null) {
@@ -333,6 +337,8 @@ class _CarDetailsScreenState extends State<CarDetailsScreen> {
           baseMileage: mileage,
           fromUserSave: true,
         );
+        _manualMileageLocked =
+            await VirtualOdometerService.isManualMileageLocked(_carId);
       }
 
       await session.upsertAndSelectCar(Map<String, dynamic>.from(updated));
@@ -511,10 +517,57 @@ class _CarDetailsScreenState extends State<CarDetailsScreen> {
               _mileage,
               keyboardType: TextInputType.number,
             ),
-            _field(
-              'VIN',
-              _vin,
-              caps: TextCapitalization.characters,
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Row(
+                children: [
+                  Icon(
+                    _manualMileageLocked ? Icons.lock_outline : Icons.lock_open,
+                    size: 20,
+                    color: HubTheme.mutedTextOf(context),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _manualMileageLocked
+                          ? 'Пробег зафиксирован вручную — трекер его не перезапишет.'
+                          : 'Пробег можно синхронизировать с трекером после сохранения.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: HubTheme.mutedTextOf(context),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: TextFormField(
+                controller: _vin,
+                textCapitalization: TextCapitalization.characters,
+                maxLength: 17,
+                decoration: InputDecoration(
+                  labelText: 'VIN',
+                  counterText: '',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    tooltip: 'Ввести или распознать VIN',
+                    icon: const Icon(Icons.qr_code_scanner_outlined),
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            final vin = await showVinEntrySheet(
+                              context,
+                              carId: _carId,
+                            );
+                            if (vin != null && mounted) {
+                              setState(() => _vin.text = vin);
+                            }
+                          },
+                  ),
+                ),
+              ),
             ),
             const SizedBox(height: 8),
             ListTile(

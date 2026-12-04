@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../local_store.dart';
+import '../services/repair_component_update_service.dart';
 import '../services/service_due_notices.dart';
 import '../services/service_wear_calculator.dart';
 import '../services/virtual_odometer_service.dart';
@@ -58,6 +59,7 @@ class _ServiceScreenState extends State<ServiceScreen> {
 
   Set<String> _hidden = {};
   Map<String, String> _dates = {};
+  Map<String, int> _compMileages = {};
   Map<String, double?> _wear = {};
   int? _mileageKm;
   String? _dueBanner;
@@ -77,6 +79,7 @@ class _ServiceScreenState extends State<ServiceScreen> {
     final carId = session.selectedCarId;
     final hidden = await LocalStore.loadHiddenRecs(id);
     final dates = await LocalStore.loadComponentDates(id);
+    final compMileages = await LocalStore.loadComponentMileages(id);
     int? km;
     String? dueBanner;
     final wear = <String, double?>{};
@@ -97,6 +100,7 @@ class _ServiceScreenState extends State<ServiceScreen> {
           componentId: c.id,
           currentMileage: km,
           lastDates: dates,
+          lastMileageAtReplace: compMileages[c.id],
           baselineInstallKm: fallback > 0 ? fallback : null,
           oilIntervalKm: oilInterval,
         );
@@ -105,6 +109,7 @@ class _ServiceScreenState extends State<ServiceScreen> {
         carId: carId,
         mileage: km,
         lastDates: dates,
+        lastMileageById: compMileages,
         baselineInstallKm: fallback > 0 ? fallback : null,
         oilIntervalKm: oilInterval,
       );
@@ -115,6 +120,7 @@ class _ServiceScreenState extends State<ServiceScreen> {
     setState(() {
       _hidden = hidden;
       _dates = dates;
+      _compMileages = compMileages;
       _wear = wear;
       _mileageKm = km;
       _dueBanner = dueBanner;
@@ -137,13 +143,75 @@ class _ServiceScreenState extends State<ServiceScreen> {
 
   Future<void> _setReplaced(_Comp c) async {
     final carId = context.read<Session>().selectedCar?['id'];
+    final mileageCtrl = TextEditingController(
+      text: _mileageKm == null ? '' : '${_mileageKm!}',
+    );
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Замена: ${c.title}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Пробег на момент замены (км):'),
+            const SizedBox(height: 8),
+            TextField(
+              controller: mileageCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                hintText: 'Текущий пробег',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+    final parsedKm = int.tryParse(mileageCtrl.text.trim());
+    mileageCtrl.dispose();
+    if (ok != true || !mounted) return;
     final now = DateTime.now();
     final label =
         '${now.day.toString().padLeft(2, '0')}.${now.month.toString().padLeft(2, '0')}.${now.year}';
-    setState(() => _dates[c.id] = label);
+    final km = parsedKm ?? _mileageKm;
+    setState(() {
+      _dates[c.id] = label;
+      if (km != null && km >= 0) _compMileages[c.id] = km;
+    });
     await LocalStore.saveComponentDates(carId, _dates);
-    // Stage 3.41: пересчитать wear после фиксации даты замены.
+    if (km != null && km >= 0) {
+      await LocalStore.saveComponentMileages(carId, _compMileages);
+    }
+    await RepairComponentUpdateService.applyRepairToComponents(
+      carId: carId,
+      repairDate: now,
+      componentIds: [c.id],
+      repairMileage: km,
+    );
     await _load();
+  }
+
+  void _openPartsForComponent(_Comp c) {
+    final car = context.read<Session>().selectedCar;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PartsSearchScreen(
+          car: car == null ? null : Map<String, dynamic>.from(car),
+          initialQuery: c.title,
+        ),
+      ),
+    );
   }
 
   Future<void> _openServiceMenu() async {
@@ -447,7 +515,12 @@ class _ServiceScreenState extends State<ServiceScreen> {
                                   Text(
                                     _dates[_comps[i].id] == null
                                         ? _comps[i].interval
-                                        : 'Последняя замена: ${_dates[_comps[i].id]}',
+                                        : [
+                                            'Последняя замена: ${_dates[_comps[i].id]}',
+                                            if (_compMileages[_comps[i].id] !=
+                                                null)
+                                              'на ${_compMileages[_comps[i].id]} км',
+                                          ].join(' · '),
                                   ),
                                   const SizedBox(height: 4),
                                   LinearProgressIndicator(
@@ -460,9 +533,23 @@ class _ServiceScreenState extends State<ServiceScreen> {
                                   ),
                                 ],
                               ),
-                              trailing: TextButton(
-                                onPressed: () => _setReplaced(_comps[i]),
-                                child: const Text('Замена'),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Подобрать запчасть',
+                                    onPressed: () =>
+                                        _openPartsForComponent(_comps[i]),
+                                    icon: Icon(
+                                      Icons.search,
+                                      color: HubTheme.mutedTextOf(context),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: () => _setReplaced(_comps[i]),
+                                    child: const Text('Замена'),
+                                  ),
+                                ],
                               ),
                             ),
                           ],

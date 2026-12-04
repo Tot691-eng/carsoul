@@ -1,9 +1,13 @@
+import 'parts_vocab.dart';
+
 // Лёгкий детект «поиск запчасти» из чата Hub (паритет Android ChatIntent /
-// extractPartsQueryFromChat без полного PartsVocab / command registry).
+// extractPartsQueryFromChat + slim PartsVocab).
 
 bool isPartsChatIntent(String text) {
   final t = text.trim().toLowerCase().replaceAll('ё', 'е');
   if (t.isEmpty) return false;
+
+  if (PartsVocab.isVehicleControlContext(text)) return false;
 
   // Не запчасти.
   if (_containsAny(t, const [
@@ -127,9 +131,12 @@ String extractPartsQueryFromChat(String userText) {
       )
       .trim();
 
-  // Лёгкая канонизация без PartsVocab.
+  final fromVocab = PartsVocab.canonicalQuery(t);
+  if (fromVocab != t && fromVocab.isNotEmpty) {
+    return fromVocab.toLowerCase();
+  }
   final canon = _canonicalPart(t);
-  return (canon.isEmpty ? userText.trim() : canon);
+  return canon.isEmpty ? userText.trim() : canon.toLowerCase();
 }
 
 bool _hasExplicitSearch(String t) => _containsAny(t, const [

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../local_store.dart';
+import '../services/virtual_odometer_service.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
 import 'add_car_screen.dart';
@@ -100,6 +101,15 @@ class CarsScreen extends StatelessWidget {
                 final brand = (car['brand'] ?? '').toString();
                 final model = (car['model'] ?? '').toString();
                 final plate = (car['license_plate'] ?? '').toString();
+                final carIdRaw = car['id'];
+                final carId = carIdRaw is int
+                    ? carIdRaw
+                    : int.tryParse('$carIdRaw') ?? 0;
+                final mileageRaw =
+                    car['current_mileage'] ?? car['mileage'] ?? 0;
+                final fallback = mileageRaw is num
+                    ? mileageRaw.round()
+                    : int.tryParse('$mileageRaw') ?? 0;
                 final subtitle = [
                   '$brand $model'.trim(),
                   if (plate.isNotEmpty) plate,
@@ -167,6 +177,25 @@ class CarsScreen extends StatelessWidget {
                                     style: TextStyle(
                                       color: HubTheme.mutedTextOf(context),
                                     ),
+                                  ),
+                                if (carId > 0)
+                                  FutureBuilder<int>(
+                                    future: VirtualOdometerService
+                                        .getEffectiveMileage(
+                                      carId: carId,
+                                      fallbackBaseMileage: fallback,
+                                    ),
+                                    builder: (context, snap) {
+                                      final km = snap.data;
+                                      if (km == null) return const SizedBox();
+                                      return Text(
+                                        'Пробег: $km км',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: HubTheme.mutedTextOf(context),
+                                        ),
+                                      );
+                                    },
                                   ),
                               ],
                             ),

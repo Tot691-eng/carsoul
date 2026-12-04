@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api_client.dart';
 import '../services/car_telemetry_motion.dart';
+import '../services/telemetry_poll_gate.dart';
 import '../services/voltage_hub_alert.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
@@ -50,6 +51,8 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
     final rawId = session.selectedCar?['id'];
     final id = rawId is int ? rawId : int.tryParse('$rawId');
     if (id == null) return;
+    final scope = 'hub_strip_$id';
+    if (!TelemetryPollGate.shouldFetch(scope)) return;
     try {
       final loc = await session.api.carLocation(id);
       final sensors = await session.api.carSensors(id);
@@ -88,6 +91,7 @@ class _LiveTelematicsStripState extends State<LiveTelematicsStrip> {
         );
       }
 
+      TelemetryPollGate.markFetched(scope);
       if (!mounted) return;
       final alert = CarTelemetryMotion.lastTowChargeAlert;
       setState(() {
