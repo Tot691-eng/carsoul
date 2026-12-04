@@ -43,7 +43,7 @@ class MapCarMarker extends StatelessWidget {
           constraints: const BoxConstraints(maxWidth: 140),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: HubTheme.panelOf(context),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: HubTheme.primary, width: 1),
             boxShadow: [
@@ -59,10 +59,10 @@ class MapCarMarker extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w700,
-              color: Color(0xFF232326),
+              color: HubTheme.textOf(context),
             ),
           ),
         ),
@@ -104,16 +104,16 @@ class MapMeMarker extends StatelessWidget {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: HubTheme.panelOf(context),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: accent, width: 0.9),
           ),
           child: Text(
             label,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w700,
-              color: Color(0xFF232326),
+              color: HubTheme.textOf(context),
             ),
           ),
         ),
@@ -142,7 +142,11 @@ class MapSideFab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final btn = Material(
-      color: active ? const Color(0xFFFFF0F0) : Colors.white,
+      color: active
+          ? (Theme.of(context).brightness == Brightness.dark
+              ? HubTheme.primary.withValues(alpha: 0.22)
+              : const Color(0xFFFFF0F0))
+          : HubTheme.panelOf(context),
       shape: const CircleBorder(),
       elevation: 2,
       shadowColor: Colors.black26,

@@ -210,7 +210,7 @@ class _GarageChatThreadScreenState extends State<GarageChatThreadScreen> {
     return Scaffold(
       backgroundColor: HubTheme.pageOf(context),
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: HubTheme.pageOf(context),
         surfaceTintColor: Colors.transparent,
         title: _searchOpen
             ? TextField(
@@ -470,7 +470,7 @@ class _GarageChatThreadScreenState extends State<GarageChatThreadScreen> {
                       decoration: InputDecoration(
                         hintText: 'Сообщение…',
                         filled: true,
-                        fillColor: Colors.white,
+                        fillColor: HubTheme.panelOf(context),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(18),
                           borderSide: BorderSide(

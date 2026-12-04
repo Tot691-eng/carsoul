@@ -189,7 +189,7 @@ class _FuelDetailScreenState extends State<FuelDetailScreen> {
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: HubTheme.panelOf(context),
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(color: HubTheme.hairlineOf(context)),
                     boxShadow: HubTheme.softShadow,

@@ -40,7 +40,7 @@ class MapPlacesActionsPanel extends StatelessWidget {
     final nameFmt = formatPlaceName ?? (s) => s;
 
     return Material(
-      color: Colors.white,
+      color: HubTheme.panelOf(context),
       borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
       child: Column(
         mainAxisSize: MainAxisSize.min,

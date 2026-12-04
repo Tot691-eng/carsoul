@@ -272,7 +272,7 @@ class GarageChatListScreenState extends State<GarageChatListScreen> {
     return Scaffold(
       backgroundColor: HubTheme.pageOf(context),
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: HubTheme.pageOf(context),
         surfaceTintColor: Colors.transparent,
         title: const Text('Чаты'),
       ),

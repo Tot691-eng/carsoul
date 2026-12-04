@@ -326,7 +326,7 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
             return Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: HubTheme.panelOf(context),
                 borderRadius: BorderRadius.circular(16),
                 boxShadow: HubTheme.softShadow,
                 border: Border.all(color: HubTheme.hairlineOf(context)),
@@ -441,7 +441,7 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
 
     if (widget.embedInParent) return body;
     return Scaffold(
-      backgroundColor: HubTheme.pageBg,
+      backgroundColor: HubTheme.pageOf(context),
       appBar: AppBar(
         title: const Text('История поездок'),
         actions: [

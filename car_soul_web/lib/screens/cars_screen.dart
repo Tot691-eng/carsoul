@@ -33,7 +33,7 @@ class CarsScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: HubTheme.pageOf(context),
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: HubTheme.pageOf(context),
         surfaceTintColor: Colors.transparent,
         title: const Text(
           'Мои автомобили',
@@ -115,7 +115,7 @@ class CarsScreen extends StatelessWidget {
                   if (plate.isNotEmpty) plate,
                 ].where((e) => e.isNotEmpty).join(' · ');
                 return Material(
-                  color: Colors.white,
+                  color: HubTheme.panelOf(context),
                   borderRadius: HubTheme.panelRadius,
                   child: InkWell(
                     borderRadius: HubTheme.panelRadius,

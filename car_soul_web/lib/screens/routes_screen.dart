@@ -302,7 +302,7 @@ class _RoutesScreenState extends State<RoutesScreen> {
                     return Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: HubTheme.panelOf(context),
                         borderRadius: BorderRadius.circular(16),
                         border:
                             Border.all(color: HubTheme.hairlineOf(context)),

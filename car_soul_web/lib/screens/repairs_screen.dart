@@ -212,7 +212,7 @@ class _RepairsScreenState extends State<RepairsScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: HubTheme.panelOf(context),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: HubTheme.hairlineOf(context)),
         boxShadow: HubTheme.softShadow,

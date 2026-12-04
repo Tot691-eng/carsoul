@@ -78,9 +78,10 @@ class _CarSoulWebAppState extends State<CarSoulWebApp> {
                 : Consumer<Session>(
                     builder: (context, s, _) {
                       if (!s.ready) {
-                        return const Scaffold(
-                          backgroundColor: Colors.white,
-                          body: Center(
+                        return Scaffold(
+                          backgroundColor:
+                              Theme.of(context).scaffoldBackgroundColor,
+                          body: const Center(
                             child: Image(
                               image: AssetImage('assets/splash_carsoul.png'),
                               height: 140,

@@ -39,7 +39,7 @@ class _SplashScreenState extends State<SplashScreen> {
       return AppIntroScreen(onFinished: widget.onDone);
     }
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: HubTheme.pageOf(context),
       body: Center(
         child: Image.asset(
           'assets/splash_carsoul.png',

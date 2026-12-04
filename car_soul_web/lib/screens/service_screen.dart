@@ -218,7 +218,7 @@ class _ServiceScreenState extends State<ServiceScreen> {
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      backgroundColor: Colors.white,
+      backgroundColor: HubTheme.pageOf(context),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
@@ -618,7 +618,7 @@ class _ServiceScreenState extends State<ServiceScreen> {
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: HubTheme.panelOf(context),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: HubTheme.hairlineOf(context)),
         boxShadow: HubTheme.softShadow,

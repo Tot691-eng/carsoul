@@ -259,7 +259,7 @@ class _EconomyScreenState extends State<EconomyScreen> {
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: HubTheme.panelOf(context),
                         borderRadius: BorderRadius.circular(16),
                         boxShadow: HubTheme.softShadow,
                         border:
@@ -296,7 +296,7 @@ class _EconomyScreenState extends State<EconomyScreen> {
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: HubTheme.panelOf(context),
                         borderRadius: BorderRadius.circular(16),
                         border:
                             Border.all(color: HubTheme.hairlineOf(context)),
@@ -325,7 +325,7 @@ class _EconomyScreenState extends State<EconomyScreen> {
                       children: [
                         for (final c in _cats)
                           Material(
-                            color: Colors.white,
+                            color: HubTheme.panelOf(context),
                             borderRadius: BorderRadius.circular(16),
                             child: InkWell(
                               borderRadius: BorderRadius.circular(16),

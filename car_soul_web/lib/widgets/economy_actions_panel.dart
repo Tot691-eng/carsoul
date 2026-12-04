@@ -57,7 +57,7 @@ class _CircleAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.white,
+      color: HubTheme.panelOf(context),
       shape: const CircleBorder(),
       elevation: 2,
       child: InkWell(

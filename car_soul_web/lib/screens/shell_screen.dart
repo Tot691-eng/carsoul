@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../ui/hub_theme.dart';
 import 'hub_screen.dart';
 import 'map_screen.dart';
 
@@ -23,8 +24,13 @@ class _ShellScreenState extends State<ShellScreen> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
+    final page = HubTheme.pageOf(context);
+    final panel = HubTheme.panelOf(context);
+    final frame = Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFF0A0A0C)
+        : const Color(0xFFE8E8EC);
     return Scaffold(
-      backgroundColor: wide ? const Color(0xFFE8E8EC) : Colors.white,
+      backgroundColor: wide ? frame : page,
       body: SafeArea(
         bottom: false,
         child: Align(
@@ -33,7 +39,7 @@ class _ShellScreenState extends State<ShellScreen> {
             // Десктоп: колонка как телефон, без растягивания mobile UI.
             constraints: BoxConstraints(maxWidth: wide ? 480 : double.infinity),
             child: Material(
-              color: Colors.white,
+              color: panel,
               elevation: wide ? 2 : 0,
               child: PageView(
                 controller: _pages,

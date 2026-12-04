@@ -548,7 +548,7 @@ class _MapScreenState extends State<MapScreen> {
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      backgroundColor: Colors.white,
+      backgroundColor: HubTheme.panelOf(context),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
@@ -1462,7 +1462,7 @@ class _MapScreenState extends State<MapScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      backgroundColor: Colors.white,
+      backgroundColor: HubTheme.panelOf(context),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
@@ -1963,9 +1963,9 @@ class _MapScreenState extends State<MapScreen> {
     ];
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: HubTheme.pageOf(context),
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: HubTheme.panelOf(context),
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         foregroundColor: HubTheme.textOf(context),
@@ -2162,7 +2162,7 @@ class _MapScreenState extends State<MapScreen> {
                           vertical: 8,
                         ),
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: HubTheme.panelOf(context),
                           borderRadius: BorderRadius.circular(12),
                           boxShadow: HubTheme.softShadow,
                         ),
@@ -2184,7 +2184,7 @@ class _MapScreenState extends State<MapScreen> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: HubTheme.panelOf(context),
                   borderRadius: BorderRadius.circular(12),
                   boxShadow: HubTheme.softShadow,
                 ),
@@ -2359,7 +2359,7 @@ class _MapScreenState extends State<MapScreen> {
               right: 14,
               bottom: _cardOpen ? 200 : 96,
               child: Material(
-                color: Colors.white,
+                color: HubTheme.panelOf(context),
                 borderRadius: BorderRadius.circular(16),
                 elevation: 3,
                 child: Padding(
@@ -2390,7 +2390,7 @@ class _MapScreenState extends State<MapScreen> {
               right: 14,
               bottom: 78,
               child: Material(
-                color: Colors.white,
+                color: HubTheme.panelOf(context),
                 borderRadius: BorderRadius.circular(18),
                 elevation: 3,
                 shadowColor: Colors.black26,
@@ -2474,7 +2474,7 @@ class _MapScreenState extends State<MapScreen> {
             bottom: 16,
             child: Container(
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: HubTheme.panelOf(context),
                 borderRadius: BorderRadius.circular(28),
                 boxShadow: HubTheme.softShadow,
               ),

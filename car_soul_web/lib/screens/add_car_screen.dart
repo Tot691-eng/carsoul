@@ -226,9 +226,9 @@ class _AddCarScreenState extends State<AddCarScreen> {
     final compact = MediaQuery.sizeOf(context).width < 360;
     final pad = compact ? 14.0 : 20.0;
     return Scaffold(
-      backgroundColor: HubTheme.pageBg,
+      backgroundColor: HubTheme.pageOf(context),
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: HubTheme.panelOf(context),
         surfaceTintColor: Colors.transparent,
         title: const Text(
           'Добавить автомобиль',

@@ -380,7 +380,7 @@ class _PartsSearchScreenState extends State<PartsSearchScreen> {
     return Scaffold(
       backgroundColor: HubTheme.pageOf(context),
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: HubTheme.pageOf(context),
         surfaceTintColor: Colors.transparent,
         title: const Text(
           'Подобрать запчасть',
@@ -507,7 +507,7 @@ class _PartsSearchScreenState extends State<PartsSearchScreen> {
                           ? 'Марка и модель подставятся автоматически'
                           : null,
                       filled: true,
-                      fillColor: Colors.white,
+                      fillColor: HubTheme.panelOf(context),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(14),
                       ),
@@ -741,7 +741,7 @@ class _SuggestionTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: Colors.white,
+        color: HubTheme.panelOf(context),
         borderRadius: BorderRadius.circular(12),
         child: InkWell(
           onTap: onTap,
@@ -803,7 +803,7 @@ class _OfferTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
-        color: Colors.white,
+        color: HubTheme.panelOf(context),
         borderRadius: BorderRadius.circular(12),
         child: InkWell(
           onTap: onTap,

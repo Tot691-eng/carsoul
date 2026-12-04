@@ -411,7 +411,7 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
     return Scaffold(
       backgroundColor: HubTheme.pageOf(context),
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: HubTheme.pageOf(context),
         surfaceTintColor: Colors.transparent,
         title: const Text(
           'Мой гараж',
@@ -637,7 +637,7 @@ class _Feed extends StatelessWidget {
           return Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: HubTheme.panelOf(context),
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: HubTheme.hairlineOf(context)),
               boxShadow: HubTheme.softShadow,
@@ -962,7 +962,7 @@ class _Shop extends StatelessWidget {
         final oid = ownerId is int ? ownerId : int.tryParse('$ownerId');
         final fav = l['isFavorite'] == true;
         return ListTile(
-          tileColor: Colors.white,
+          tileColor: HubTheme.panelOf(context),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
             side: BorderSide(color: HubTheme.hairlineOf(context)),

@@ -1369,7 +1369,9 @@ class _HubScreenState extends State<HubScreen> {
                         .clamp(0.0, 420.0),
                   ),
                   decoration: BoxDecoration(
-                    color: b.mine ? HubTheme.primary : Colors.white,
+                    color: b.mine
+                        ? HubTheme.primary
+                        : HubTheme.panelOf(context),
                     borderRadius: BorderRadius.only(
                       topLeft: const Radius.circular(20),
                       topRight: const Radius.circular(20),
@@ -1379,7 +1381,7 @@ class _HubScreenState extends State<HubScreen> {
                     border: b.mine
                         ? null
                         : Border.all(color: HubTheme.hairlineOf(context)),
-                    boxShadow: b.mine ? null : HubTheme.softShadow,
+                    boxShadow: b.mine ? null : HubTheme.softShadowOf(context),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
@@ -1393,8 +1395,9 @@ class _HubScreenState extends State<HubScreen> {
                         Text(
                           b.text,
                           style: TextStyle(
-                            color:
-                                b.mine ? Colors.white : HubTheme.primaryText,
+                            color: b.mine
+                                ? Colors.white
+                                : HubTheme.textOf(context),
                             fontSize: 15.5,
                             height: 1.38,
                           ),

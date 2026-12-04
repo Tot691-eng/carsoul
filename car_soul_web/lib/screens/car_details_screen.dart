@@ -409,7 +409,7 @@ class _CarDetailsScreenState extends State<CarDetailsScreen> {
   Widget build(BuildContext context) {
     final busy = _saving || _uploadingPhoto;
     return Scaffold(
-      backgroundColor: HubTheme.pageBg,
+      backgroundColor: HubTheme.pageOf(context),
       appBar: AppBar(
         backgroundColor: HubTheme.primary,
         foregroundColor: Colors.white,
