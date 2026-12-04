@@ -6,7 +6,12 @@ import '../services/web_speech_listen.dart';
 import '../session.dart';
 import '../ui/car_name_hint.dart';
 import '../ui/hub_theme.dart';
+import '../local_store.dart';
+import '../models/saved_place.dart';
+import '../services/car_documents_expiry.dart';
+import '../services/car_documents_store.dart';
 import '../utils/hub_chat_intent.dart';
+import '../utils/hub_expense_chat_intent.dart';
 import '../utils/parts_chat_intent.dart';
 import '../widgets/drive_controls_sheet.dart';
 import '../widgets/hub_voice_wave.dart';
@@ -61,6 +66,7 @@ class _HubScreenState extends State<HubScreen> {
   String? _partialVoice;
   String _moodLabel = 'Мне спокойно';
   String _moodKey = 'calm';
+  String? _docExpiryHint;
 
   @override
   void initState() {
@@ -84,10 +90,18 @@ class _HubScreenState extends State<HubScreen> {
     final id = idRaw is int ? idRaw : int.tryParse('$idRaw') ?? 0;
     if (id > 0) await CarBondService.touchOpened(id);
     final bond = await CarBondService.load(carId: id, car: car);
+    String? docHint;
+    if (id > 0) {
+      try {
+        final docs = await CarDocumentsStore.load(id);
+        docHint = CarDocumentsExpiry.softHint(docs);
+      } catch (_) {}
+    }
     if (!mounted) return;
     setState(() {
       _moodLabel = bond.moodLabel;
       _moodKey = bond.moodKey;
+      _docExpiryHint = docHint;
     });
   }
 
@@ -124,8 +138,10 @@ class _HubScreenState extends State<HubScreen> {
         _push(const ServiceScreen());
         return;
       case HubChatIntent.mapHome:
+        _push(const MapScreen(initialPlaceIcon: SavedPlaceIcons.home));
+        return;
       case HubChatIntent.mapWork:
-        _push(const MapScreen());
+        _push(const MapScreen(initialPlaceIcon: SavedPlaceIcons.work));
         return;
       case HubChatIntent.none:
         return;
@@ -170,6 +186,46 @@ class _HubScreenState extends State<HubScreen> {
             CarVoiceWave.instance.idle();
             _openPartsSearch(initialQuery: q.isEmpty ? null : q);
           }
+        });
+        await _refreshBondMood();
+        return;
+      }
+
+      // Stage 3.47: local expense / refuel write from chat.
+      final expense = parseHubExpenseChat(text);
+      if (expense != null && carId > 0) {
+        final expenses = await LocalStore.loadExpenses(carId);
+        final id = DateTime.now().millisecondsSinceEpoch.toString();
+        expenses.insert(0, {
+          'id': id,
+          'category': expense.category,
+          'amount': expense.amount,
+          if (expense.liters != null) 'liters': expense.liters,
+          'note': expense.note,
+          'date': DateTime.now().toIso8601String(),
+        });
+        await LocalStore.saveExpenses(carId, expenses);
+        if (expense.category == 'топливо') {
+          final refuels = await LocalStore.loadRefuels(carId);
+          refuels.insert(0, {
+            'id': 'rf_$id',
+            'amount': expense.amount,
+            'liters': expense.liters ?? 0,
+            'note': expense.note,
+            'date': DateTime.now().toIso8601String(),
+          });
+          await LocalStore.saveRefuels(carId, refuels);
+        }
+        final reply =
+            'Записал ${expense.amount} ₽ в «${expense.category}» локально.';
+        _history
+          ..add({'role': 'user', 'content': text})
+          ..add({'role': 'assistant', 'content': reply});
+        if (_history.length > 24) _history.removeRange(0, _history.length - 24);
+        CarVoiceWave.instance.speaking();
+        setState(() => _bubbles.add(_ChatBubble(text: reply, mine: false)));
+        Future<void>.delayed(const Duration(milliseconds: 700), () {
+          if (mounted) CarVoiceWave.instance.idle();
         });
         await _refreshBondMood();
         return;
@@ -611,6 +667,38 @@ class _HubScreenState extends State<HubScreen> {
           child: Column(
             children: [
               const LiveTelematicsStrip(),
+              if (_docExpiryHint != null) ...[
+                const SizedBox(height: 8),
+                Material(
+                  color: HubTheme.panelOf(context),
+                  borderRadius: BorderRadius.circular(12),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: _openDocuments,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.event_note_outlined,
+                              color: HubTheme.primary, size: 20),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _docExpiryHint!,
+                              style: const TextStyle(fontSize: 13, height: 1.3),
+                            ),
+                          ),
+                          Icon(Icons.chevron_right,
+                              color: HubTheme.mutedTextOf(context)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
               SizedBox(height: short ? 4 : 10),
               SizedBox(
                 height: carH,
