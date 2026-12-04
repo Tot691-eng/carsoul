@@ -30,7 +30,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
   bool _fabRight = false;
   bool _enhancedTelemetry = true;
   String _notifLevel = 'all';
-  bool _sosFriendNotify = true;
+  bool _mapWeatherOptIn = false;
   List<Map<String, dynamic>> _sosContacts = const [];
   bool _prefsReady = false;
 
@@ -65,7 +65,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
     final fab = await LocalStore.loadMapFabRight();
     final tel = await LocalStore.loadEnhancedTelemetry();
     final notif = await LocalStore.loadNotificationLevel();
-    final sos = await LocalStore.loadSosFriendNotify();
+    final weather = await LocalStore.loadMapWeatherOptIn();
     final contacts = await LocalStore.loadSosContacts();
     if (!mounted) return;
     setState(() {
@@ -73,7 +73,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
       _fabRight = fab;
       _enhancedTelemetry = tel;
       _notifLevel = notif;
-      _sosFriendNotify = sos;
+      _mapWeatherOptIn = weather;
       _sosContacts = contacts;
       _prefsReady = true;
     });
@@ -481,12 +481,30 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
                       leading: const Icon(Icons.threed_rotation),
                       title: const Text('3D карта'),
                       subtitle: Text(
-                        'Native MapKit 3D в браузере недоступен (raster tiles).',
+                        'BLOCKED: Native MapKit 3D в браузере недоступен '
+                        '(только raster-тайлы).',
                         style: TextStyle(
                           color: HubTheme.mutedTextOf(context),
                           fontSize: 13,
                         ),
                       ),
+                    ),
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      secondary: const Icon(Icons.wb_cloudy_outlined),
+                      title: const Text('Погода на карте'),
+                      subtitle: Text(
+                        'Open-Meteo по координатам трекера. Без координат — LIMIT.',
+                        style: TextStyle(
+                          color: HubTheme.mutedTextOf(context),
+                          fontSize: 13,
+                        ),
+                      ),
+                      value: _mapWeatherOptIn,
+                      onChanged: (v) async {
+                        await LocalStore.saveMapWeatherOptIn(v);
+                        setState(() => _mapWeatherOptIn = v);
+                      },
                     ),
                   ],
                 ),
@@ -497,7 +515,9 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
                     SwitchListTile(
                       secondary: const Icon(Icons.sensors),
                       title: const Text('Расширенная телематика'),
-                      subtitle: const Text('Доп. статусы в чате и на карте'),
+                      subtitle: const Text(
+                        'Доп. датчики на карте (выкл. — только базовые строки)',
+                      ),
                       value: _enhancedTelemetry,
                       onChanged: (v) async {
                         await LocalStore.saveEnhancedTelemetry(v);
@@ -515,15 +535,15 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
                           items: const [
                             DropdownMenuItem(
                               value: 'all',
-                              child: Text('Все'),
+                              child: Text('Все (локальные подсказки)'),
                             ),
                             DropdownMenuItem(
                               value: 'medium',
-                              child: Text('Важные'),
+                              child: Text('Важные (сервис/документы)'),
                             ),
                             DropdownMenuItem(
                               value: 'off',
-                              child: Text('Выкл.'),
+                              child: Text('Выкл. локальные подсказки'),
                             ),
                           ],
                           onChanged: (v) async {
@@ -538,8 +558,8 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                       child: Text(
                         'BLOCKED: push в браузере недоступен без Backend WebPush/VAPID '
-                        '(сейчас только FCM для Android/iOS). Уровень сохраняется локально — '
-                        'токен не регистрируется, доставку не имитируем.',
+                        '(сейчас только FCM для Android/iOS). Уровень влияет только на '
+                        'локальные подсказки в Hub — токен не регистрируется.',
                         style: TextStyle(
                           fontSize: 12.5,
                           color: HubTheme.mutedTextOf(context),
@@ -550,11 +570,16 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
                     SwitchListTile(
                       secondary: const Icon(Icons.emergency_outlined),
                       title: const Text('Уведомления друзей о SOS'),
-                      value: _sosFriendNotify,
-                      onChanged: (v) async {
-                        await LocalStore.saveSosFriendNotify(v);
-                        setState(() => _sosFriendNotify = v);
-                      },
+                      subtitle: Text(
+                        'BLOCKED: WebPush/VAPID; без регистрации FCM. '
+                        'Контакты SOS ниже — через SMS/tel.',
+                        style: TextStyle(
+                          color: HubTheme.mutedTextOf(context),
+                          fontSize: 13,
+                        ),
+                      ),
+                      value: false,
+                      onChanged: null,
                     ),
                     const Divider(height: 1),
                     ListTile(

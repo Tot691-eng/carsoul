@@ -45,8 +45,8 @@ void main() {
     expect(find.textContaining('BROWSER_LIMIT'), findsOneWidget);
     await reveal('Карта');
     await reveal('Чат и телематика');
-    expect(find.textContaining('BLOCKED'), findsOneWidget);
-    expect(find.textContaining('WebPush/VAPID'), findsOneWidget);
+    expect(find.textContaining('BLOCKED'), findsAtLeastNWidgets(1));
+    expect(find.textContaining('WebPush/VAPID'), findsAtLeastNWidgets(1));
     await reveal('Сменить пароль');
     await reveal('Политика конфиденциальности');
   });
