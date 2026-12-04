@@ -144,7 +144,6 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 
 - Vote dialog (yes/no) + `POST …/vote`; create + quota APIs.
 - Trust yellow/red marker border; long-press / sheet CTA to add pin.
-- Vertical filter rail / vote persistence UI — LIMIT.
 
 ### Stage 3.16 — Trip history quality filters — **DONE (PARTIAL)** ✓
 
@@ -163,6 +162,31 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 - `GarageFavoritesStore` + star toggles on feed/shop.
 - Favorites tab lists local post/listing snapshots.
 - Cloud local-sync of favorites / server likes CRUD — LIMIT.
+
+### Stage 3.19 — Virtual odometer track catchup — **DONE (PARTIAL)** ✓
+
+- `updateFromTrackItems` + `MileageCatchupService` via `/telemetry/{id}/track`.
+- Full Android server-mileage fold / phone GPS path — LIMIT.
+
+### Stage 3.20 — Community map filter rail — **DONE (PARTIAL)** ✓
+
+- Left vertical category rail when community layer on.
+- Filter prefs persist / map-move reload — LIMIT.
+
+### Stage 3.21 — Garage profile listing favorites — **DONE (PARTIAL)** ✓
+
+- Profile shop listings + star via `GarageFavoritesStore`.
+- Server likes / full Android shop cards — LIMIT.
+
+### Stage 3.22 — Repairs trash + edit — **DONE (PARTIAL)** ✓
+
+- Soft-delete trash, restore, empty; tap-to-edit dialog.
+- Component update service / cloud repair sync — LIMIT.
+
+### Stage 3.23 — Engine command SMS honesty — **DONE (PARTIAL)** ✓
+
+- After command wait/fail: honest BROWSER_LIMIT SMS dialog.
+- Real SMS send — BLOCKED/BROWSER_LIMIT.
 
 ---
 

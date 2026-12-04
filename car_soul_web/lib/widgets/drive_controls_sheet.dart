@@ -151,16 +151,25 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
         setState(() => statusLine = 'В очереди… #$cmdId');
         st = await _pollCommandStatus(session.api, id, cmdId) ?? st;
       }
+      final preferSms = res['prefer_sms'] == true ||
+          res['delivery']?.toString().toLowerCase().contains('sms') == true;
       final reached = st.contains('reach') ||
           st.contains('done') ||
           st.contains('ok') ||
           st.contains('sent') ||
           st.contains('success');
+      final failedPoll = st.contains('fail') ||
+          st.contains('error') ||
+          st.contains('timeout') ||
+          st.contains('denied');
       final line = reached
           ? '$okLabel ($st)'
           : 'Команда принята ($st). Ждём подтверждение с машины.';
       setState(() => statusLine = line);
       _toast(line);
+      if (!reached && (preferSms || failedPoll || cmdId != null)) {
+        await _offerSmsFallbackHonesty(command: command);
+      }
       return true;
     } on ApiException catch (e) {
       if (!mounted) return false;
@@ -175,6 +184,29 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
     } finally {
       if (mounted) setState(() => sending = false);
     }
+  }
+
+  /// Android предлагает SMS после ожидания; в браузере — честный BROWSER_LIMIT.
+  Future<void> _offerSmsFallbackHonesty({required String command}) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Доставка команды'),
+        content: Text(
+          'Подтверждение с трекера не получено вовремя для «$command».\n\n'
+          'На Android можно отправить команду по SMS. '
+          'В браузере SMS недоступен (BROWSER_LIMIT) — '
+          'используйте приложение Car Soul на телефоне с SIM.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Понятно'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<String?> _pollCommandStatus(
