@@ -5,6 +5,8 @@ import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
 import '../local_store.dart';
+import '../models/route_difficulty.dart';
+import '../services/garage_route_compose_flow.dart';
 import '../services/gpx_service.dart';
 import '../services/tracker_trip_library_sync.dart';
 import '../session.dart';
@@ -50,24 +52,45 @@ class _RoutesScreenState extends State<RoutesScreen> {
 
   Future<void> _add() async {
     final title = TextEditingController();
+    var difficulty = RouteDifficulty.medium;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Новый маршрут'),
-        content: TextField(
-          controller: title,
-          decoration: const InputDecoration(labelText: 'Название'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Новый маршрут'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: title,
+                decoration: const InputDecoration(labelText: 'Название'),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<RouteDifficulty>(
+                initialValue: difficulty,
+                decoration: const InputDecoration(labelText: 'Сложность'),
+                items: [
+                  for (final d in RouteDifficulty.values)
+                    DropdownMenuItem(value: d, child: Text(d.label)),
+                ],
+                onChanged: (v) {
+                  if (v == null) return;
+                  setLocal(() => difficulty = v);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Сохранить'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Сохранить'),
-          ),
-        ],
       ),
     );
     if (ok != true || !mounted) return;
@@ -76,7 +99,8 @@ class _RoutesScreenState extends State<RoutesScreen> {
     _items.insert(0, {
       'id': DateTime.now().millisecondsSinceEpoch.toString(),
       'title': t,
-      'meta': 'библиотека',
+      'meta': difficulty.label,
+      'difficulty': difficulty.apiName,
       'is_library': true,
       'created_ms': DateTime.now().millisecondsSinceEpoch,
       'track': const <List<double>>[],
@@ -114,6 +138,7 @@ class _RoutesScreenState extends State<RoutesScreen> {
     final item = SavedRoutesUtils.buildLibraryItem(
       title: parsed.title,
       track: parsed.points,
+      difficulty: RouteDifficulty.medium,
     );
     setState(() {
       _items.insert(0, item);
@@ -203,8 +228,11 @@ class _RoutesScreenState extends State<RoutesScreen> {
                   separatorBuilder: (_, __) => const SizedBox(height: 10),
                   itemBuilder: (context, i) {
                     final r = _items[i];
-                    final trackLen =
-                        SavedRoutesUtils.parseTrack(r['track']).length;
+                    final track = SavedRoutesUtils.parseTrack(r['track']);
+                    final trackLen = track.length;
+                    final diff = RouteDifficulty.fromString(
+                      r['difficulty']?.toString(),
+                    );
                     return Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
@@ -231,8 +259,9 @@ class _RoutesScreenState extends State<RoutesScreen> {
                                   ),
                                 ),
                                 Text(
-                                  '${r['meta'] ?? ''}'
-                                  '${trackLen >= 2 ? ' · $trackLen тчк' : ''}',
+                                  '${r['meta'] ?? diff.label}'
+                                  '${trackLen >= 2 ? ' · $trackLen тчк' : ''}'
+                                  ' · ${diff.label}',
                                   style: TextStyle(
                                     color: HubTheme.mutedTextOf(context),
                                     fontSize: 13,
@@ -245,6 +274,28 @@ class _RoutesScreenState extends State<RoutesScreen> {
                             onPressed: () => _openOnMap(r),
                             child: const Text('На карте'),
                           ),
+                          if (trackLen >= 2)
+                            IconButton(
+                              tooltip: 'В гараж',
+                              onPressed: () async {
+                                final session = context.read<Session>();
+                                final idRaw = session.selectedCar?['id'];
+                                final carId = idRaw is int
+                                    ? idRaw
+                                    : int.tryParse('$idRaw');
+                                await GarageRouteComposeFlow.composeAndPublish(
+                                  context: context,
+                                  api: session.api,
+                                  title: '${r['title'] ?? 'Маршрут'}',
+                                  track: track,
+                                  notes: r['notes']?.toString(),
+                                  createdMs: (r['created_ms'] as num?)?.toInt(),
+                                  carId: carId,
+                                  difficulty: diff,
+                                );
+                              },
+                              icon: const Icon(Icons.garage_outlined),
+                            ),
                           IconButton(
                             tooltip: 'Экспорт GPX',
                             onPressed: () => _exportGpx(r),

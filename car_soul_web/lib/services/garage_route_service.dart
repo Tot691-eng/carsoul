@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import '../api_client.dart';
+import '../models/route_difficulty.dart';
 
 /// Публикация поездки/трека в гараж (slim паритет Android GarageRouteService).
 class GarageRouteService {
@@ -61,6 +62,7 @@ class GarageRouteService {
     required String title,
     required String gpxUrl,
     required List<({double lat, double lon})> track,
+    RouteDifficulty difficulty = RouteDifficulty.medium,
   }) {
     return {
       'type': 'route',
@@ -68,7 +70,7 @@ class GarageRouteService {
       'gpx_url': gpxUrl,
       'distance_km': distanceKm(track),
       'points_count': track.length,
-      'difficulty': 'medium',
+      'difficulty': difficulty.apiName,
       'preview': preview(track),
     };
   }
@@ -87,6 +89,7 @@ class GarageRouteService {
     required List<({double lat, double lon})> track,
     String? meta,
     int? carId,
+    RouteDifficulty difficulty = RouteDifficulty.medium,
   }) async {
     if (track.length < 2) {
       throw ApiException('Нужно минимум 2 точки трека');
@@ -102,6 +105,7 @@ class GarageRouteService {
       title: title,
       gpxUrl: gpxUrl,
       track: track,
+      difficulty: difficulty,
     );
     await api.createSocialPost(
       content: hashtagContent(title, meta: meta),

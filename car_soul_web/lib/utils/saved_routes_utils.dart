@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import '../models/route_difficulty.dart';
+
 /// Slim helpers for library routes (Android SavedRoutesStore thin/cap).
 class SavedRoutesUtils {
   SavedRoutesUtils._();
@@ -71,6 +73,7 @@ class SavedRoutesUtils {
   static Map<String, dynamic> buildLibraryItem({
     required String title,
     required List<({double lat, double lon})> track,
+    RouteDifficulty difficulty = RouteDifficulty.medium,
   }) {
     final thinned = thinTrack(track);
     final pts = [
@@ -81,9 +84,10 @@ class SavedRoutesUtils {
       'id': DateTime.now().millisecondsSinceEpoch.toString(),
       'title': title.trim().isEmpty ? 'Маршрут' : title.trim(),
       'meta': km > 0
-          ? '${km.toStringAsFixed(1)} км · библиотека'
-          : 'библиотека',
+          ? '${km.toStringAsFixed(1)} км · ${difficulty.label}'
+          : difficulty.label,
       'distance_km': km,
+      'difficulty': difficulty.apiName,
       'created_ms': DateTime.now().millisecondsSinceEpoch,
       'track': thinned,
       'is_library': true,
