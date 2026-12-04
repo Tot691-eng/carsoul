@@ -13,6 +13,7 @@ import '../map_tiles.dart';
 import '../services/car_telemetry_motion.dart';
 import '../session.dart';
 import '../ui/car_name_hint.dart';
+import '../ui/hub_state_widgets.dart';
 import '../ui/hub_theme.dart';
 import '../utils/telemetry_link.dart';
 import '../widgets/hub_voice_wave.dart';
@@ -1256,7 +1257,7 @@ class _MapScreenState extends State<MapScreen> {
           if (_loading)
             const Positioned.fill(
               child: IgnorePointer(
-                child: Center(child: CircularProgressIndicator()),
+                child: HubLoading(),
               ),
             ),
         ],

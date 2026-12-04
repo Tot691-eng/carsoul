@@ -76,6 +76,12 @@ abstract final class HubTheme {
   static const double cardElevation = 2;
   static const double sideInset = 18;
 
+  /// Hub / shell content column (parity with hub ConstrainedBox 560).
+  static const double contentMaxWidth = 560;
+
+  /// Garage feed / economy lists on wide desktop.
+  static const double feedMaxWidth = 640;
+
   static TextTheme airyTextTheme(TextTheme base) {
     return base.copyWith(
       displayLarge: base.displayLarge?.copyWith(

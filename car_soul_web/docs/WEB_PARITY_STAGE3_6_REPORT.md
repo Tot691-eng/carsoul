@@ -1,7 +1,7 @@
 # WEB_PARITY_STAGE3_6_REPORT
 
 **Дата:** 2026-12-03 (Europe/Moscow)  
-**Статус:** Audit DONE · **3.6.1–3.6.7 DONE** · далее 3.6.8 design polish  
+**Статус:** Audit DONE · **3.6.1–3.6.8 DONE** · далее 3.6.9 Voice LIMIT  
 **Аудит:** `WEB_PARITY_STAGE3_6_AUDIT.md` · Roadmap: `WEB_PARITY_MASTER_ROADMAP.md`
 
 ---
@@ -199,3 +199,23 @@ Route/GPX posts, likes/comments CRUD, favorites sync, 5-й tab «Мои исто
 | `flutter analyze` / `flutter test` | **No issues** / **89/89** |
 | `flutter build web --release` | **OK** |
 | Live post/listing publish | **Не E2E** |
+
+---
+
+## Stage 3.6.8 — Design polish
+
+### Перенесено
+- `HubLoading` / `HubErrorBanner` / `HubEmptyState` / `HubContentWidth`
+- `HubTheme.contentMaxWidth` (560) + `feedMaxWidth` (640)
+- Wired: garage feed/shop/DM/friends, economy, trips, map overlay
+- Hub: contentMaxWidth token + car density на tall desktop; bubble max 420
+
+### Не в scope
+Новый брендбук, замена шрифтов, полный reskin всех экранов, favorites sync.
+
+### Verify
+| Check | Result |
+|-------|--------|
+| `hub_polish_parity_test` | **3/3** |
+| `flutter analyze` / `flutter test` | **No issues** / **92/92** |
+| `flutter build web --release` | **OK** |

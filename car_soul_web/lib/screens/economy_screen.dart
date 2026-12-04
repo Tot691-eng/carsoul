@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../local_store.dart';
 import '../session.dart';
+import '../ui/hub_state_widgets.dart';
 import '../ui/hub_theme.dart';
 import '../widgets/car_documents_sheet.dart';
 import 'economy_save_sheet.dart';
@@ -141,8 +142,9 @@ class _EconomyScreenState extends State<EconomyScreen> {
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : Stack(
+          ? const HubLoading()
+          : HubContentWidth(
+              child: Stack(
               children: [
                 ListView(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
@@ -282,9 +284,14 @@ class _EconomyScreenState extends State<EconomyScreen> {
                     ),
                     const SizedBox(height: 8),
                     if (_items.isEmpty)
-                      Text(
-                        'Пока нет расходов. Нажми категорию или скан чека.',
-                        style: TextStyle(color: HubTheme.mutedTextOf(context)),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 28),
+                        child: HubEmptyState(
+                          icon: Icons.receipt_long_outlined,
+                          title: 'Пока нет расходов',
+                          subtitle:
+                              'Нажми категорию или скан чека, чтобы добавить запись.',
+                        ),
                       )
                     else
                       for (final e in _items.take(20))
@@ -349,6 +356,7 @@ class _EconomyScreenState extends State<EconomyScreen> {
                 ),
               ],
             ),
+          ),
     );
   }
 

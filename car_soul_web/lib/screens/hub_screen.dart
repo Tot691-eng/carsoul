@@ -334,7 +334,8 @@ class _HubScreenState extends State<HubScreen> {
             child: Align(
               alignment: Alignment.topCenter,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 560),
+                constraints:
+                    const BoxConstraints(maxWidth: HubTheme.contentMaxWidth),
                 child: _chatOpen ? _buildChat(name) : _buildHome(name),
               ),
             ),
@@ -342,7 +343,8 @@ class _HubScreenState extends State<HubScreen> {
           Align(
             alignment: Alignment.bottomCenter,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
+              constraints:
+                  const BoxConstraints(maxWidth: HubTheme.contentMaxWidth),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -434,9 +436,13 @@ class _HubScreenState extends State<HubScreen> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final short = constraints.maxHeight < 420;
+        final tallDesktop = constraints.maxHeight > 700 &&
+            constraints.maxWidth >= HubTheme.contentMaxWidth * 0.7;
         // Не сжимаем по ширине: высота из доступного места, ширина — contain.
-        final carH = (constraints.maxHeight * (short ? 0.38 : 0.46))
-            .clamp(150.0, 280.0);
+        // На высоком desktop-столбце чуть ниже — меньше пустоты (3.6.8 density).
+        final carH = (constraints.maxHeight *
+                (short ? 0.38 : (tallDesktop ? 0.40 : 0.46)))
+            .clamp(150.0, tallDesktop ? 240.0 : 280.0);
         // Как Android HomeHub: без боковых FAB музыки/уведомлений/ночи.
         return SingleChildScrollView(
           physics: const ClampingScrollPhysics(),
@@ -593,7 +599,8 @@ class _HubScreenState extends State<HubScreen> {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   constraints: BoxConstraints(
-                    maxWidth: MediaQuery.sizeOf(context).width * 0.78,
+                    maxWidth: (MediaQuery.sizeOf(context).width * 0.78)
+                        .clamp(0.0, 420.0),
                   ),
                   decoration: BoxDecoration(
                     color: b.mine ? HubTheme.primary : Colors.white,

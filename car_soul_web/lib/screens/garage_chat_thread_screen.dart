@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../session.dart';
+import '../ui/hub_state_widgets.dart';
 import '../ui/hub_theme.dart';
 import 'garage_user_profile_screen.dart';
 
@@ -307,26 +308,22 @@ class _GarageChatThreadScreenState extends State<GarageChatThreadScreen> {
       body: Column(
         children: [
           if (_error != null)
-            Material(
-              color: const Color(0xFFFFF4E5),
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Text(_error!, style: const TextStyle(fontSize: 12.5)),
-              ),
+            HubErrorBanner(
+              message: _error!,
+              onRetry: () => _load(),
             ),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator())
+                ? const HubLoading()
                 : visible.isEmpty
-                    ? Center(
-                        child: Text(
-                          q.isEmpty
-                              ? 'Пока нет сообщений'
-                              : 'Ничего не найдено',
-                          style: TextStyle(
-                            color: HubTheme.mutedTextOf(context),
-                          ),
-                        ),
+                    ? HubEmptyState(
+                        icon: Icons.forum_outlined,
+                        title: q.isEmpty
+                            ? 'Пока нет сообщений'
+                            : 'Ничего не найдено',
+                        subtitle: q.isEmpty
+                            ? 'Напишите первое сообщение ниже.'
+                            : null,
                       )
                     : ListView.builder(
                         controller: _scroll,

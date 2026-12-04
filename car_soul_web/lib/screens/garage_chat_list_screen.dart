@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../session.dart';
+import '../ui/hub_state_widgets.dart';
 import '../ui/hub_theme.dart';
 import 'garage_chat_thread_screen.dart';
 
@@ -106,7 +107,7 @@ class GarageChatListScreenState extends State<GarageChatListScreen> {
     }).toList();
 
     if (_loading && _items.isEmpty) {
-      final loading = const Center(child: CircularProgressIndicator());
+      const loading = HubLoading();
       if (widget.embedded) return loading;
       return Scaffold(
         appBar: AppBar(title: const Text('Чаты')),
@@ -117,12 +118,9 @@ class GarageChatListScreenState extends State<GarageChatListScreen> {
     final body = Column(
       children: [
         if (_error != null)
-          Material(
-            color: const Color(0xFFFFF4E5),
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: Text('Чаты: $_error', style: const TextStyle(fontSize: 12.5)),
-            ),
+          HubErrorBanner(
+            message: 'Чаты: $_error',
+            onRetry: reload,
           ),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
@@ -147,29 +145,14 @@ class GarageChatListScreenState extends State<GarageChatListScreen> {
             child: _items.isEmpty
                 ? ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
-                    children: [
-                      const SizedBox(height: 64),
-                      Icon(
-                        Icons.chat_bubble_outline,
-                        size: 64,
-                        color: muted.withValues(alpha: 0.5),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        'Пока нет сообщений',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: HubTheme.textOf(context),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Напишите другу со страницы профиля,\n'
-                        'чтобы быстро начать общение.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: muted),
+                    children: const [
+                      SizedBox(height: 48),
+                      HubEmptyState(
+                        icon: Icons.chat_bubble_outline,
+                        title: 'Пока нет сообщений',
+                        subtitle:
+                            'Напишите другу со страницы профиля,\n'
+                            'чтобы быстро начать общение.',
                       ),
                     ],
                   )

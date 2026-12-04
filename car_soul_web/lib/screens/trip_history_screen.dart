@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../api_client.dart';
 import '../services/trip_history_dedupe.dart';
 import '../session.dart';
+import '../ui/hub_state_widgets.dart';
 import '../ui/hub_theme.dart';
 import 'map_screen.dart';
 
@@ -163,27 +164,16 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
 
     Widget body;
     if (_loading) {
-      body = const Center(child: CircularProgressIndicator());
+      body = const HubLoading();
     } else if (_items.isEmpty) {
-      body = Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                _error ?? 'Нет поездок',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: muted),
-              ),
-              const SizedBox(height: 12),
-              FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: HubTheme.primary),
-                onPressed: _load,
-                child: const Text('Обновить'),
-              ),
-            ],
-          ),
+      body = HubEmptyState(
+        icon: Icons.route_outlined,
+        title: _error ?? 'Нет поездок',
+        subtitle: 'Поездки за последние 45 дней появятся здесь.',
+        action: FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: HubTheme.primary),
+          onPressed: _load,
+          child: const Text('Обновить'),
         ),
       );
     } else {

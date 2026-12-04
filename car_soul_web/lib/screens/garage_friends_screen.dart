@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../session.dart';
+import '../ui/hub_state_widgets.dart';
 import '../ui/hub_theme.dart';
 import 'garage_chat_thread_screen.dart';
 import 'garage_user_profile_screen.dart';
@@ -372,7 +373,7 @@ class _GarageFriendsScreenState extends State<GarageFriendsScreen> {
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const HubLoading()
           : RefreshIndicator(
               onRefresh: _bootstrap,
               child: ListView(
@@ -415,7 +416,10 @@ class _GarageFriendsScreenState extends State<GarageFriendsScreen> {
                   ),
                   if (_error != null) ...[
                     const SizedBox(height: 8),
-                    Text(_error!, style: TextStyle(color: HubTheme.statusWarn)),
+                    HubErrorBanner(
+                      message: _error!,
+                      onRetry: _bootstrap,
+                    ),
                   ],
                   if (_searchResults.isNotEmpty) ...[
                     const SizedBox(height: 16),
@@ -464,11 +468,17 @@ class _GarageFriendsScreenState extends State<GarageFriendsScreen> {
                   ),
                   const SizedBox(height: 8),
                   if (filteredFriends.isEmpty)
-                    Text(
-                      _query.isEmpty
-                          ? 'Пока пусто — найдите знакомых или отправьте заявку.'
-                          : 'Никого не найдено',
-                      style: TextStyle(color: muted),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 24),
+                      child: HubEmptyState(
+                        icon: Icons.people_outline,
+                        title: _query.isEmpty
+                            ? 'Пока нет друзей'
+                            : 'Никого не найдено',
+                        subtitle: _query.isEmpty
+                            ? 'Найдите знакомых поиском или отправьте заявку.'
+                            : null,
+                      ),
                     )
                   else
                     ...filteredFriends.map(_userTile),

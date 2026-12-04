@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../session.dart';
+import '../ui/hub_state_widgets.dart';
 import '../ui/hub_theme.dart';
 import 'add_garage_post_screen.dart';
 import 'add_shop_listing_screen.dart';
@@ -328,34 +329,30 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
       body: Column(
         children: [
           if (_error != null && _posts.isNotEmpty)
-            Material(
-              color: const Color(0xFFFFF4E5),
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Text(
-                  'Сервер: $_error',
-                  style: const TextStyle(fontSize: 12.5),
-                ),
-              ),
+            HubErrorBanner(
+              message: 'Сервер: $_error',
+              onRetry: _load,
             ),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : IndexedStack(
-                    index: _tab,
-                    children: [
-                      _Feed(
-                        posts: _visiblePosts,
-                        onRefresh: _load,
-                      ),
-                      GarageChatListScreen(
-                        key: _chatListKey,
-                        embedded: true,
-                        onActivity: _refreshUnread,
-                      ),
-                      _Shop(listings: _visibleListings),
-                      _FavoritesStub(carTitle: session.carTitle),
-                    ],
+                ? const HubLoading()
+                : HubContentWidth(
+                    child: IndexedStack(
+                      index: _tab,
+                      children: [
+                        _Feed(
+                          posts: _visiblePosts,
+                          onRefresh: _load,
+                        ),
+                        GarageChatListScreen(
+                          key: _chatListKey,
+                          embedded: true,
+                          onActivity: _refreshUnread,
+                        ),
+                        _Shop(listings: _visibleListings),
+                        _FavoritesStub(carTitle: session.carTitle),
+                      ],
+                    ),
                   ),
           ),
         ],
@@ -428,11 +425,10 @@ class _Feed extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (posts.isEmpty) {
-      return Center(
-        child: Text(
-          'Лента пуста. Нажми +, чтобы написать.',
-          style: TextStyle(color: HubTheme.mutedTextOf(context)),
-        ),
+      return const HubEmptyState(
+        icon: Icons.dynamic_feed_outlined,
+        title: 'Лента пуста',
+        subtitle: 'Нажми +, чтобы написать запись с фото.',
       );
     }
     return RefreshIndicator(
@@ -564,11 +560,10 @@ class _Shop extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (listings.isEmpty) {
-      return Center(
-        child: Text(
-          'Объявлений пока нет. Нажми +, чтобы добавить.',
-          style: TextStyle(color: HubTheme.mutedTextOf(context)),
-        ),
+      return const HubEmptyState(
+        icon: Icons.storefront_outlined,
+        title: 'Объявлений пока нет',
+        subtitle: 'Нажми +, чтобы добавить товар или услугу.',
       );
     }
     return ListView.separated(
