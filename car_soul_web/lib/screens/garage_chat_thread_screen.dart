@@ -37,6 +37,7 @@ class _GarageChatThreadScreenState extends State<GarageChatThreadScreen> {
   List<Map<String, dynamic>> _messages = [];
   bool _loading = true;
   bool _sending = false;
+  String? _pendingRetryText;
   bool _searchOpen = false;
   String _searchQuery = '';
   String? _error;
@@ -123,8 +124,20 @@ class _GarageChatThreadScreenState extends State<GarageChatThreadScreen> {
       await _load();
     } catch (e) {
       if (!mounted) return;
+      _pendingRetryText = text;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Не удалось отправить: $e')),
+        SnackBar(
+          content: Text('Не удалось отправить: $e'),
+          action: SnackBarAction(
+            label: 'Повторить',
+            onPressed: () {
+              if (_pendingRetryText != null) {
+                _controller.text = _pendingRetryText!;
+                unawaited(_send());
+              }
+            },
+          ),
+        ),
       );
     }
     if (mounted) setState(() => _sending = false);

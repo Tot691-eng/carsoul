@@ -1,11 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/car_bond_service.dart';
+import '../services/car_telemetry_motion.dart';
+import '../services/chat_persistence_service.dart';
 import '../services/feature_tour_service.dart';
 import '../services/hub_daily_insights_service.dart';
 import '../services/service_due_notices.dart';
+import '../services/tow_charge_alerts.dart';
 import '../services/virtual_odometer_service.dart';
+import '../utils/hub_wear_chat_reply.dart';
+import '../utils/telemetry_chat_reply.dart';
+import '../utils/telemetry_fields.dart';
 import '../services/web_speech_listen.dart';
 import '../session.dart';
 import '../ui/car_name_hint.dart';
@@ -13,13 +20,20 @@ import '../ui/hub_theme.dart';
 import '../local_store.dart';
 import '../models/saved_place.dart';
 import '../services/car_documents_expiry.dart';
-import '../services/car_documents_store.dart';
+import '../services/car_documents_hint_service.dart';
+import '../services/proactive_chat_web.dart';
+import '../utils/chat_safety.dart';
+import '../utils/hub_chat_tier_errors.dart';
 import '../utils/hub_chat_intent.dart';
 import '../utils/hub_expense_chat_intent.dart';
 import '../utils/parts_chat_intent.dart';
+import '../utils/time_aware_greeting.dart';
+import 'car_soul_profile_screen.dart';
 import '../widgets/drive_controls_sheet.dart';
 import '../widgets/feature_tour_overlay.dart';
 import '../widgets/hub_voice_wave.dart';
+import '../widgets/diagnostic_message_body.dart';
+import '../widgets/free_tier_ui.dart';
 import '../widgets/telematics_strip.dart';
 import 'achievements_screen.dart';
 import 'app_settings_screen.dart';
@@ -72,15 +86,25 @@ class _HubScreenState extends State<HubScreen> {
   String _moodLabel = 'Мне спокойно';
   String _moodKey = 'calm';
   String? _docExpiryHint;
+  CarDocumentExpirySeverity _docExpirySeverity =
+      CarDocumentExpirySeverity.none;
   String? _serviceDueLine;
   String? _insightLine;
   int? _tourStep;
+  int _loadedChatCarId = 0;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final session = context.read<Session>();
+      final idRaw = session.selectedCar?['id'];
+      final id = idRaw is int ? idRaw : int.tryParse('$idRaw') ?? 0;
+      _loadedChatCarId = id;
+      await _restoreChat(id);
+      if (_bubbles.isEmpty) _ensureGreeting();
       await _refreshBondMood();
+      await _maybeInjectProactiveTip(id);
       await _maybeStartTour();
     });
   }
@@ -104,13 +128,16 @@ class _HubScreenState extends State<HubScreen> {
     String? docHint;
     String? serviceLine;
     String? insightLine;
+    CarDocumentExpirySeverity docSev = CarDocumentExpirySeverity.none;
     if (id > 0) {
       try {
-        final docs = await CarDocumentsStore.load(id);
-        docHint = CarDocumentsExpiry.softHint(docs);
+        final status = await CarDocumentsHintService.loadStatus(id);
+        docHint = status?.hint;
+        docSev = status?.severity ?? CarDocumentExpirySeverity.none;
       } catch (_) {}
       try {
         final dates = await LocalStore.loadComponentDates(id);
+        final compKm = await LocalStore.loadComponentMileages(id);
         final mileageRaw =
             car?['mileage'] ?? car?['odometer_km'] ?? 0;
         final fallback = mileageRaw is num
@@ -127,6 +154,7 @@ class _HubScreenState extends State<HubScreen> {
           carId: id,
           mileage: km,
           lastDates: dates,
+          lastMileageById: compKm,
           baselineInstallKm: fallback > 0 ? fallback : null,
           oilIntervalKm: oilInterval,
         );
@@ -152,6 +180,7 @@ class _HubScreenState extends State<HubScreen> {
       _moodLabel = bond.moodLabel;
       _moodKey = bond.moodKey;
       _docExpiryHint = docHint;
+      _docExpirySeverity = docSev;
       _serviceDueLine = serviceLine;
       _insightLine = insightLine;
     });
@@ -179,8 +208,95 @@ class _HubScreenState extends State<HubScreen> {
     if (_bubbles.isNotEmpty) return;
     final car = context.read<Session>().carTitle;
     _bubbles.add(
-      _ChatBubble(text: 'Привет. Я $car. Чем помочь?', mine: false),
+      _ChatBubble(
+        text: TimeAwareGreeting.chatReply(car),
+        mine: false,
+      ),
     );
+  }
+
+  Future<void> _persistChat(int carId) async {
+    if (carId <= 0) return;
+    final msgs = [
+      for (final b in _bubbles)
+        {
+          'role': b.mine ? 'user' : 'assistant',
+          'content': b.text,
+          'at': b.at.toIso8601String(),
+        },
+    ];
+    await ChatPersistenceService.save(carId, msgs);
+  }
+
+  void _prefillHubChat(String text) {
+    setState(() {
+      _chatOpen = true;
+      _input.text = text;
+    });
+    _ensureGreeting();
+  }
+
+  Future<void> _maybeInjectProactiveTip(int carId) async {
+    if (carId <= 0 || !mounted) return;
+    final session = context.read<Session>();
+    final car = session.selectedCar;
+    final mileageRaw = car?['mileage'] ?? car?['odometer_km'] ?? 0;
+    final fallback = mileageRaw is num
+        ? mileageRaw.round()
+        : int.tryParse('$mileageRaw') ?? 0;
+    final km = await VirtualOdometerService.getEffectiveMileage(
+      carId: carId,
+      fallbackBaseMileage: fallback,
+    );
+    final dates = await LocalStore.loadComponentDates(carId);
+    final oilRaw = car?['oil_change_interval'];
+    final oilInterval = oilRaw is num ? oilRaw.round() : int.tryParse('$oilRaw');
+    var tip = await ProactiveChatWeb.maybeTip(
+      carId: carId,
+      mileage: km,
+      lastDates: dates,
+      baselineInstallKm: fallback > 0 ? fallback : null,
+      oilIntervalKm: oilInterval,
+      docHint: _docExpiryHint,
+    );
+    tip ??= await ProactiveChatWeb.maybeMoodTip(
+      carId: carId,
+      moodKey: _moodKey,
+    );
+    if (tip == null || !mounted) return;
+    if (_bubbles.any((b) => !b.mine && b.text == tip)) return;
+    setState(() {
+      if (_bubbles.isEmpty) _ensureGreeting();
+      _bubbles.add(_ChatBubble(text: tip!, mine: false));
+    });
+    await _persistChat(carId);
+  }
+
+  Future<void> _restoreChat(int carId) async {
+    if (carId <= 0) return;
+    final msgs = await ChatPersistenceService.load(carId);
+    if (!mounted || msgs.isEmpty) return;
+    setState(() {
+      _bubbles
+        ..clear()
+        ..addAll([
+          for (final m in msgs)
+            _ChatBubble(
+              text: '${m['content'] ?? ''}',
+              mine: m['role'] == 'user',
+              at: DateTime.tryParse('${m['at'] ?? ''}') ?? DateTime.now(),
+            ),
+        ]);
+      _history
+        ..clear()
+        ..addAll([
+          for (final m in msgs)
+            {
+              'role': m['role'] ?? 'assistant',
+              'content': m['content'] ?? '',
+            },
+        ]);
+    });
   }
 
   void _openPartsSearch({String? initialQuery}) {
@@ -193,8 +309,68 @@ class _HubScreenState extends State<HubScreen> {
     );
   }
 
+  Future<String?> _localTelemetryReply(int carId, String text) async {
+    final aspects = TelemetryChatReply.detectAspects(text);
+    if (aspects.isEmpty) return null;
+    final session = context.read<Session>();
+    final prefs = await SharedPreferences.getInstance();
+    Map<String, dynamic> merged = {};
+    if (carId > 0) {
+      try {
+        final loc = await session.api.carLocation(carId);
+        final sensors = await session.api.carSensors(carId);
+        merged = TelemetryFields.merge(loc, sensors);
+        await CarTelemetryMotion.ingest(
+          carId: carId,
+          location: loc,
+          sensors: sensors,
+        );
+      } catch (_) {}
+    }
+    final snap = <String, String>{
+      'last_voltage_v': prefs.getString(TowChargeAlerts.lastVoltageKey(carId)) ?? '',
+      'last_telemetry_ts': prefs.getString('car_${carId}_last_telemetry_ts') ?? '',
+      'motion_state': '',
+      'last_speed_kmh': '',
+      'last_ignition': '',
+      'last_address': '',
+    };
+    return TelemetryChatReply.formatFromSnapshot(
+      aspects: aspects,
+      merged: merged,
+      prefsLines: snap,
+    );
+  }
+
+  Future<void> _replyLocalAndPersist({
+    required int carId,
+    required String userText,
+    required String reply,
+    VoidCallback? after,
+  }) async {
+    _history
+      ..add({'role': 'user', 'content': userText})
+      ..add({'role': 'assistant', 'content': reply});
+    if (_history.length > 24) _history.removeRange(0, _history.length - 24);
+    CarVoiceWave.instance.speaking();
+    setState(() => _bubbles.add(_ChatBubble(text: reply, mine: false)));
+    if (carId > 0) await _persistChat(carId);
+    Future<void>.delayed(const Duration(milliseconds: 500), () {
+      if (!mounted) return;
+      CarVoiceWave.instance.idle();
+      after?.call();
+    });
+    await _refreshBondMood();
+  }
+
   void _openHubIntent(HubChatIntent intent) {
     switch (intent) {
+      case HubChatIntent.driveControl:
+        _openDriveControls();
+        return;
+      case HubChatIntent.wearQuery:
+      case HubChatIntent.telemetryQuery:
+        return;
       case HubChatIntent.economy:
         _push(const EconomyScreen());
         return;
@@ -230,12 +406,49 @@ class _HubScreenState extends State<HubScreen> {
     });
     CarVoiceWave.instance.thinking();
     _jumpBottom();
+    var carId = 0;
     try {
       final car = session.selectedCar;
       final idRaw = car?['id'];
-      final carId = idRaw is int ? idRaw : int.tryParse('$idRaw') ?? 0;
+      carId = idRaw is int ? idRaw : int.tryParse('$idRaw') ?? 0;
       if (carId > 0) {
         await CarBondService.recordUserChat(carId);
+      }
+
+      // Stage 3.92: chat safety.
+      if (ChatSafety.isHostileUserMessage(text)) {
+        final reply = ChatSafety.softReply();
+        _history
+          ..add({'role': 'user', 'content': text})
+          ..add({'role': 'assistant', 'content': reply});
+        CarVoiceWave.instance.speaking();
+        setState(() => _bubbles.add(_ChatBubble(text: reply, mine: false)));
+        Future<void>.delayed(const Duration(milliseconds: 600), () {
+          if (mounted) CarVoiceWave.instance.idle();
+        });
+        await _persistChat(carId);
+        return;
+      }
+
+      // Stage 3.64: engine verbs → Drive sheet.
+      final lower = text.toLowerCase().replaceAll('ё', 'е');
+      if (RegExp(r'\b(завед|запусти|старт|заглуш|заглуши|останов(и|ить)\s*мотор|выключ(и|ить)\s*мотор)\w*')
+          .hasMatch(lower)) {
+        final reply =
+            'Открываю панель управления двигателем. Подтверждение — по напряжению/зажиганию.';
+        _history
+          ..add({'role': 'user', 'content': text})
+          ..add({'role': 'assistant', 'content': reply});
+        CarVoiceWave.instance.speaking();
+        setState(() => _bubbles.add(_ChatBubble(text: reply, mine: false)));
+        Future<void>.delayed(const Duration(milliseconds: 400), () {
+          if (mounted) {
+            CarVoiceWave.instance.idle();
+            _openDriveControls();
+          }
+        });
+        await _persistChat(carId);
+        return;
       }
 
       // Stage 3.10: parts intent → реальный PartsSearchScreen (ZZap), без fake в чате.
@@ -257,6 +470,7 @@ class _HubScreenState extends State<HubScreen> {
             _openPartsSearch(initialQuery: q.isEmpty ? null : q);
           }
         });
+        await _persistChat(carId);
         await _refreshBondMood();
         return;
       }
@@ -297,26 +511,59 @@ class _HubScreenState extends State<HubScreen> {
         Future<void>.delayed(const Duration(milliseconds: 700), () {
           if (mounted) CarVoiceWave.instance.idle();
         });
+        await _persistChat(carId);
         await _refreshBondMood();
+        return;
+      }
+
+      if (HubWearChatReply.isWearOrMaintenanceQuery(text) && carId > 0) {
+        final reply = await HubWearChatReply.buildReply(
+          carId: carId,
+          userText: text,
+          car: car == null ? null : Map<String, dynamic>.from(car),
+        );
+        await _replyLocalAndPersist(
+          carId: carId,
+          userText: text,
+          reply: reply,
+        );
+        return;
+      }
+
+      final telemetryOnly =
+          carId > 0 ? await _localTelemetryReply(carId, text) : null;
+      if (telemetryOnly != null && telemetryOnly.isNotEmpty) {
+        await _replyLocalAndPersist(
+          carId: carId,
+          userText: text,
+          reply: telemetryOnly,
+        );
         return;
       }
 
       // Stage 3.35: slim Hub intents → реальные экраны.
       final intent = detectHubChatIntent(text);
       if (intent != HubChatIntent.none) {
-        final reply = hubChatIntentReply(intent);
-        _history
-          ..add({'role': 'user', 'content': text})
-          ..add({'role': 'assistant', 'content': reply});
-        if (_history.length > 24) _history.removeRange(0, _history.length - 24);
-        CarVoiceWave.instance.speaking();
-        setState(() => _bubbles.add(_ChatBubble(text: reply, mine: false)));
-        Future<void>.delayed(const Duration(milliseconds: 450), () {
-          if (!mounted) return;
-          CarVoiceWave.instance.idle();
-          _openHubIntent(intent);
-        });
-        await _refreshBondMood();
+        var reply = hubChatIntentReply(intent);
+        if (reply.isEmpty && intent == HubChatIntent.wearQuery && carId > 0) {
+          reply = await HubWearChatReply.buildReply(
+            carId: carId,
+            userText: text,
+            car: car == null ? null : Map<String, dynamic>.from(car),
+          );
+        }
+        if (reply.isEmpty &&
+            intent == HubChatIntent.telemetryQuery &&
+            carId > 0) {
+          reply = await _localTelemetryReply(carId, text) ??
+              'Нет свежей телематики — открой карту или подожди обновления.';
+        }
+        await _replyLocalAndPersist(
+          carId: carId,
+          userText: text,
+          reply: reply.isEmpty ? 'Открываю…' : reply,
+          after: () => _openHubIntent(intent),
+        );
         return;
       }
 
@@ -343,16 +590,18 @@ class _HubScreenState extends State<HubScreen> {
       Future<void>.delayed(const Duration(milliseconds: 900), () {
         if (mounted) CarVoiceWave.instance.idle();
       });
+      await _persistChat(carId);
       await _refreshBondMood();
     } catch (e) {
       CarVoiceWave.instance.idle();
       setState(
         () => _bubbles.add(
-          _ChatBubble(text: 'Не удалось ответить: $e', mine: false),
+          _ChatBubble(text: HubChatTierErrors.messageFor(e), mine: false),
         ),
       );
     } finally {
       if (mounted) setState(() => _sending = false);
+      if (carId > 0) await _persistChat(carId);
       _jumpBottom();
     }
   }
@@ -433,9 +682,17 @@ class _HubScreenState extends State<HubScreen> {
         title: 'Достижения',
         tabs: const ['Достижения', 'Информация'],
         initialIndex: tab,
-        pages: const [
-          AchievementsScreen(embedInParent: true),
-          CarMemoryScreen(embedInParent: true),
+        pages: [
+          const AchievementsScreen(embedInParent: true),
+          CarMemoryScreen(
+            embedInParent: true,
+            onTellStory: () {
+              Navigator.of(context).pop();
+              _prefillHubChat(
+                'Расскажи нашу историю — что ты помнишь обо мне и о машине?',
+              );
+            },
+          ),
         ],
       ),
     );
@@ -596,6 +853,16 @@ class _HubScreenState extends State<HubScreen> {
   Widget build(BuildContext context) {
     final session = context.watch<Session>();
     final name = session.carTitle;
+    final watchCarId = session.selectedCarId ?? 0;
+    if (watchCarId > 0 && watchCarId != _loadedChatCarId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted || watchCarId == _loadedChatCarId) return;
+        _loadedChatCarId = watchCarId;
+        await _restoreChat(watchCarId);
+        if (_bubbles.isEmpty) _ensureGreeting();
+        await _refreshBondMood();
+      });
+    }
     final tourSteps = FeatureTourService.steps();
     final tourIndex = _tourStep;
 
@@ -610,7 +877,7 @@ class _HubScreenState extends State<HubScreen> {
             dark: false,
             showBack: _chatOpen,
             onBack: () => setState(() => _chatOpen = false),
-            onProfile: () => _openAchievements(tab: 0),
+            onProfile: () => _push(const CarSoulProfileScreen()),
             onCars: () => _push(const CarsScreen()),
             onSettings: _openSettings,
             onLogout: () => context.read<Session>().logout(),
@@ -738,7 +1005,22 @@ class _HubScreenState extends State<HubScreen> {
     );
   }
 
+  Color _docExpiryAccent() {
+    switch (_docExpirySeverity) {
+      case CarDocumentExpirySeverity.expired:
+        return HubTheme.primary;
+      case CarDocumentExpirySeverity.urgent:
+        return HubTheme.statusWarn;
+      case CarDocumentExpirySeverity.soft:
+        return HubTheme.primary;
+      case CarDocumentExpirySeverity.none:
+        return HubTheme.primary;
+    }
+  }
+
   Widget _buildHome(String name) {
+    final session = context.watch<Session>();
+  final showFree = FreeTierUi.isFreeMe(session.me);
     return LayoutBuilder(
       builder: (context, constraints) {
         final short = constraints.maxHeight < 420;
@@ -761,6 +1043,10 @@ class _HubScreenState extends State<HubScreen> {
           child: Column(
             children: [
               const LiveTelematicsStrip(),
+              if (showFree) ...[
+                const SizedBox(height: 8),
+                FreeTierUi.hubBanner(context),
+              ],
               if (_docExpiryHint != null) ...[
                 const SizedBox(height: 8),
                 Material(
@@ -776,8 +1062,8 @@ class _HubScreenState extends State<HubScreen> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.event_note_outlined,
-                              color: HubTheme.primary, size: 20),
+                          Icon(Icons.event_note_outlined,
+                              color: _docExpiryAccent(), size: 20),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
@@ -1008,14 +1294,21 @@ class _HubScreenState extends State<HubScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      Text(
-                        b.text,
-                        style: TextStyle(
-                          color: b.mine ? Colors.white : HubTheme.primaryText,
-                          fontSize: 15.5,
-                          height: 1.38,
+                      if (!b.mine && isDiagnosticChatText(b.text))
+                        DiagnosticMessageBody(
+                          text: b.text,
+                          onDarkBubble: b.mine,
+                        )
+                      else
+                        Text(
+                          b.text,
+                          style: TextStyle(
+                            color:
+                                b.mine ? Colors.white : HubTheme.primaryText,
+                            fontSize: 15.5,
+                            height: 1.38,
+                          ),
                         ),
-                      ),
                       const SizedBox(height: 4),
                       Text(
                         '$hh:$mm',

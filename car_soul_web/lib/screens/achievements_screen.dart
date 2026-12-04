@@ -6,6 +6,7 @@ import '../services/virtual_odometer_service.dart';
 import '../session.dart';
 import '../ui/hub_state_widgets.dart';
 import '../ui/hub_theme.dart';
+import '../widgets/achievement_badge_icon.dart';
 import 'our_path_screen.dart';
 
 class AchievementsScreen extends StatefulWidget {
@@ -240,13 +241,10 @@ class _AchievementsScreenState extends State<AchievementsScreen> {
                       ),
                       child: Row(
                         children: [
-                          Icon(
-                            a.unlocked
-                                ? Icons.military_tech
-                                : Icons.lock_outline,
-                            color: a.unlocked
-                                ? HubTheme.primary
-                                : HubTheme.mutedTextOf(context),
+                          AchievementBadgeIcon(
+                            badgeKey: a.key,
+                            size: 44,
+                            unlocked: a.unlocked,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
