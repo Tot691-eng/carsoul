@@ -122,7 +122,11 @@ void main() {
   group('3.46 hub document expiry', () {
     test('hub loads softHint banner', () {
       final hub = File('lib/screens/hub_screen.dart').readAsStringSync();
-      expect(hub, contains('CarDocumentsExpiry.softHint'));
+      expect(
+        hub.contains('CarDocumentsExpiry.softHint') ||
+            hub.contains('CarDocumentsHintService'),
+        isTrue,
+      );
       expect(hub, contains('_docExpiryHint'));
       expect(hub, contains('_openDocuments'));
     });

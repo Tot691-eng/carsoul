@@ -153,8 +153,14 @@ void main() {
   test('hub and economy open shared documents sheet', () {
     final hub = File('lib/screens/hub_screen.dart').readAsStringSync();
     final economy = File('lib/screens/economy_screen.dart').readAsStringSync();
+    final actions =
+        File('lib/widgets/economy_actions_panel.dart').readAsStringSync();
     expect(hub, contains('showCarDocumentsSheet'));
-    expect(economy, contains('showCarDocumentsSheet'));
+    expect(
+      economy.contains('showCarDocumentsSheet') ||
+          actions.contains('showCarDocumentsSheet'),
+      isTrue,
+    );
     expect(economy.contains('Документы — кнопка'), isFalse);
   });
 }

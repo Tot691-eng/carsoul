@@ -358,6 +358,110 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 - Hub overlay tour + Settings reset.
 - Spotlight hole animation — LIMIT.
 
+### Stage 3.58 — Component mileage at replace — **DONE (PARTIAL)** ✓
+
+- `LocalStore` component install km; Service wear bars input.
+
+### Stage 3.59–3.63 — Hub chat persistence / telemetry replies — **DONE (PARTIAL)** ✓
+
+- `ChatPersistenceService`, local telemetry/wear chat replies.
+
+### Stage 3.64 — Engine verbs → Drive sheet — **DONE (PARTIAL)** ✓
+
+- Hub chat opens drive controls; EngineRun LIMIT on web.
+
+### Stage 3.65–3.70 — Map / garage social depth — **DONE (PARTIAL)** ✓
+
+- Community votes, listings, feeds (see 3.15–3.21 + 3.71–3.72 APIs).
+
+### Stage 3.71 — Garage post likes — **DONE (PARTIAL)** ✓
+
+- `ApiClient` like/unlike social posts.
+
+### Stage 3.72 — Garage comments — **DONE (PARTIAL)** ✓
+
+- Comment APIs + sheets on feed.
+
+### Stage 3.73–3.77 — Garage UI sheets — **DONE (PARTIAL)** ✓
+
+- Listing detail, comments, report, route attach on posts.
+
+### Stage 3.78 — Economy daily chart — **DONE (PARTIAL)** ✓
+
+- `economy_daily_chart.dart` local period bars.
+
+### Stage 3.79–3.81 — Economy / insights polish — **DONE (PARTIAL)** ✓
+
+- Mileage cache, savings honesty (3.52 follow-up).
+
+### Stage 3.82 — Map weather chip — **DONE (PARTIAL / LIMIT)** ✓
+
+- Open-Meteo chip behind feature flag (off by default).
+
+### Stage 3.83–3.85 — Telemetry poll gate + hub density — **DONE (PARTIAL)** ✓
+
+- `telemetry_poll_gate.dart`; hub chat car switch restore.
+
+### Stage 3.86 — Map routing car/foot toggle — **DONE (PARTIAL)** ✓
+
+- `profile` query on `/routing/route`; foot fallback LIMIT.
+
+### Stage 3.87 — Proactive hub tips — **DONE (PARTIAL)** ✓
+
+- `proactive_chat_web.dart` ≤1 bubble/day (service/docs/mood).
+
+### Stage 3.88 — Document expiry severity — **DONE (PARTIAL)** ✓
+
+- `CarDocumentsExpiry.nearestStatus` + hub chip colors.
+
+### Stage 3.89 — Free tier banner — **DONE (PARTIAL)** ✓
+
+- `free_tier_ui.dart` on Hub → TrackerBenefits / Settings.
+
+### Stage 3.90 — VIN entry sheet — **DONE (PARTIAL)** ✓
+
+- `vin_entry_sheet.dart` on CarDetails; photo LIMIT.
+
+### Stage 3.91 — Garage onboarding — **DONE (PARTIAL)** ✓
+
+- `garage_onboarding.dart` first MyGarage visit.
+
+### Stage 3.92 — Chat safety — **DONE (PARTIAL)** ✓
+
+- `chat_safety.dart` soft reply in Hub.
+
+### Stage 3.93 — Diagnostic bubble sections — **DONE (PARTIAL)** ✓
+
+- `diagnostic_message_body.dart` markdown-ish AI layout.
+
+### Stage 3.94 — DM thread retry — **DONE (PARTIAL)** ✓
+
+- Snackbar «Повторить» on send fail.
+
+### Stage 3.95 — Info screen cleanup — **DONE** ✓
+
+- Unused `info_screen.dart` removed; use `CarMemoryScreen`.
+
+### Stage 3.96 — Achievement badge icons — **DONE (PARTIAL)** ✓
+
+- `achievement_badge_icon.dart` on Achievements.
+
+### Stage 3.97 — Car felt age label — **DONE (PARTIAL)** ✓
+
+- `CarFeltAgeService` on `CarSoulProfileScreen`.
+
+### Stage 3.98 — Route track GPS filter — **DONE (PARTIAL)** ✓
+
+- `GpsSegmentFilter.filterRouteTrack` before save/draw.
+
+### Stage 3.99 — Hub 402/429 honesty — **DONE (PARTIAL)** ✓
+
+- `hub_chat_tier_errors.dart` in chat catch.
+
+### Stage 3.100 — Parity docs + tests — **DONE** ✓
+
+- This roadmap block + `WEB_PARITY_STAGE3_58_100_REPORT.md` + `stage386_100_parity_test.dart`.
+
 ---
 
 ## Регрессия на каждом коммите

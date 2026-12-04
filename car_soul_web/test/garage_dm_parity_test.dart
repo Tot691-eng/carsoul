@@ -11,7 +11,10 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      // Не перекрывать поиск чатов one-time onboarding-ом.
+      'garage_onboarding_seen_v1': true,
+    });
   });
 
   testWidgets('MyGarage chats tab shows search, not stub', (tester) async {
