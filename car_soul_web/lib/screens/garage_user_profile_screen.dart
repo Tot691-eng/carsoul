@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../services/garage_favorites_store.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
 import 'garage_chat_thread_screen.dart';
 
-/// Профиль пользователя гаража (slim): API-профиль + дружба + чат.
+/// Профиль пользователя гаража (slim): API-профиль + дружба + чат + shop favorites.
 class GarageUserProfileScreen extends StatefulWidget {
   const GarageUserProfileScreen({
     super.key,
@@ -26,11 +27,19 @@ class _GarageUserProfileScreenState extends State<GarageUserProfileScreen> {
   bool _busy = false;
   String? _error;
   Map<String, dynamic>? _profile;
+  List<Map<String, dynamic>> _listings = const [];
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  int? get _myUserId {
+    final me = context.read<Session>().me;
+    final id = me?['id'] ?? me?['user_id'];
+    if (id is int) return id;
+    return int.tryParse('$id');
   }
 
   void _snack(String t) {
@@ -44,11 +53,22 @@ class _GarageUserProfileScreenState extends State<GarageUserProfileScreen> {
       _error = null;
     });
     try {
-      final data =
-          await context.read<Session>().api.getSocialUserProfile(widget.userId);
+      final api = context.read<Session>().api;
+      final data = await api.getSocialUserProfile(widget.userId);
+      final all = await api.listings();
+      final owned = all.where((l) {
+        final oid = l['owner_user_id'] ?? l['user_id'] ?? l['author_id'];
+        final id = oid is int ? oid : int.tryParse('$oid');
+        return id == widget.userId;
+      }).toList();
+      final flagged = await GarageFavoritesStore.applyListingFavoriteFlags(
+        _myUserId,
+        owned,
+      );
       if (!mounted) return;
       setState(() {
         _profile = data;
+        _listings = flagged;
         _loading = false;
       });
     } catch (e) {
@@ -58,6 +78,21 @@ class _GarageUserProfileScreenState extends State<GarageUserProfileScreen> {
         _loading = false;
       });
     }
+  }
+
+  Future<void> _toggleListingFavorite(Map<String, dynamic> listing) async {
+    final uid = _myUserId;
+    final id = '${listing['id'] ?? ''}';
+    if (uid == null || id.isEmpty) return;
+    final next = listing['isFavorite'] != true;
+    await GarageFavoritesStore.setListingFavorite(uid, listing, next);
+    if (!mounted) return;
+    setState(() {
+      _listings = [
+        for (final p in _listings)
+          if ('${p['id']}' == id) {...p, 'isFavorite': next} else p,
+      ];
+    });
   }
 
   String get _status => (_profile?['friendship_status'] ?? 'none').toString();
@@ -306,6 +341,55 @@ class _GarageUserProfileScreenState extends State<GarageUserProfileScreen> {
                             ),
                             child: Text(
                               (p['content'] ?? p['text'] ?? '').toString(),
+                            ),
+                          ),
+                      const SizedBox(height: 20),
+                      Text(
+                        'Объявления',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 16,
+                          color: HubTheme.textOf(context),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      if (_listings.isEmpty)
+                        Text(
+                          'Пока нет объявлений',
+                          style: TextStyle(color: muted),
+                        )
+                      else
+                        for (final l in _listings)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(
+                              Icons.storefront,
+                              color: HubTheme.primary,
+                            ),
+                            title: Text(
+                              (l['title'] ?? l['name'] ?? 'Объявление')
+                                  .toString(),
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            subtitle: Text(
+                              (l['price_label'] ??
+                                      l['priceLabel'] ??
+                                      l['price'] ??
+                                      '')
+                                  .toString(),
+                            ),
+                            trailing: IconButton(
+                              tooltip: 'Избранное',
+                              onPressed: () => _toggleListingFavorite(l),
+                              icon: Icon(
+                                l['isFavorite'] == true
+                                    ? Icons.star_rounded
+                                    : Icons.star_outline_rounded,
+                                color: l['isFavorite'] == true
+                                    ? const Color(0xFFF9A825)
+                                    : muted,
+                              ),
                             ),
                           ),
                     ],
