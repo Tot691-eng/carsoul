@@ -171,7 +171,7 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 ### Stage 3.20 — Community map filter rail — **DONE (PARTIAL)** ✓
 
 - Left vertical category rail when community layer on.
-- Filter prefs persist / map-move reload — LIMIT.
+- Filter prefs persistence — LIMIT (map-move reload → 3.27).
 
 ### Stage 3.21 — Garage profile listing favorites — **DONE (PARTIAL)** ✓
 
@@ -187,6 +187,31 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 
 - After command wait/fail: honest BROWSER_LIMIT SMS dialog.
 - Real SMS send — BLOCKED/BROWSER_LIMIT.
+
+### Stage 3.24 — Nearest parking POI — **DONE (PARTIAL)** ✓
+
+- `NearbyPoiKind.parking` + `NearestParkingScreen` (Overpass/Nominatim, 5 км).
+- Live parking availability / paid zones — LIMIT.
+
+### Stage 3.25 — Garage route publish — **DONE (PARTIAL)** ✓
+
+- Trip «В гараж»: GPX upload + social post with `location` route payload.
+- Full Android GarageRoute editor / difficulty UI — LIMIT.
+
+### Stage 3.26 — Repairs share + STO — **DONE (PARTIAL)** ✓
+
+- Clipboard заказ-наряд; repairs AppBar → nearest STO.
+- Scan order / component service — LIMIT.
+
+### Stage 3.27 — Community map-move reload — **DONE (PARTIAL)** ✓
+
+- 600 ms debounce `_scheduleCommunityReload` on gesture when layer on.
+- Filter prefs persistence — LIMIT.
+
+### Stage 3.28 — Engine transition text — **DONE (PARTIAL)** ✓
+
+- `refreshDisplay` returns `transitionText`; drive sheet statusLine.
+- Full Android voice/emotion event bus — LIMIT.
 
 ---
 
