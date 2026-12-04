@@ -183,6 +183,16 @@ class LocalStore {
   static const sosContactsKey = 'sos_emergency_contacts_v1';
   static const mapFabRightKey = 'map_car_me_fab_right';
   static const lastYookassaPaymentKey = 'last_yookassa_payment_id_v1';
+  /// Как Android `AppConstants.appIntroCompletedKey`.
+  static const appIntroCompletedKey = 'app_intro_completed_v1';
+
+  static Future<bool> loadAppIntroCompleted() async {
+    return (await _p).getBool(appIntroCompletedKey) ?? false;
+  }
+
+  static Future<void> saveAppIntroCompleted(bool v) async {
+    await (await _p).setBool(appIntroCompletedKey, v);
+  }
 
   static Future<String> loadThemeMode() async {
     return (await _p).getString(themeModeKey) ?? 'system';

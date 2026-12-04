@@ -134,6 +134,12 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 - `CommunityMapCategories` + point model; client FilterChips on map sheet.
 - Markers by category icon; radius 45 км; vote/create — LIMIT.
 
+### Stage 3.14 — App intro — **DONE (PARTIAL)** ✓
+
+- `AppIntroScreen` 3 slides + `app_intro_completed_v1`.
+- Splash → intro (once) → login/shell.
+- Full onboarding/phases — LIMIT.
+
 ---
 
 ## Регрессия на каждом коммите

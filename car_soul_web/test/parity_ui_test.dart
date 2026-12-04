@@ -1,4 +1,5 @@
 import 'package:car_soul_web/api_client.dart';
+import 'package:car_soul_web/local_store.dart';
 import 'package:car_soul_web/main.dart';
 import 'package:car_soul_web/screens/login_screen.dart';
 import 'package:car_soul_web/session.dart';
@@ -7,8 +8,11 @@ import 'package:car_soul_web/ui/car_name_hint.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('accusative hint for female nicknames', () {
     expect(carNameAccusativeHint('Ласточка'), 'Спроси Ласточку...');
     expect(carNameAccusativeHint('Малыш'), 'Спроси Малыш...');
@@ -41,6 +45,9 @@ void main() {
   });
 
   testWidgets('app boots to login when logged out', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      LocalStore.appIntroCompletedKey: true,
+    });
     final session = Session()..ready = true;
     await tester.pumpWidget(
       CarSoulWebApp(session: session, theme: ThemeController()),

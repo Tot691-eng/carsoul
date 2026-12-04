@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../local_store.dart';
+import '../ui/hub_theme.dart';
+import 'app_intro_screen.dart';
+
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key, required this.onDone});
 
@@ -10,17 +14,30 @@ class SplashScreen extends StatefulWidget {
 }
 
 class _SplashScreenState extends State<SplashScreen> {
+  bool _showIntro = false;
+
   @override
   void initState() {
     super.initState();
-    Future<void>.delayed(const Duration(milliseconds: 900), () {
-      if (!mounted) return;
+    Future<void>.delayed(const Duration(milliseconds: 900), _afterSplash);
+  }
+
+  Future<void> _afterSplash() async {
+    if (!mounted) return;
+    final done = await LocalStore.loadAppIntroCompleted();
+    if (!mounted) return;
+    if (done) {
       widget.onDone();
-    });
+      return;
+    }
+    setState(() => _showIntro = true);
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_showIntro) {
+      return AppIntroScreen(onFinished: widget.onDone);
+    }
     return Scaffold(
       backgroundColor: Colors.white,
       body: Center(
@@ -33,7 +50,7 @@ class _SplashScreenState extends State<SplashScreen> {
             errorBuilder: (_, __, ___) => const Icon(
               Icons.directions_car_filled_rounded,
               size: 88,
-              color: Color(0xFFB30000),
+              color: HubTheme.primary,
             ),
           ),
         ),

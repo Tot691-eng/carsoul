@@ -39,7 +39,7 @@
 | Billing / tariffs | Settings billing card | create-payment / sync | PARTIAL | Live YooKassa VERIFY |
 | Achievements / bond | Achievements shell | local | PARTIAL | Sync/backend bond if required |
 | Car memory / Our path | — | local insights | MISSING | Порт экранов |
-| Onboarding / intro / phases | Splash only | — | PARTIAL | Marketing/onboarding flows |
+| Onboarding / intro / phases | Splash + AppIntro | — | **PARTIAL** | **3.14** intro; phases/onboarding LIMIT |
 | Tracker benefits | экран + Settings/Map/Drive | — | **PARTIAL** | 3.9; TariffChangeSheet LIMIT |
 | Parking / toll / fuel deals | Economy cats only | — | MISSING | Отдельные экраны Android |
 | Nearest service/inspection | screens + Service entry | OSM NearbyPoi | **PARTIAL** | 3.8; booking LIMIT |
