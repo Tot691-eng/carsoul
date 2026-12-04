@@ -1,6 +1,6 @@
 # WEB_PARITY_REPORT — соответствие Web ↔ Android
 
-**Дата обновления:** 2026-12-04 (Europe/Moscow) — **Stage 3.14**  
+**Дата обновления:** 2026-12-04 (Europe/Moscow) — **Stage 3.15**  
 **Web:** `car_soul_web` **1.0.17+19**  
 **Эталон:** `car_soul_flutter`  
 **Статус:** частичный перенос — **не** полный parity.  
@@ -36,4 +36,4 @@
 
 ## Stage 3.6 кратко
 
-Сделано: **3.6–3.14** (+ app intro). Push — **BLOCKED**. Full onboarding/phases — LIMIT.
+Сделано: **3.6–3.15** (+ community vote/create). Push — **BLOCKED**. Full onboarding/phases — LIMIT.

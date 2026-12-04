@@ -876,6 +876,36 @@ class ApiClient {
     return const [];
   }
 
+  /// Квота активных меток пользователя — Android `getCommunityMapQuota`.
+  Future<Map<String, dynamic>> communityMapQuota() async {
+    return await get('/community-map/quota');
+  }
+
+  /// Создать общую метку — Android `createCommunityMapPoint`.
+  Future<Map<String, dynamic>> createCommunityMapPoint({
+    required String category,
+    required double latitude,
+    required double longitude,
+    String? title,
+  }) async {
+    return await post('/community-map/points', {
+      'category': category,
+      'latitude': latitude,
+      'longitude': longitude,
+      if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+    });
+  }
+
+  /// Голос за метку — Android `voteCommunityMapPoint` (`yes` / `no`).
+  Future<Map<String, dynamic>> voteCommunityMapPoint({
+    required int pointId,
+    required bool exists,
+  }) async {
+    return await post('/community-map/points/$pointId/vote', {
+      'vote': exists ? 'yes' : 'no',
+    });
+  }
+
   /// Разбор координат из ответа телеметрии (как CarTelemetryCache).
   static (double?, double?) parseLatLon(Map<String, dynamic>? raw) {
     if (raw == null) return (null, null);

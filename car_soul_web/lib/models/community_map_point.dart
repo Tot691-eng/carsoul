@@ -10,24 +10,48 @@ class CommunityMapPoint {
     required this.title,
     required this.lat,
     required this.lon,
+    this.yesCount = 0,
+    this.noCount = 0,
+    this.trustLevel = 'yellow',
+    this.userVote,
   });
 
-  final String id;
+  final int id;
   final String category;
   final String title;
   final double lat;
   final double lon;
+  final int yesCount;
+  final int noCount;
+
+  /// `yellow` | `red` — как Android.
+  final String trustLevel;
+  final String? userVote;
+
+  bool get isRed => trustLevel == 'red';
+
+  String get displayTitle {
+    final t = title.trim();
+    if (t.isNotEmpty) return t;
+    return CommunityMapCategories.labelFor(category);
+  }
 
   static CommunityMapPoint? tryParse(Map<String, dynamic> raw) {
     final (lat, lon) = ApiClient.parseLatLon(raw);
     if (lat == null || lon == null) return null;
-    final id = '${raw['id'] ?? raw['point_id'] ?? '$lat,$lon'}';
+    final rawId = raw['id'] ?? raw['point_id'];
+    final id = rawId is num
+        ? rawId.toInt()
+        : int.tryParse('${rawId ?? ''}');
+    if (id == null) return null;
     final category = (raw['category'] ?? raw['type'] ?? 'custom')
         .toString()
         .trim();
     final title = (raw['title'] ?? raw['name'] ?? raw['label'] ?? '')
         .toString()
         .trim();
+    var trust = (raw['trust_level'] ?? 'yellow').toString().trim();
+    if (trust.isEmpty || trust == 'null') trust = 'yellow';
     return CommunityMapPoint(
       id: id,
       category: category.isEmpty ? CommunityMapCategories.custom : category,
@@ -38,6 +62,10 @@ class CommunityMapPoint {
           : title,
       lat: lat,
       lon: lon,
+      yesCount: (raw['yes_count'] as num?)?.toInt() ?? 0,
+      noCount: (raw['no_count'] as num?)?.toInt() ?? 0,
+      trustLevel: trust,
+      userVote: raw['user_vote']?.toString(),
     );
   }
 }

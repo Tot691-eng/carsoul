@@ -26,7 +26,7 @@
 | Garage community / posts | MyGarage | garage posts/listings | PARTIAL | Add post/listing flows depth |
 | Garage friends | — | friends APIs? | MISSING | `garage_friends_screen` |
 | Garage DM | list + thread | DM APIs | PARTIAL | Profile entry, compose polish |
-| Community map | Map toggle + FilterChips | `/community-map/points` | **PARTIAL** | **3.13** filters; vote/create LIMIT |
+| Community map | Map toggle + FilterChips + vote/create | `/community-map/points|quota|vote` | **PARTIAL** | **3.13–3.15**; rail/persist LIMIT |
 | Map / navigation | flutter_map OSM/Yandex shell | location, track, routes | PARTIAL | Nav layer, follow camera, phone GPS priority rules |
 | Trips history + track | TripHistory + track load | `/telemetry/.../trips|track` | PARTIAL | Quality filters, duplicate trip guards |
 | Telematics Hub strip | LiveTelematicsStrip | location + sensors | PARTIAL→fix | 3.6.1 trust |

@@ -453,6 +453,234 @@ class _MapScreenState extends State<MapScreen> {
     });
   }
 
+  Future<void> _showCommunityVoteDialog(CommunityMapPoint point) async {
+    final trustHint = point.isRed
+        ? 'Подтвердили несколько человек'
+        : 'Подтвердил один человек';
+    final choice = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          point.displayTitle,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        content: Text(
+          'Объект всё ещё на этом месте?\n$trustHint',
+          style: const TextStyle(fontSize: 14),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Нет'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Да'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return;
+    final api = context.read<Session>().api;
+    try {
+      final res = await api.voteCommunityMapPoint(
+        pointId: point.id,
+        exists: choice,
+      );
+      if (res['status'] == 'hidden') {
+        setState(() {
+          _communityPoints =
+              _communityPoints.where((p) => p.id != point.id).toList();
+        });
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Метка снята по голосам пользователей'),
+            ),
+          );
+        }
+      } else {
+        await _loadCommunity();
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Не удалось отправить голос: ${e.message}'),
+            duration: const Duration(seconds: 6),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Не удалось отправить голос: $e'),
+            duration: const Duration(seconds: 6),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _showAddCommunityPointDialog({
+    required double lat,
+    required double lon,
+  }) async {
+    final api = context.read<Session>().api;
+    final token = api.accessToken;
+    if (token == null ||
+        token.isEmpty ||
+        token == 'demo_token' ||
+        token == 'test2_token') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Добавление меток — только с серверным входом'),
+        ),
+      );
+      return;
+    }
+
+    var quotaUsed = 0;
+    var quotaLimit = 100;
+    try {
+      final q = await api.communityMapQuota();
+      quotaUsed = (q['used'] as num?)?.toInt() ?? 0;
+      quotaLimit = (q['limit'] as num?)?.toInt() ?? 100;
+    } catch (_) {}
+    if (!mounted) return;
+
+    var selectedCategory = CommunityMapCategories.pothole;
+    final customTitleCtrl = TextEditingController();
+    final atLimit = quotaUsed >= quotaLimit;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Общая метка для всех'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Увидели на дороге — отметьте. Другие пользователи подтвердят.',
+                  style: TextStyle(fontSize: 13),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Ваши активные метки: $quotaUsed / $quotaLimit'
+                  '${atLimit ? ' (лимит). Слот освободится, когда подтвердят, что объекта больше нет.' : ''}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: atLimit
+                        ? Colors.orange.shade800
+                        : HubTheme.mutedTextOf(context),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  key: ValueKey(selectedCategory),
+                  initialValue: selectedCategory,
+                  decoration: const InputDecoration(labelText: 'Тип'),
+                  items: CommunityMapCategories.list
+                      .map(
+                        (e) => DropdownMenuItem(
+                          value: e['id'],
+                          child: Row(
+                            children: [
+                              Icon(
+                                CommunityMapCategories.iconFor(e['id']!),
+                                size: 20,
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(child: Text(e['label']!)),
+                            ],
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: atLimit
+                      ? null
+                      : (v) {
+                          if (v != null) {
+                            setLocal(() => selectedCategory = v);
+                          }
+                        },
+                ),
+                if (selectedCategory == CommunityMapCategories.custom) ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: customTitleCtrl,
+                    enabled: !atLimit,
+                    decoration: const InputDecoration(
+                      labelText: 'Название',
+                      hintText: 'Например: Узкий проезд',
+                    ),
+                    maxLength: 60,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: atLimit
+                  ? null
+                  : () async {
+                      Navigator.pop(ctx);
+                      try {
+                        await api.createCommunityMapPoint(
+                          category: selectedCategory,
+                          latitude: lat,
+                          longitude: lon,
+                          title: selectedCategory ==
+                                  CommunityMapCategories.custom
+                              ? customTitleCtrl.text
+                              : null,
+                        );
+                        if (!mounted) return;
+                        if (!_communityOn) {
+                          setState(() => _communityOn = true);
+                        }
+                        await _loadCommunity();
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Метка добавлена (жёлтая — ждёт подтверждений)',
+                              ),
+                            ),
+                          );
+                        }
+                      } on ApiException catch (e) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Ошибка: ${e.message}')),
+                          );
+                        }
+                      } catch (e) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Ошибка: $e')),
+                          );
+                        }
+                      }
+                    },
+              child: const Text('Добавить'),
+            ),
+          ],
+        ),
+      ),
+    ).whenComplete(customTitleCtrl.dispose);
+  }
+
   void _openCommunity() {
     showModalBottomSheet<void>(
       context: context,
@@ -522,6 +750,28 @@ class _MapScreenState extends State<MapScreen> {
                         ),
                       ),
                       if (_communityOn) ...[
+                        const SizedBox(height: 8),
+                        FilledButton.tonalIcon(
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            unawaited(
+                              _showAddCommunityPointDialog(
+                                lat: _center.latitude,
+                                lon: _center.longitude,
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.add_location_alt_outlined),
+                          label: const Text('Добавить метку в центре карты'),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Или долгий тап по карте — создать метку в точке',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: HubTheme.mutedTextOf(context),
+                          ),
+                        ),
                         const SizedBox(height: 8),
                         Row(
                           children: [
@@ -847,21 +1097,38 @@ class _MapScreenState extends State<MapScreen> {
         for (final p in _filteredCommunityPoints)
           Marker(
             point: LatLng(p.lat, p.lon),
-            width: 30,
-            height: 30,
+            width: 40,
+            height: 40,
             alignment: Alignment.center,
-            child: Tooltip(
-              message: p.title,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: HubTheme.primary, width: 2),
-                ),
-                child: Icon(
-                  CommunityMapCategories.iconFor(p.category),
-                  size: 16,
-                  color: HubTheme.primary,
+            child: GestureDetector(
+              onTap: () => unawaited(_showCommunityVoteDialog(p)),
+              child: Tooltip(
+                message: p.displayTitle,
+                child: Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: p.isRed
+                          ? const Color(0xFFD32F2F)
+                          : const Color(0xFFFFC107),
+                      width: 3,
+                    ),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x33000000),
+                        blurRadius: 4,
+                        offset: Offset(0, 1),
+                      ),
+                    ],
+                  ),
+                  child: Icon(
+                    CommunityMapCategories.iconFor(p.category),
+                    size: 18,
+                    color: HubTheme.primary,
+                  ),
                 ),
               ),
             ),
@@ -949,6 +1216,14 @@ class _MapScreenState extends State<MapScreen> {
                       '${point.longitude.toStringAsFixed(5)}';
                 });
                 _map.move(point, _map.camera.zoom);
+                if (_communityOn) {
+                  unawaited(
+                    _showAddCommunityPointDialog(
+                      lat: point.latitude,
+                      lon: point.longitude,
+                    ),
+                  );
+                }
               },
               interactionOptions: const InteractionOptions(
                 flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
