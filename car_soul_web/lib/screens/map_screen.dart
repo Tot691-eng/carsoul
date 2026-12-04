@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import '../api_client.dart';
 import '../local_store.dart';
 import '../map_tiles.dart';
+import '../models/community_map_point.dart';
 import '../services/car_telemetry_motion.dart';
 import '../session.dart';
 import '../ui/car_name_hint.dart';
@@ -65,7 +66,8 @@ class _MapScreenState extends State<MapScreen> {
   String? _linkStatus;
   StreamSubscription<Position>? _posSub;
   Timer? _carPoll;
-  List<LatLng> _communityPoints = const [];
+  List<CommunityMapPoint> _communityPoints = const [];
+  Set<String> _communityEnabledCategories = {...CommunityMapCategories.allIds};
   List<LatLng> _routeLine = const [];
   LatLng? _trackStart;
   LatLng? _trackEnd;
@@ -418,60 +420,184 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
+  List<CommunityMapPoint> get _filteredCommunityPoints =>
+      CommunityMapCategories.filter(
+        _communityPoints,
+        _communityEnabledCategories,
+      );
+
   Future<void> _loadCommunity() async {
     final origin = _me ?? _car ?? _center;
     final session = context.read<Session>();
     final points = await session.api.communityMapPoints(
       lat: origin.latitude,
       lon: origin.longitude,
+      radiusKm: 45,
     );
-    final parsed = <LatLng>[];
+    final parsed = <CommunityMapPoint>[];
     for (final p in points) {
-      final (lat, lon) = ApiClient.parseLatLon(p);
-      if (lat != null && lon != null) parsed.add(LatLng(lat, lon));
+      final item = CommunityMapPoint.tryParse(p);
+      if (item != null) parsed.add(item);
     }
     if (!mounted) return;
+    final shown = CommunityMapCategories.filter(
+      parsed,
+      _communityEnabledCategories,
+    );
     setState(() {
       _communityPoints = parsed;
       _cardText = parsed.isEmpty
           ? 'Слой сообщества: точек рядом нет'
-          : 'Слой сообщества: ${parsed.length} точек';
+          : 'Слой сообщества: ${shown.length} из ${parsed.length}';
       _cardOpen = true;
     });
   }
 
   void _openCommunity() {
-    _sheet(
-      'Общие объекты',
-      [
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: _communityOn,
-          activeThumbColor: HubTheme.primary,
-          title: const Text('Показывать слой сообщества'),
-          subtitle: const Text('Точки других водителей Car Soul'),
-          onChanged: (v) {
-            setState(() => _communityOn = v);
-            if (v) unawaited(_loadCommunity());
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheet) {
+            void bump(VoidCallback fn) {
+              setState(fn);
+              setSheet(() {});
+            }
+
+            final shown = CommunityMapCategories.filter(
+              _communityPoints,
+              _communityEnabledCategories,
+            );
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'Общие объекты',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 18,
+                          color: HubTheme.primary,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: _communityOn,
+                        activeThumbColor: HubTheme.primary,
+                        title: const Text('Показывать слой сообщества'),
+                        subtitle:
+                            const Text('Точки других водителей Car Soul'),
+                        onChanged: (v) {
+                          bump(() {
+                            _communityOn = v;
+                            if (v && _communityEnabledCategories.isEmpty) {
+                              _communityEnabledCategories = {
+                                ...CommunityMapCategories.allIds,
+                              };
+                            }
+                          });
+                          if (v) unawaited(_loadCommunity());
+                        },
+                      ),
+                      Text(
+                        _communityOn
+                            ? (_communityPoints.isEmpty
+                                ? 'Слой включён. Загружаю /community-map…'
+                                : 'Показано: ${shown.length} из '
+                                    '${_communityPoints.length}')
+                            : 'Слой выключен.',
+                        style: TextStyle(
+                          color: HubTheme.mutedTextOf(context),
+                        ),
+                      ),
+                      if (_communityOn) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            TextButton(
+                              onPressed: () {
+                                bump(() {
+                                  _communityEnabledCategories = {
+                                    ...CommunityMapCategories.allIds,
+                                  };
+                                });
+                              },
+                              child: const Text('Все'),
+                            ),
+                            TextButton(
+                              onPressed: () {
+                                bump(() => _communityEnabledCategories = {});
+                              },
+                              child: const Text('Скрыть'),
+                            ),
+                            const Spacer(),
+                            TextButton(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                unawaited(_loadCommunity());
+                              },
+                              child: const Text('Обновить'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Категории (клиентский фильтр, без смены API)',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: HubTheme.mutedTextOf(context),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final e in CommunityMapCategories.list)
+                              FilterChip(
+                                avatar: Icon(
+                                  CommunityMapCategories.iconFor(e['id']!),
+                                  size: 16,
+                                ),
+                                label: Text(e['label']!),
+                                selected: _communityEnabledCategories
+                                    .contains(e['id']),
+                                onSelected: (sel) {
+                                  bump(() {
+                                    final next = {
+                                      ..._communityEnabledCategories,
+                                    };
+                                    if (sel) {
+                                      next.add(e['id']!);
+                                    } else {
+                                      next.remove(e['id']);
+                                    }
+                                    _communityEnabledCategories = next;
+                                  });
+                                },
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            );
           },
-        ),
-        Text(
-          _communityOn
-              ? (_communityPoints.isEmpty
-                  ? 'Слой включён. Загружаю /community-map…'
-                  : 'Показано точек: ${_communityPoints.length}')
-              : 'Слой выключен.',
-          style: TextStyle(color: HubTheme.mutedTextOf(context)),
-        ),
-        if (_communityOn)
-          TextButton(
-            onPressed: () {
-              Navigator.pop(context);
-              unawaited(_loadCommunity());
-            },
-            child: const Text('Обновить точки'),
-          ),
-      ],
+        );
+      },
     );
     if (_communityOn) unawaited(_loadCommunity());
   }
@@ -718,19 +844,26 @@ class _MapScreenState extends State<MapScreen> {
           ),
         ),
       if (_communityOn)
-        for (final p in _communityPoints)
+        for (final p in _filteredCommunityPoints)
           Marker(
-            point: p,
-            width: 28,
-            height: 28,
+            point: LatLng(p.lat, p.lon),
+            width: 30,
+            height: 30,
             alignment: Alignment.center,
-            child: Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-                border: Border.all(color: HubTheme.primary, width: 2),
+            child: Tooltip(
+              message: p.title,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: HubTheme.primary, width: 2),
+                ),
+                child: Icon(
+                  CommunityMapCategories.iconFor(p.category),
+                  size: 16,
+                  color: HubTheme.primary,
+                ),
               ),
-              child: const Icon(Icons.place, size: 16, color: HubTheme.primary),
             ),
           ),
     ];

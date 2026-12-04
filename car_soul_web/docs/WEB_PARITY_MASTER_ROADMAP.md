@@ -129,6 +129,11 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 - `sos_help_sheet.dart`: server SOS + contacts SMS/tel/112 + clipboard.
 - Map + Drive entry; SMS desktop = BROWSER_LIMIT; Push friends = BLOCKED.
 
+### Stage 3.13 — Community map filters — **DONE (PARTIAL)** ✓
+
+- `CommunityMapCategories` + point model; client FilterChips on map sheet.
+- Markers by category icon; radius 45 км; vote/create — LIMIT.
+
 ---
 
 ## Регрессия на каждом коммите
