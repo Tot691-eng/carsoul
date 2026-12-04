@@ -1,8 +1,11 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
 import '../local_store.dart';
+import '../services/gpx_service.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
 import '../utils/saved_routes_utils.dart';
@@ -74,6 +77,65 @@ class _RoutesScreenState extends State<RoutesScreen> {
     await LocalStore.saveRoutes(_carId, _items);
   }
 
+  Future<void> _importGpx() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['gpx'],
+      withData: true,
+    );
+    if (result == null || result.files.isEmpty || !mounted) return;
+    final file = result.files.first;
+    final bytes = file.bytes;
+    if (bytes == null || bytes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось прочитать GPX')),
+      );
+      return;
+    }
+    final parsed = GpxService.parseBytes(
+      bytes,
+      fallbackTitle: file.name.replaceAll(RegExp(r'\.gpx$', caseSensitive: false), ''),
+    );
+    if (parsed == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('В GPX мало точек маршрута')),
+      );
+      return;
+    }
+    final item = SavedRoutesUtils.buildLibraryItem(
+      title: parsed.title,
+      track: parsed.points,
+    );
+    setState(() {
+      _items.insert(0, item);
+      _items = SavedRoutesUtils.capKept(_items);
+    });
+    await LocalStore.saveRoutes(_carId, _items);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Импортирован: ${item['title']}')),
+    );
+  }
+
+  Future<void> _exportGpx(Map<String, dynamic> r) async {
+    final track = SavedRoutesUtils.parseTrack(r['track']);
+    if (track.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Нет трека для экспорта')),
+      );
+      return;
+    }
+    final xml = GpxService.buildXml(
+      title: '${r['title'] ?? 'Маршрут'}',
+      points: track,
+    );
+    await Clipboard.setData(ClipboardData(text: xml));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('GPX скопирован в буфер')),
+    );
+  }
+
   void _openOnMap(Map<String, dynamic> r) {
     final parsed = SavedRoutesUtils.parseTrack(r['track']);
     if (parsed.length < 2) {
@@ -105,6 +167,11 @@ class _RoutesScreenState extends State<RoutesScreen> {
         surfaceTintColor: Colors.transparent,
         title: const Text('Маршруты'),
         actions: [
+          IconButton(
+            tooltip: 'Импорт GPX',
+            onPressed: _importGpx,
+            icon: const Icon(Icons.upload_file_outlined),
+          ),
           IconButton(onPressed: _add, icon: const Icon(Icons.add)),
         ],
       ),
@@ -168,6 +235,14 @@ class _RoutesScreenState extends State<RoutesScreen> {
                           TextButton(
                             onPressed: () => _openOnMap(r),
                             child: const Text('На карте'),
+                          ),
+                          IconButton(
+                            tooltip: 'Экспорт GPX',
+                            onPressed: () => _exportGpx(r),
+                            icon: Icon(
+                              Icons.copy_all_outlined,
+                              color: HubTheme.mutedTextOf(context),
+                            ),
                           ),
                           IconButton(
                             onPressed: () async {
