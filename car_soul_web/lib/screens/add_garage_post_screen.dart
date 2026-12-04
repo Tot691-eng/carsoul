@@ -2,22 +2,49 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
+import '../models/route_difficulty.dart';
+import '../services/garage_route_compose_flow.dart';
+import '../services/trip_map_thumb_cache.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
 
-/// Новый пост в гараж: текст + 1–5 фото (как Android, без route/GPX).
+/// Новый пост в гараж: текст + фото; опционально compose маршрута.
 class AddGaragePostScreen extends StatefulWidget {
-  const AddGaragePostScreen({super.key});
+  const AddGaragePostScreen({
+    super.key,
+    this.composeRouteTitle,
+    this.composeInitialDescription,
+    this.composeTrack,
+    this.composeDifficulty = RouteDifficulty.medium,
+  });
+
+  final String? composeRouteTitle;
+  final String? composeInitialDescription;
+  final List<({double lat, double lon})>? composeTrack;
+  final RouteDifficulty composeDifficulty;
 
   @override
   State<AddGaragePostScreen> createState() => _AddGaragePostScreenState();
 }
 
 class _AddGaragePostScreenState extends State<AddGaragePostScreen> {
-  final _desc = TextEditingController();
+  late final TextEditingController _desc;
   final _picker = ImagePicker();
   final List<XFile> _images = [];
+  late RouteDifficulty _difficulty;
   bool _saving = false;
+
+  bool get _composeMode =>
+      widget.composeTrack != null && widget.composeTrack!.length >= 2;
+
+  @override
+  void initState() {
+    super.initState();
+    _desc = TextEditingController(
+      text: widget.composeInitialDescription ?? '',
+    );
+    _difficulty = widget.composeDifficulty;
+  }
 
   @override
   void dispose() {
@@ -77,6 +104,13 @@ class _AddGaragePostScreenState extends State<AddGaragePostScreen> {
       _snack('Напишите текст записи.');
       return;
     }
+    if (_composeMode) {
+      Navigator.pop(
+        context,
+        GarageRouteComposeResult(description: text, difficulty: _difficulty),
+      );
+      return;
+    }
     if (_images.isEmpty) {
       _snack('Добавьте хотя бы одно фото.');
       return;
@@ -122,7 +156,7 @@ class _AddGaragePostScreenState extends State<AddGaragePostScreen> {
       appBar: AppBar(
         backgroundColor: HubTheme.pageOf(context),
         surfaceTintColor: Colors.transparent,
-        title: const Text('Новая запись'),
+        title: Text(_composeMode ? 'Маршрут в гараж' : 'Новая запись'),
         actions: [
           TextButton(
             onPressed: _saving ? null : _publish,
@@ -139,92 +173,119 @@ class _AddGaragePostScreenState extends State<AddGaragePostScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
         children: [
+          if (_composeMode) ...[
+            Center(
+              child: TripMapThumbCache.buildThumb(
+                key: 'compose_${widget.composeRouteTitle}',
+                track: widget.composeTrack!,
+                size: 120,
+              ),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<RouteDifficulty>(
+              initialValue: _difficulty,
+              decoration: const InputDecoration(labelText: 'Сложность'),
+              items: [
+                for (final d in RouteDifficulty.values)
+                  DropdownMenuItem(value: d, child: Text(d.label)),
+              ],
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() => _difficulty = v);
+              },
+            ),
+            const SizedBox(height: 12),
+          ],
           TextField(
             controller: _desc,
             maxLines: 6,
-            decoration: const InputDecoration(
-              hintText: 'Что нового у машины?',
-              border: OutlineInputBorder(),
+            decoration: InputDecoration(
+              hintText: _composeMode
+                  ? 'Описание маршрута'
+                  : 'Что нового у машины?',
+              border: const OutlineInputBorder(),
             ),
           ),
-          const SizedBox(height: 14),
-          Text(
-            'Фото (обязательно, до 5)',
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              color: HubTheme.textOf(context),
+          if (!_composeMode) ...[
+            const SizedBox(height: 14),
+            Text(
+              'Фото (обязательно, до 5)',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: HubTheme.textOf(context),
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (var i = 0; i < _images.length; i++)
-                Stack(
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: FutureBuilder(
-                        future: _images[i].readAsBytes(),
-                        builder: (ctx, snap) {
-                          if (!snap.hasData) {
-                            return Container(
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < _images.length; i++)
+                  Stack(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: FutureBuilder(
+                          future: _images[i].readAsBytes(),
+                          builder: (ctx, snap) {
+                            if (!snap.hasData) {
+                              return Container(
+                                width: 96,
+                                height: 96,
+                                color: Colors.black12,
+                                child: const Center(
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                              );
+                            }
+                            return Image.memory(
+                              snap.data!,
                               width: 96,
                               height: 96,
-                              color: Colors.black12,
-                              child: const Center(
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
+                              fit: BoxFit.cover,
                             );
-                          }
-                          return Image.memory(
-                            snap.data!,
-                            width: 96,
-                            height: 96,
-                            fit: BoxFit.cover,
-                          );
-                        },
-                      ),
-                    ),
-                    Positioned(
-                      right: 0,
-                      top: 0,
-                      child: IconButton(
-                        icon: const Icon(Icons.close, size: 18),
-                        style: IconButton.styleFrom(
-                          backgroundColor: Colors.black54,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.all(4),
-                          minimumSize: const Size(28, 28),
+                          },
                         ),
-                        onPressed: _saving
-                            ? null
-                            : () => setState(() => _images.removeAt(i)),
                       ),
-                    ),
-                  ],
-                ),
-              if (_images.length < 5)
-                InkWell(
-                  onTap: _pick,
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    width: 96,
-                    height: 96,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: HubTheme.hairlineOf(context)),
-                      color: HubTheme.panelOf(context),
-                    ),
-                    child: const Icon(Icons.add_a_photo_outlined,
-                        color: HubTheme.primary),
+                      Positioned(
+                        right: 0,
+                        top: 0,
+                        child: IconButton(
+                          icon: const Icon(Icons.close, size: 18),
+                          style: IconButton.styleFrom(
+                            backgroundColor: Colors.black54,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.all(4),
+                            minimumSize: const Size(28, 28),
+                          ),
+                          onPressed: _saving
+                              ? null
+                              : () => setState(() => _images.removeAt(i)),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-            ],
-          ),
+                if (_images.length < 5)
+                  InkWell(
+                    onTap: _pick,
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      width: 96,
+                      height: 96,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: HubTheme.hairlineOf(context)),
+                        color: HubTheme.panelOf(context),
+                      ),
+                      child: const Icon(Icons.add_a_photo_outlined,
+                          color: HubTheme.primary),
+                    ),
+                  ),
+              ],
+            ),
+          ],
         ],
       ),
     );

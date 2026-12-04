@@ -45,7 +45,10 @@ void main() {
       final trip =
           File('lib/screens/trip_history_screen.dart').readAsStringSync();
       expect(trip, contains('_publishToGarage'));
-      expect(trip, contains('GarageRouteService.publishTrip'));
+      expect(trip, contains('GarageRouteComposeFlow.composeAndPublish'));
+      final compose =
+          File('lib/services/garage_route_compose_flow.dart').readAsStringSync();
+      expect(compose, contains('GarageRouteService.publishTrip'));
       final api = File('lib/api_client.dart').readAsStringSync();
       expect(api, contains('Map<String, dynamic>? location'));
     });
