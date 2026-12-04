@@ -47,6 +47,15 @@ class _GarageUserProfileScreenState extends State<GarageUserProfileScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
   }
 
+  static List<Map<String, dynamic>> _profilePostsFrom(
+    Map<String, dynamic> data,
+  ) {
+    return ((data['posts'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
   Future<void> _load() async {
     setState(() {
       _loading = true;
@@ -55,6 +64,17 @@ class _GarageUserProfileScreenState extends State<GarageUserProfileScreen> {
     try {
       final api = context.read<Session>().api;
       final data = await api.getSocialUserProfile(widget.userId);
+      var posts = ((_profilePostsFrom(data)));
+      if (posts.isEmpty) {
+        try {
+          final feed = await api.socialPosts(pageSize: 80);
+          posts = feed.where((p) {
+            final uid = p['user_id'] ?? p['userId'];
+            final id = uid is int ? uid : int.tryParse('$uid');
+            return id == widget.userId;
+          }).toList();
+        } catch (_) {}
+      }
       final all = await api.listings();
       final owned = all.where((l) {
         final oid = l['owner_user_id'] ?? l['user_id'] ?? l['author_id'];
@@ -67,7 +87,7 @@ class _GarageUserProfileScreenState extends State<GarageUserProfileScreen> {
       );
       if (!mounted) return;
       setState(() {
-        _profile = data;
+        _profile = {...data, if (posts.isNotEmpty) 'posts': posts};
         _listings = flagged;
         _loading = false;
       });

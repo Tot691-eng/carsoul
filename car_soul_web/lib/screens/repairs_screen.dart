@@ -1,14 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
-
-import '../api_client.dart';
 import '../local_store.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
 import '../services/repair_component_update_service.dart';
 import '../utils/service_component_map.dart';
+import 'add_edit_repair_screen.dart';
 import 'nearest_service_stations_screen.dart';
 
 class RepairsScreen extends StatefulWidget {
@@ -25,6 +23,7 @@ class _RepairsScreenState extends State<RepairsScreen> {
   List<Map<String, dynamic>> _trash = [];
   bool _loading = true;
   bool _trashExpanded = false;
+  bool _refreshBadge = false;
 
   Object? get _carId => context.read<Session>().selectedCar?['id'];
 
@@ -45,132 +44,19 @@ class _RepairsScreenState extends State<RepairsScreen> {
     });
   }
 
-  Future<void> _scanWorkOrderInto(
-    TextEditingController title,
-    TextEditingController cost,
-    TextEditingController note,
-  ) async {
-    final picked = await ImagePicker().pickImage(
-      source: ImageSource.gallery,
-      maxWidth: 2000,
-      imageQuality: 85,
-    );
-    if (picked == null || !mounted) return;
-    final api = context.read<Session>().api;
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const Center(child: CircularProgressIndicator()),
-    );
-    try {
-      final bytes = await picked.readAsBytes();
-      final res = await api.recognizeDocumentFromPhoto(
-            bytes: bytes,
-            filename: picked.name.isEmpty ? 'work_order.jpg' : picked.name,
-            docType: 'work_order',
-          );
-      if (mounted) Navigator.of(context).pop();
-      final fieldsRaw = res['fields'];
-      if (fieldsRaw is! Map) return;
-      final fields = <String, String>{};
-      for (final e in fieldsRaw.entries) {
-        final v = e.value?.toString().trim() ?? '';
-        if (v.isNotEmpty) fields['${e.key}'] = v;
-      }
-      for (final k in ['title', 'works', 'work', 'description']) {
-        final v = (fields[k] ?? '').trim();
-        if (v.isNotEmpty) {
-          title.text = v;
-          break;
-        }
-      }
-      for (final k in ['amount_rub', 'amount', 'total', 'sum', 'cost']) {
-        final v = (fields[k] ?? '').trim();
-        if (v.isEmpty) continue;
-        final digits = v.replaceAll(RegExp(r'[^\d]'), '');
-        if (digits.isNotEmpty) {
-          cost.text = digits;
-          break;
-        }
-      }
-      final noteBits = [
-        for (final k in ['station', 'merchant', 'note', 'comment'])
-          if ((fields[k] ?? '').trim().isNotEmpty) fields[k]!.trim(),
-      ];
-      if (noteBits.isNotEmpty) note.text = noteBits.join(' · ');
-      if (mounted) setState(() {});
-    } on ApiException catch (e) {
-      if (mounted) Navigator.of(context).pop();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.message)),
-        );
-      }
-    } catch (e) {
-      if (mounted) Navigator.of(context).pop();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('OCR: $e')),
-        );
-      }
-    }
-  }
+  /// Stage 3.31: скан заказ-наряда → AddEditRepair (OCR work_order).
+  Future<void> _scanWorkOrderInto() => _edit();
 
   Future<void> _edit({Map<String, dynamic>? existing}) async {
-    final title = TextEditingController(text: existing?['title']?.toString());
-    final cost = TextEditingController(
-      text: existing == null ? '' : '${existing['cost'] ?? ''}',
-    );
-    final note = TextEditingController(text: existing?['note']?.toString());
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(existing == null ? 'Новый ремонт' : 'Редактировать'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: () => _scanWorkOrderInto(title, cost, note),
-                  icon: const Icon(Icons.document_scanner_outlined),
-                  label: const Text('Скан заказ-наряда'),
-                ),
-              ),
-              TextField(
-                controller: title,
-                decoration: const InputDecoration(labelText: 'Что сделали'),
-              ),
-              TextField(
-                controller: cost,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Сумма, ₽'),
-              ),
-              TextField(
-                controller: note,
-                decoration: const InputDecoration(labelText: 'Комментарий'),
-                maxLines: 2,
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Сохранить'),
-          ),
-        ],
+    final item = await Navigator.of(context).push<Map<String, dynamic>>(
+      MaterialPageRoute(
+        builder: (_) => AddEditRepairScreen(existing: existing),
       ),
     );
-    if (ok != true || !mounted) return;
-    final t = title.text.trim();
+    if (item == null || !mounted) return;
+    final t = '${item['title'] ?? ''}'.trim();
     if (t.isEmpty) return;
-    final noteText = note.text.trim();
+    final noteText = (item['note']?.toString() ?? '').trim();
     final matched = RepairComponentUpdateService.matchComponentsFromWorkNames([
       t,
       if (noteText.isNotEmpty) noteText,
@@ -178,22 +64,21 @@ class _RepairsScreenState extends State<RepairsScreen> {
     final componentId = matched.isEmpty
         ? ServiceComponentMap.guessId(t, note: noteText)
         : matched.first;
-    final costRub = int.tryParse(cost.text.trim()) ?? 0;
-    final item = {
-      'id': existing?['id'] ??
-          DateTime.now().millisecondsSinceEpoch.toString(),
-      'title': t,
-      'cost': costRub,
-      'note': noteText,
-      'date': existing?['date'] ?? DateTime.now().toIso8601String(),
-      if (componentId != null) 'component_id': componentId,
-    };
+    final costRub = (item['cost'] as num?)?.toInt() ?? 0;
     setState(() {
       if (existing == null) {
-        _items.insert(0, item);
+        _items.insert(0, {
+          ...item,
+          if (componentId != null) 'component_id': componentId,
+        });
       } else {
         final i = _items.indexWhere((e) => e['id'] == existing['id']);
-        if (i >= 0) _items[i] = item;
+        if (i >= 0) {
+          _items[i] = {
+            ...item,
+            if (componentId != null) 'component_id': componentId,
+          };
+        }
       }
     });
     await LocalStore.saveRepairs(_carId, _items);
@@ -457,10 +342,20 @@ class _RepairsScreenState extends State<RepairsScreen> {
         children: [
           Align(
             alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: () => _edit(),
-              icon: const Icon(Icons.add),
-              label: const Text('Добавить'),
+            child: Wrap(
+              spacing: 8,
+              children: [
+                TextButton.icon(
+                  onPressed: _scanWorkOrderInto,
+                  icon: const Icon(Icons.document_scanner_outlined),
+                  label: const Text('Скан заказ-наряда'),
+                ),
+                TextButton.icon(
+                  onPressed: () => _edit(),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Добавить'),
+                ),
+              ],
             ),
           ),
           Expanded(child: _body),
@@ -475,9 +370,27 @@ class _RepairsScreenState extends State<RepairsScreen> {
         title: const Text('История ремонтов'),
         actions: [
           IconButton(
+            tooltip: 'Обновить (stub)',
+            onPressed: () async {
+              setState(() => _refreshBadge = true);
+              await _load();
+              if (mounted) setState(() => _refreshBadge = false);
+            },
+            icon: Badge(
+              isLabelVisible: _refreshBadge,
+              label: const Text(''),
+              child: const Icon(Icons.refresh_rounded),
+            ),
+          ),
+          IconButton(
             tooltip: 'Ближайшие СТО',
             onPressed: _openNearestSto,
             icon: const Icon(Icons.car_repair_outlined),
+          ),
+          IconButton(
+            tooltip: 'Скан заказ-наряда',
+            onPressed: _scanWorkOrderInto,
+            icon: const Icon(Icons.document_scanner_outlined),
           ),
           IconButton(onPressed: () => _edit(), icon: const Icon(Icons.add)),
         ],

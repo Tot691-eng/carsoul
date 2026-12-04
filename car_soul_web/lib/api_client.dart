@@ -499,6 +499,52 @@ class ApiClient {
     throw ApiException('Пустой ответ recognize-document');
   }
 
+  /// Распознать VIN с фото (Android `POST /onboarding/recognize-vin`).
+  Future<Map<String, dynamic>> recognizeVinFromBytes(
+    List<int> bytes, {
+    String filename = 'vin.jpg',
+    String contentType = 'image/jpeg',
+  }) async {
+    Future<http.StreamedResponse> send() async {
+      final req = http.MultipartRequest(
+        'POST',
+        Uri.parse('$_api/onboarding/recognize-vin'),
+      );
+      req.headers.addAll({
+        'Accept': 'application/json',
+        'X-Product': 'carsoul',
+        if (accessToken != null && accessToken!.isNotEmpty)
+          'Authorization': 'Bearer $accessToken',
+      });
+      req.files.add(
+        http.MultipartFile.fromBytes(
+          'file',
+          bytes,
+          filename: filename,
+          contentType: MediaType.parse(contentType),
+        ),
+      );
+      return req.send().timeout(const Duration(seconds: 60));
+    }
+
+    var streamed = await send();
+    var res = await http.Response.fromStream(streamed);
+    if (_isAuthFailure(res.statusCode, null) && await refreshAccessToken()) {
+      streamed = await send();
+      res = await http.Response.fromStream(streamed);
+    }
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw ApiException(
+        'Ошибка распознавания VIN ${res.statusCode}',
+        statusCode: res.statusCode,
+      );
+    }
+    final raw = jsonDecode(utf8.decode(res.bodyBytes));
+    if (raw is Map<String, dynamic>) return raw;
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+    return const {};
+  }
+
   /// Справочник: марки / модели / поколения / годы (как Android ApiService).
   Future<List<String>> vehicleCatalogBrands({String? q}) async {
     final data = await get('/vehicle-catalog/brands');
@@ -771,6 +817,9 @@ class ApiClient {
   }
 
   /// POST /routing/route — тело как Android RouteRequest.
+  ///
+  /// `profile`: `car` | `foot` (пеший). Если backend не поддерживает `foot`,
+  /// ответ может быть 4xx — UI переключает обратно на `car` (LIMIT).
   Future<Map<String, dynamic>> route({
     required double fromLat,
     required double fromLon,
@@ -983,6 +1032,57 @@ class ApiClient {
       if (location != null) 'location': location,
     });
   }
+
+  /// Stage 3.71 — like / unlike (Android likeSocialPost).
+  Future<Map<String, dynamic>> likeSocialPost(int postId) =>
+      post('/social/posts/$postId/like', {});
+
+  Future<Map<String, dynamic>> unlikeSocialPost(int postId) =>
+      delete('/social/posts/$postId/like');
+
+  /// Stage 3.72 — comments (Android getSocialComments / createSocialComment).
+  Future<List<Map<String, dynamic>>> socialPostComments(int postId) async {
+    try {
+      final uri = Uri.parse('$_api/social/posts/$postId/comments');
+      final res = await http
+          .get(uri, headers: _headers())
+          .timeout(const Duration(seconds: 30));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+        if (decoded is List) {
+          return decoded
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+        if (decoded is Map) {
+          final data = Map<String, dynamic>.from(decoded);
+          for (final key in ['items', 'comments', 'results']) {
+            final items = data[key];
+            if (items is List) {
+              return items
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList();
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  Future<List<Map<String, dynamic>>> listSocialComments(int postId) =>
+      socialPostComments(postId);
+
+  Future<Map<String, dynamic>> addSocialPostComment(
+    int postId,
+    String content,
+  ) =>
+      post('/social/posts/$postId/comments', {'content': content});
+
+  Future<Map<String, dynamic>> addSocialComment(int postId, String content) =>
+      addSocialPostComment(postId, content);
 
   Future<Map<String, dynamic>> createMarketplaceListing({
     required String title,

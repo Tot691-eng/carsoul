@@ -1,16 +1,27 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
+import '../local_store.dart';
 import '../services/garage_favorites_store.dart';
 import '../session.dart';
 import '../ui/hub_state_widgets.dart';
 import '../ui/hub_theme.dart';
+import '../utils/feed_route_attachment.dart';
+import '../utils/saved_routes_utils.dart';
+import '../widgets/content_report_sheet.dart';
+import '../widgets/shop_listing_detail_sheet.dart';
+import '../widgets/social_comments_sheet.dart';
+import 'map_screen.dart';
 import 'add_garage_post_screen.dart';
 import 'add_shop_listing_screen.dart';
 import 'cars_screen.dart';
 import 'garage_chat_list_screen.dart';
 import 'garage_friends_screen.dart';
 import 'garage_user_profile_screen.dart';
+import '../widgets/garage_onboarding.dart';
 
 /// «Мой гараж» — лента / чаты / магазин / избранное + filters (3.6.7).
 class MyGarageScreen extends StatefulWidget {
@@ -43,6 +54,9 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
   void initState() {
     super.initState();
     _load();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(showGarageOnboardingIfNeeded(context));
+    });
   }
 
   Future<void> _refreshUnread() async {
@@ -101,6 +115,64 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
       });
       await _refreshUnread();
       await _reloadFavorites();
+    }
+  }
+
+  void _patchPost(String id, Map<String, dynamic> patch) {
+    setState(() {
+      _posts = [
+        for (final p in _posts)
+          if ('${p['id']}' == id) {...p, ...patch} else p,
+      ];
+    });
+  }
+
+  int? _postId(Map<String, dynamic> p) {
+    final id = p['id'];
+    if (id is int) return id;
+    return int.tryParse('$id');
+  }
+
+  bool _postLiked(Map<String, dynamic> p) =>
+      p['is_liked'] == true || p['isLiked'] == true;
+
+  int _postLikeCount(Map<String, dynamic> p) =>
+      ((p['likes_count'] ?? p['like_count'] ?? 0) as num).toInt();
+
+  Future<void> _togglePostLike(Map<String, dynamic> post) async {
+    final postId = _postId(post);
+    if (postId == null) return;
+    final id = '$postId';
+    final wasLiked = _postLiked(post);
+    final prevCount = _postLikeCount(post);
+    final nextLiked = !wasLiked;
+    final nextCount =
+        (prevCount + (nextLiked ? 1 : -1)).clamp(0, 1 << 30);
+    _patchPost(id, {
+      'is_liked': nextLiked,
+      'isLiked': nextLiked,
+      'likes_count': nextCount,
+      'like_count': nextCount,
+    });
+    try {
+      final api = context.read<Session>().api;
+      if (nextLiked) {
+        await api.likeSocialPost(postId);
+      } else {
+        await api.unlikeSocialPost(postId);
+      }
+    } catch (_) {
+      _patchPost(id, {
+        'is_liked': wasLiked,
+        'isLiked': wasLiked,
+        'likes_count': prevCount,
+        'like_count': prevCount,
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не удалось обновить лайк')),
+        );
+      }
     }
   }
 
@@ -401,6 +473,8 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
                           posts: _visiblePosts,
                           onRefresh: _load,
                           onFavorite: _togglePostFavorite,
+                          onLike: _togglePostLike,
+                          onPatchPost: _patchPost,
                         ),
                         GarageChatListScreen(
                           key: _chatListKey,
@@ -420,6 +494,8 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
                           },
                           onTogglePost: _togglePostFavorite,
                           onToggleListing: _toggleListingFavorite,
+                          onLike: _togglePostLike,
+                          onPatchPost: _patchPost,
                         ),
                       ],
                     ),
@@ -480,11 +556,15 @@ class _Feed extends StatelessWidget {
     required this.posts,
     required this.onRefresh,
     required this.onFavorite,
+    required this.onLike,
+    required this.onPatchPost,
     this.shrinkWrap = false,
   });
   final List<Map<String, dynamic>> posts;
   final Future<void> Function() onRefresh;
   final Future<void> Function(Map<String, dynamic> post) onFavorite;
+  final Future<void> Function(Map<String, dynamic> post) onLike;
+  final void Function(String postId, Map<String, dynamic> patch) onPatchPost;
   final bool shrinkWrap;
 
   static int? _authorId(Map<String, dynamic> p) {
@@ -542,6 +622,18 @@ class _Feed extends StatelessWidget {
               .toString();
           final uid = _authorId(p);
           final photos = _photos(p);
+          final postId = p['id'] is int
+              ? p['id'] as int
+              : int.tryParse('${p['id'] ?? ''}');
+          final liked =
+              p['is_liked'] == true || p['isLiked'] == true;
+          final likeCount =
+              ((p['likes_count'] ?? p['like_count'] ?? 0) as num).toInt();
+          final commentCount = ((p['comments_count'] ??
+                  p['comment_count'] ??
+                  0) as num)
+              .toInt();
+          final route = FeedRouteAttachment.fromPost(p);
           return Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -613,6 +705,27 @@ class _Feed extends StatelessWidget {
                               : HubTheme.mutedTextOf(context),
                         ),
                       ),
+                      PopupMenuButton<String>(
+                        onSelected: (v) {
+                          if (v == 'report' && postId != null) {
+                            showContentReportSheet(
+                              context: context,
+                              contentType: 'post',
+                              contentId: '$postId',
+                              contentTitle: content.length > 80
+                                  ? '${content.substring(0, 80)}…'
+                                  : content,
+                              ownerName: author,
+                            );
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          const PopupMenuItem(
+                            value: 'report',
+                            child: Text('Пожаловаться'),
+                          ),
+                        ],
+                      ),
                       if (uid != null)
                         Icon(
                           Icons.chevron_right,
@@ -650,6 +763,46 @@ class _Feed extends StatelessWidget {
                     ),
                   ),
                 ],
+                if (route != null) ...[
+                  const SizedBox(height: 10),
+                  _FeedRouteCard(route: route),
+                ],
+                if (postId != null) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      TextButton.icon(
+                        onPressed: () => onLike(p),
+                        icon: Icon(
+                          liked
+                              ? Icons.favorite_rounded
+                              : Icons.favorite_border_rounded,
+                          size: 20,
+                          color: liked ? HubTheme.primary : null,
+                        ),
+                        label: Text('$likeCount'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () {
+                          showSocialCommentsSheet(
+                            context: context,
+                            postId: postId,
+                            initialCount: commentCount,
+                            onCountChanged: (n) => onPatchPost(
+                              '$postId',
+                              {
+                                'comments_count': n,
+                                'comment_count': n,
+                              },
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.chat_bubble_outline, size: 20),
+                        label: Text('$commentCount'),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           );
@@ -657,6 +810,119 @@ class _Feed extends StatelessWidget {
     );
     if (shrinkWrap) return list;
     return RefreshIndicator(onRefresh: onRefresh, child: list);
+  }
+}
+
+class _FeedRouteCard extends StatelessWidget {
+  const _FeedRouteCard({required this.route});
+
+  final FeedRouteAttachment route;
+
+  Future<void> _saveToLibrary(BuildContext context) async {
+    final session = context.read<Session>();
+    final carId = session.selectedCar?['id'];
+    final track = [
+      for (final p in route.preview) (lat: p.latitude, lon: p.longitude),
+    ];
+    final items = await LocalStore.loadRoutes(carId);
+    final item = SavedRoutesUtils.buildLibraryItem(
+      title: route.title,
+      track: track,
+      difficulty: route.difficultyEnum,
+    );
+    items.insert(0, item);
+    await LocalStore.saveRoutes(
+      carId,
+      SavedRoutesUtils.capKept(items),
+    );
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Сохранено: ${route.title}')),
+      );
+    }
+  }
+
+  void _openMap(BuildContext context) {
+    if (route.preview.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Нет точек маршрута для карты')),
+      );
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MapScreen(
+          initialTrack: [
+            for (final p in route.preview) LatLng(p.latitude, p.longitude),
+          ],
+          trackLabel: route.title,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final diff = route.difficultyEnum.label;
+    final dist = route.distanceKm > 0
+        ? '${route.distanceKm.toStringAsFixed(1)} км'
+        : null;
+    final muted = HubTheme.mutedTextOf(context);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: HubTheme.pageOf(context),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: HubTheme.hairlineOf(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.route_outlined, color: HubTheme.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  route.title,
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            [
+              if (dist != null) dist,
+              if (route.pointsCount > 0) '${route.pointsCount} тчк',
+              if (diff.isNotEmpty) diff,
+            ].join(' · '),
+            style: TextStyle(fontSize: 13, color: muted),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => _openMap(context),
+                  child: const Text('На карте'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: HubTheme.primary,
+                  ),
+                  onPressed: () => _saveToLibrary(context),
+                  child: const Text('В маршруты'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -683,6 +949,7 @@ class _Shop extends StatelessWidget {
         final title = (l['title'] ?? l['name'] ?? 'Объявление').toString();
         final price =
             (l['price_label'] ?? l['price'] ?? '').toString().trim();
+        final condition = (l['condition'] ?? l['state'] ?? '').toString().trim();
         final kind = (l['kind'] ?? '').toString();
         final cat = (l['category'] ?? '').toString();
         final photos = (l['photos'] is List)
@@ -714,24 +981,69 @@ class _Shop extends StatelessWidget {
                 )
               : const Icon(Icons.storefront, color: HubTheme.primary),
           title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-          subtitle: Text(
-            [
-              if (price.isNotEmpty) price,
-              if (kind.isNotEmpty) kind,
-              if (cat.isNotEmpty) cat,
-            ].join(' · '),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (price.isNotEmpty || condition.isNotEmpty)
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    if (price.isNotEmpty)
+                      Chip(
+                        label: Text(price),
+                        visualDensity: VisualDensity.compact,
+                        labelStyle: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12,
+                        ),
+                      ),
+                    if (condition.isNotEmpty)
+                      Chip(
+                        label: Text(condition),
+                        visualDensity: VisualDensity.compact,
+                        labelStyle: const TextStyle(fontSize: 12),
+                      ),
+                  ],
+                ),
+              Text(
+                [
+                  if (kind.isNotEmpty) kind,
+                  if (cat.isNotEmpty) cat,
+                ].join(' · '),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: HubTheme.mutedTextOf(context),
+                ),
+              ),
+            ],
           ),
-          trailing: IconButton(
-            tooltip: 'Избранное',
-            onPressed: () => onFavorite(l),
-            icon: Icon(
-              fav ? Icons.star_rounded : Icons.star_outline_rounded,
-              color: fav
-                  ? const Color(0xFFF9A825)
-                  : HubTheme.mutedTextOf(context),
-            ),
+          isThreeLine: true,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: 'Подробнее',
+                onPressed: () => showShopListingDetailSheet(context, l),
+                icon: Icon(
+                  Icons.info_outline,
+                  color: HubTheme.mutedTextOf(context),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Избранное',
+                onPressed: () => onFavorite(l),
+                icon: Icon(
+                  fav ? Icons.star_rounded : Icons.star_outline_rounded,
+                  color: fav
+                      ? const Color(0xFFF9A825)
+                      : HubTheme.mutedTextOf(context),
+                ),
+              ),
+            ],
           ),
-          onTap: oid == null
+          onTap: () => showShopListingDetailSheet(context, l),
+          onLongPress: oid == null
               ? null
               : () {
                   Navigator.of(context).push(
@@ -753,6 +1065,8 @@ class _FavoritesTab extends StatelessWidget {
     required this.onRefresh,
     required this.onTogglePost,
     required this.onToggleListing,
+    required this.onLike,
+    required this.onPatchPost,
   });
 
   final List<Map<String, dynamic>> posts;
@@ -760,6 +1074,8 @@ class _FavoritesTab extends StatelessWidget {
   final Future<void> Function() onRefresh;
   final Future<void> Function(Map<String, dynamic> post) onTogglePost;
   final Future<void> Function(Map<String, dynamic> listing) onToggleListing;
+  final Future<void> Function(Map<String, dynamic> post) onLike;
+  final void Function(String postId, Map<String, dynamic> patch) onPatchPost;
 
   @override
   Widget build(BuildContext context) {
@@ -820,6 +1136,8 @@ class _FavoritesTab extends StatelessWidget {
               onRefresh: onRefresh,
               onFavorite: onTogglePost,
               shrinkWrap: true,
+              onLike: onLike,
+              onPatchPost: onPatchPost,
             ),
           ],
           if (listings.isNotEmpty) ...[
