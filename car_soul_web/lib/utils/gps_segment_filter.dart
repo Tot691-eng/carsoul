@@ -1,5 +1,18 @@
 import 'dart:math' as math;
 
+/// Точка GPS для расчёта пробега (паритет Android).
+class GpsTrackPoint {
+  const GpsTrackPoint({
+    required this.latitude,
+    required this.longitude,
+    this.timestamp,
+  });
+
+  final double latitude;
+  final double longitude;
+  final DateTime? timestamp;
+}
+
 /// Минимальный порт правил сегментов GPS (Android GpsSegmentFilter).
 class GpsSegmentFilter {
   GpsSegmentFilter._();
@@ -24,6 +37,8 @@ class GpsSegmentFilter {
     if (dtSeconds != null && dtSeconds > 0) {
       final hours = dtSeconds / 3600.0;
       if (hours > 0 && distanceKm / hours > maxSpeedKmh) return false;
+    } else if (distanceKm > 20.0) {
+      return false;
     }
     return true;
   }
@@ -43,6 +58,88 @@ class GpsSegmentFilter {
             math.sin(dLon / 2) *
             math.sin(dLon / 2);
     return 2 * r * math.asin(math.sqrt(a));
+  }
+
+  static List<GpsTrackPoint> dedupeConsecutive(List<GpsTrackPoint> source) {
+    if (source.isEmpty) return const [];
+    final out = <GpsTrackPoint>[source.first];
+    for (var i = 1; i < source.length; i++) {
+      final p = source[i];
+      final last = out.last;
+      if ((p.latitude - last.latitude).abs() < 1e-9 &&
+          (p.longitude - last.longitude).abs() < 1e-9) {
+        continue;
+      }
+      out.add(p);
+    }
+    return out;
+  }
+
+  static double pathLengthKm(List<GpsTrackPoint> points) {
+    if (points.length < 2) return 0.0;
+    var sum = 0.0;
+    for (var i = 1; i < points.length; i++) {
+      final prev = points[i - 1];
+      final cur = points[i];
+      if (!isTrustworthyCoord(prev.latitude, prev.longitude) ||
+          !isTrustworthyCoord(cur.latitude, cur.longitude)) {
+        continue;
+      }
+      final d = haversineKm(
+        prev.latitude,
+        prev.longitude,
+        cur.latitude,
+        cur.longitude,
+      );
+      int? dtSec;
+      final tsPrev = prev.timestamp;
+      final tsCur = cur.timestamp;
+      if (tsPrev != null && tsCur != null) {
+        dtSec = tsCur.difference(tsPrev).inSeconds;
+      }
+      if (isTrustworthySegmentKm(distanceKm: d, dtSeconds: dtSec)) {
+        sum += d;
+      }
+    }
+    return sum;
+  }
+
+  static Map<DateTime, int> dailyKmByDay(List<GpsTrackPoint> points) {
+    if (points.length < 2) return {};
+    final deduped = dedupeConsecutive(points);
+    final byDayKm = <DateTime, double>{};
+    for (var i = 1; i < deduped.length; i++) {
+      final prev = deduped[i - 1];
+      final cur = deduped[i];
+      if (!isTrustworthyCoord(prev.latitude, prev.longitude) ||
+          !isTrustworthyCoord(cur.latitude, cur.longitude)) {
+        continue;
+      }
+      final km = haversineKm(
+        prev.latitude,
+        prev.longitude,
+        cur.latitude,
+        cur.longitude,
+      );
+      int? dtSec;
+      final tsPrev = prev.timestamp;
+      final tsCur = cur.timestamp;
+      if (tsPrev != null && tsCur != null) {
+        dtSec = tsCur.difference(tsPrev).inSeconds;
+      }
+      if (!isTrustworthySegmentKm(distanceKm: km, dtSeconds: dtSec)) {
+        continue;
+      }
+      final ts = cur.timestamp ?? prev.timestamp;
+      if (ts == null) continue;
+      final day = DateTime(ts.year, ts.month, ts.day);
+      byDayKm[day] = (byDayKm[day] ?? 0) + km;
+    }
+    final out = <DateTime, int>{};
+    for (final e in byDayKm.entries) {
+      if (e.value >= 0.5) out[e.key] = e.value.round();
+    }
+    return out;
   }
 
   static double _rad(double d) => d * math.pi / 180.0;

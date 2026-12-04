@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../api_client.dart';
 import '../services/car_telemetry_motion.dart';
+import '../services/mileage_catchup_service.dart';
 import '../services/virtual_odometer_service.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
@@ -76,10 +77,16 @@ class _MapTelemetryPanelState extends State<MapTelemetryPanel> {
       final fallback = mileageRaw is num
           ? mileageRaw.round()
           : int.tryParse('$mileageRaw') ?? 0;
-      final effective = await VirtualOdometerService.getEffectiveMileage(
+      final catchup = await MileageCatchupService.runIfNeeded(
+        api: session.api,
         carId: widget.carId,
         fallbackBaseMileage: fallback,
       );
+      final effective = catchup ??
+          await VirtualOdometerService.getEffectiveMileage(
+            carId: widget.carId,
+            fallbackBaseMileage: fallback,
+          );
 
       final rows = _buildRows(merged, effectiveMileage: effective);
       if (!mounted) return;

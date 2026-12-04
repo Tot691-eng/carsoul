@@ -21,6 +21,8 @@ class VirtualOdometerService {
       'car_${carId}_mileage_manual_lock_until';
   static String _dailyKmLedgerKey(int carId) =>
       'car_${carId}_daily_km_ledger_v1';
+  static String _lastTrackTsProcessedKey(int carId) =>
+      'car_${carId}_last_track_ts_processed';
 
   static DateTime _dayKey(DateTime d) => DateTime(d.year, d.month, d.day);
 
@@ -107,6 +109,7 @@ class VirtualOdometerService {
       await prefs.remove(_lastLatKey(carId));
       await prefs.remove(_lastLonKey(carId));
       await prefs.remove(_lastTsKey(carId));
+      await prefs.remove(_lastTrackTsProcessedKey(carId));
     }
     if (fromUserSave) {
       await prefs.setString(
@@ -204,6 +207,116 @@ class VirtualOdometerService {
     if (timestampIso != null && timestampIso.isNotEmpty) {
       await prefs.setString(_lastTsKey(carId), timestampIso);
     }
+    return _recomputeEffective(carId: carId);
+  }
+
+  /// Накопить пробег по пакету точек трека (паритет Android).
+  static Future<int> updateFromTrackItems({
+    required int carId,
+    required int fallbackBaseMileage,
+    required List<dynamic> items,
+  }) async {
+    if (items.isEmpty) {
+      return getEffectiveMileage(
+        carId: carId,
+        fallbackBaseMileage: fallbackBaseMileage,
+      );
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    await getManualBaseMileage(
+      carId: carId,
+      fallbackBaseMileage: fallbackBaseMileage,
+    );
+
+    final lastProcessedRaw = prefs.getString(_lastTrackTsProcessedKey(carId));
+    final lastProcessed = DateTime.tryParse(lastProcessedRaw ?? '');
+
+    final parsed = <GpsTrackPoint>[];
+    for (final item in items) {
+      if (item is! Map) continue;
+      final m = Map<String, dynamic>.from(item);
+      final latVal = m['latitude'] ?? m['lat'];
+      final lonVal = m['longitude'] ?? m['lon'] ?? m['lng'];
+      if (latVal is! num || lonVal is! num) continue;
+      final lat = latVal.toDouble();
+      final lon = lonVal.toDouble();
+      if (!GpsSegmentFilter.isTrustworthyCoord(lat, lon)) continue;
+
+      final ts = DateTime.tryParse('${m['timestamp'] ?? ''}');
+      if (lastProcessed != null && ts != null && !ts.isAfter(lastProcessed)) {
+        continue;
+      }
+      parsed.add(GpsTrackPoint(latitude: lat, longitude: lon, timestamp: ts));
+    }
+
+    if (parsed.isEmpty) {
+      return _recomputeEffective(carId: carId);
+    }
+
+    parsed.sort((a, b) {
+      final at = a.timestamp;
+      final bt = b.timestamp;
+      if (at == null && bt == null) return 0;
+      if (at == null) return -1;
+      if (bt == null) return 1;
+      return at.compareTo(bt);
+    });
+
+    final deduped = GpsSegmentFilter.dedupeConsecutive(parsed);
+
+    final chain = <GpsTrackPoint>[];
+    final prevLat = prefs.getDouble(_lastLatKey(carId));
+    final prevLon = prefs.getDouble(_lastLonKey(carId));
+    final prevTsStr = prefs.getString(_lastTsKey(carId));
+    final prevTs = DateTime.tryParse(prevTsStr ?? '');
+    if (prevLat != null &&
+        prevLon != null &&
+        GpsSegmentFilter.isTrustworthyCoord(prevLat, prevLon)) {
+      chain.add(
+        GpsTrackPoint(
+          latitude: prevLat,
+          longitude: prevLon,
+          timestamp: prevTs,
+        ),
+      );
+      final first = deduped.first;
+      final sameAsPrev = (first.latitude - prevLat).abs() < 1e-9 &&
+          (first.longitude - prevLon).abs() < 1e-9;
+      if (sameAsPrev) {
+        chain.addAll(deduped.skip(1));
+      } else {
+        chain.addAll(deduped);
+      }
+    } else {
+      chain.addAll(deduped);
+    }
+
+    final addKm = GpsSegmentFilter.pathLengthKm(chain);
+    if (addKm > 0) {
+      final old = prefs.getDouble(_satelliteKmKey(carId)) ?? 0.0;
+      await prefs.setDouble(_satelliteKmKey(carId), old + addKm);
+    }
+
+    final dailyBatch = GpsSegmentFilter.dailyKmByDay(deduped);
+    if (dailyBatch.isNotEmpty) {
+      await mergeDailyKmLedger(carId, dailyBatch);
+    }
+
+    final last = deduped.last;
+    await prefs.setDouble(_lastLatKey(carId), last.latitude);
+    await prefs.setDouble(_lastLonKey(carId), last.longitude);
+    if (last.timestamp != null) {
+      await prefs.setString(
+        _lastTsKey(carId),
+        last.timestamp!.toUtc().toIso8601String(),
+      );
+      await prefs.setString(
+        _lastTrackTsProcessedKey(carId),
+        last.timestamp!.toUtc().toIso8601String(),
+      );
+    }
+
     return _recomputeEffective(carId: carId);
   }
 }
