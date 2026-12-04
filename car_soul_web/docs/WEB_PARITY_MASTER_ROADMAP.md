@@ -152,6 +152,12 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 - TripHistoryScreen hides GPS junk / 2-point spikes.
 - Local SavedRoutes purge / phone↔tracker merge — LIMIT.
 
+### Stage 3.17 — Personal saved map places — **DONE (PARTIAL)** ✓
+
+- `SavedPlace` + `SavedPlacesStorage` (`map_saved_places:{email}`).
+- `MapPlacesActionsPanel` + markers, add/edit/delete, route via `/routing`.
+- Voice «домой/на работу» shortcuts / geofence — LIMIT.
+
 ---
 
 ## Регрессия на каждом коммите

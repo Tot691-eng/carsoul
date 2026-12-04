@@ -6,23 +6,30 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api_client.dart';
 import '../local_store.dart';
 import '../map_tiles.dart';
 import '../models/community_map_point.dart';
+import '../models/saved_place.dart';
 import '../services/car_telemetry_motion.dart';
 import '../session.dart';
 import '../ui/car_name_hint.dart';
 import '../ui/hub_state_widgets.dart';
 import '../ui/hub_theme.dart';
+import '../utils/saved_places_storage.dart';
 import '../utils/telemetry_link.dart';
 import '../widgets/hub_voice_wave.dart';
 import '../widgets/map_markers.dart';
+import '../widgets/map_places_actions_panel.dart';
 import '../widgets/map_telemetry_panel.dart';
 import '../widgets/sos_help_sheet.dart';
 import 'app_settings_screen.dart';
 import 'cars_screen.dart';
+import 'economy_fuel_deals_screen.dart';
+import 'nearest_service_stations_screen.dart';
+import 'parking_screen.dart';
 import 'routes_screen.dart';
 import 'tracker_benefits_screen.dart';
 import 'trip_history_screen.dart';
@@ -68,6 +75,7 @@ class _MapScreenState extends State<MapScreen> {
   Timer? _carPoll;
   List<CommunityMapPoint> _communityPoints = const [];
   Set<String> _communityEnabledCategories = {...CommunityMapCategories.allIds};
+  List<SavedPlace> _savedPlaces = const [];
   List<LatLng> _routeLine = const [];
   LatLng? _trackStart;
   LatLng? _trackEnd;
@@ -146,6 +154,7 @@ class _MapScreenState extends State<MapScreen> {
     await Future.wait([
       _locatePhone(),
       _locateCar(session),
+      _loadSavedPlaces(),
     ]);
     if (!mounted) return;
     setState(() => _loading = false);
@@ -312,66 +321,466 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
-  Future<void> _openMyObjects() async {
-    final session = context.read<Session>();
-    final routes = await LocalStore.loadRoutes(session.selectedCar?['id']);
+  String _userEmail() {
+    final me = context.read<Session>().me;
+    return (me?['email'] ?? me?['username'] ?? '').toString();
+  }
+
+  String _normalizePlaceName(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return trimmed;
+    return trimmed.length <= 10 ? trimmed : trimmed.substring(0, 10);
+  }
+
+  Future<void> _loadSavedPlaces() async {
+    final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
-    _sheet(
-      'Мои объекты',
-      [
-        if (routes.isEmpty)
-          Text(
-            'Пока пусто. Сохрани маршрут или отметь точку долгим нажатием.',
-            style: TextStyle(color: HubTheme.mutedTextOf(context)),
-          ),
-        for (final r in routes.take(12))
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.bookmark, color: HubTheme.primary),
-            title: Text(
-              '${r['title']}',
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            subtitle: Text('${r['meta'] ?? ''}'),
-            onTap: () {
-              Navigator.pop(context);
+    final places = await SavedPlacesStorage.load(
+      prefs: prefs,
+      userEmail: _userEmail(),
+      carId: context.read<Session>().selectedCarId,
+    );
+    if (!mounted) return;
+    setState(() => _savedPlaces = places);
+  }
+
+  Future<void> _saveSavedPlaces() async {
+    final prefs = await SharedPreferences.getInstance();
+    await SavedPlacesStorage.save(
+      prefs: prefs,
+      userEmail: _userEmail(),
+      places: _savedPlaces,
+    );
+  }
+
+  Future<void> _openMyObjects() async {
+    await _loadSavedPlaces();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return SafeArea(
+          child: MapPlacesActionsPanel(
+            savedPlaces: _savedPlaces,
+            formatPlaceName: _normalizePlaceName,
+            onClose: () => Navigator.pop(ctx),
+            onAddPlace: () {
+              Navigator.pop(ctx);
+              final c = _map.camera.center;
+              _showAddPlaceDialog(lat: c.latitude, lon: c.longitude);
+            },
+            onPlaceTap: (p) {
+              Navigator.pop(ctx);
+              _focusSavedPlace(p);
+            },
+            onEditPlace: (p) {
+              Navigator.pop(ctx);
+              _showEditPlaceDialog(p);
+            },
+            onDeletePlace: (p) {
+              Navigator.pop(ctx);
+              unawaited(_deletePlace(p));
+            },
+            onRouteToPlace: (p) {
+              Navigator.pop(ctx);
+              unawaited(_routeToSavedPlace(p));
+            },
+            onFuel: () {
+              Navigator.pop(ctx);
+              final car = context.read<Session>().selectedCar ??
+                  <String, dynamic>{'nickname': 'авто'};
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => EconomyFuelDealsScreen(car: car),
+                ),
+              );
+            },
+            onSto: () {
+              Navigator.pop(ctx);
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const NearestServiceStationsScreen(),
+                ),
+              );
+            },
+            onParking: () {
+              Navigator.pop(ctx);
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const ParkingScreen()),
+              );
+            },
+            onOpenRoutes: () {
+              Navigator.pop(ctx);
               Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const RoutesScreen()),
               );
             },
           ),
-        const SizedBox(height: 8),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: HubTheme.primary),
-          onPressed: () async {
-            Navigator.pop(context);
-            final p = _map.camera.center;
-            final session = context.read<Session>();
-            final items = await LocalStore.loadRoutes(session.selectedCarId);
-            items.insert(0, {
-              'id': DateTime.now().millisecondsSinceEpoch.toString(),
-              'title':
-                  'Точка ${p.latitude.toStringAsFixed(4)}, ${p.longitude.toStringAsFixed(4)}',
-              'meta': 'сохранённое место',
-              'lat': p.latitude,
-              'lon': p.longitude,
-            });
-            await LocalStore.saveRoutes(session.selectedCarId, items);
-            if (!mounted) return;
-            setState(() {
-              _cardOpen = true;
-              _cardText =
-                  'Точка сохранена: ${p.latitude.toStringAsFixed(5)}, '
-                  '${p.longitude.toStringAsFixed(5)}';
-            });
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Точка добавлена в «Маршруты»')),
+        );
+      },
+    );
+  }
+
+  void _focusSavedPlace(SavedPlace place) {
+    final point = LatLng(place.latitude, place.longitude);
+    setState(() {
+      _center = point;
+      _cardOpen = true;
+      _cardText = 'Место: ${_normalizePlaceName(place.name)}';
+      _followMe = false;
+    });
+    try {
+      _map.move(point, 15);
+    } catch (_) {}
+  }
+
+  Future<void> _routeToSavedPlace(SavedPlace place) async {
+    final session = context.read<Session>();
+    final origin = _me ?? _car ?? _center;
+    final dest = LatLng(place.latitude, place.longitude);
+    final label = _normalizePlaceName(place.name);
+    setState(() {
+      _cardOpen = true;
+      _cardText = 'Строю маршрут: $label…';
+    });
+    try {
+      final route = await session.api.route(
+        fromLat: origin.latitude,
+        fromLon: origin.longitude,
+        toLat: place.latitude,
+        toLon: place.longitude,
+      );
+      final pts = <LatLng>[];
+      final routes = route['routes'];
+      if (routes is List && routes.isNotEmpty && routes.first is Map) {
+        final geom = (routes.first as Map)['geometry'] ??
+            (routes.first as Map)['points'];
+        if (geom is List) {
+          for (final g in geom) {
+            if (g is Map) {
+              final glat = g['lat'] ?? g['latitude'];
+              final glon = g['lon'] ?? g['longitude'] ?? g['lng'];
+              final a = glat is num
+                  ? glat.toDouble()
+                  : double.tryParse('$glat');
+              final b = glon is num
+                  ? glon.toDouble()
+                  : double.tryParse('$glon');
+              if (a != null && b != null) pts.add(LatLng(a, b));
+            } else if (g is List && g.length >= 2) {
+              final a = g[0] is num ? (g[0] as num).toDouble() : null;
+              final b = g[1] is num ? (g[1] as num).toDouble() : null;
+              if (a != null && b != null) {
+                if (a.abs() <= 90 && b.abs() <= 180) {
+                  pts.add(LatLng(a, b));
+                } else {
+                  pts.add(LatLng(b, a));
+                }
+              }
+            }
+          }
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _routeLine = pts.isEmpty ? [origin, dest] : pts;
+        _trackStart = _routeLine.first;
+        _trackEnd = _routeLine.last;
+        _center = dest;
+        _cardText = 'Маршрут: $label';
+        _followMe = false;
+      });
+      try {
+        _map.move(dest, 14);
+      } catch (_) {}
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _cardText = 'Не удалось построить маршрут: $e');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Маршрут недоступен: $e')),
+      );
+    }
+  }
+
+  void _showAddPlaceDialog({required double lat, required double lon}) {
+    var name = '';
+    var selectedIconId = SavedPlaceIcons.other;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('Новое место'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      autofocus: true,
+                      maxLength: 12,
+                      decoration: const InputDecoration(
+                        labelText: 'Название',
+                        hintText: 'Дом, работа...',
+                      ),
+                      onChanged: (v) => name = v,
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Иконка',
+                      style: TextStyle(fontWeight: FontWeight.w500),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final e in SavedPlaceIcons.list)
+                          ChoiceChip(
+                            label: Icon(
+                              SavedPlaceIcons.iconData(e['id']!),
+                              size: 22,
+                            ),
+                            selected: selectedIconId == e['id'],
+                            onSelected: (_) => setDialogState(
+                              () => selectedIconId = e['id']!,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Отмена'),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    final n = _normalizePlaceName(name);
+                    if (n.isEmpty) return;
+                    final place = SavedPlace(
+                      id: 'place_${DateTime.now().millisecondsSinceEpoch}',
+                      name: n,
+                      latitude: lat,
+                      longitude: lon,
+                      iconId: selectedIconId,
+                    );
+                    setState(() => _savedPlaces = [..._savedPlaces, place]);
+                    await _saveSavedPlaces();
+                    if (!ctx.mounted) return;
+                    Navigator.of(ctx).pop();
+                    if (!mounted) return;
+                    _focusSavedPlace(place);
+                  },
+                  child: const Text('Сохранить'),
+                ),
+              ],
             );
           },
-          icon: const Icon(Icons.add_location_alt_outlined),
-          label: const Text('Сохранить центр карты'),
+        );
+      },
+    );
+  }
+
+  void _showEditPlaceDialog(SavedPlace place) {
+    final nameController = TextEditingController(text: place.name);
+    var selectedIconId = place.iconId;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('Редактировать место'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      controller: nameController,
+                      maxLength: 12,
+                      decoration: const InputDecoration(
+                        labelText: 'Название',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Иконка',
+                      style: TextStyle(fontWeight: FontWeight.w500),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final e in SavedPlaceIcons.list)
+                          ChoiceChip(
+                            label: Icon(
+                              SavedPlaceIcons.iconData(e['id']!),
+                              size: 22,
+                            ),
+                            selected: selectedIconId == e['id'],
+                            onSelected: (_) => setDialogState(
+                              () => selectedIconId = e['id']!,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Отмена'),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    final n = _normalizePlaceName(nameController.text);
+                    if (n.isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Введите название места'),
+                        ),
+                      );
+                      return;
+                    }
+                    final updated = SavedPlace(
+                      id: place.id,
+                      name: n,
+                      latitude: place.latitude,
+                      longitude: place.longitude,
+                      iconId: selectedIconId,
+                    );
+                    setState(() {
+                      _savedPlaces = [
+                        for (final p in _savedPlaces)
+                          if (p.id == place.id) updated else p,
+                      ];
+                    });
+                    await _saveSavedPlaces();
+                    if (!ctx.mounted) return;
+                    Navigator.of(ctx).pop();
+                  },
+                  child: const Text('Сохранить'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    ).whenComplete(nameController.dispose);
+  }
+
+  Future<void> _deletePlace(SavedPlace place) async {
+    setState(() {
+      _savedPlaces = _savedPlaces.where((p) => p.id != place.id).toList();
+    });
+    await _saveSavedPlaces();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Удалено: ${_normalizePlaceName(place.name)}'),
+      ),
+    );
+  }
+
+  void _showSavedPlaceNavSheet(SavedPlace place) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(SavedPlaceIcons.iconData(place.iconId)),
+              title: Text(_normalizePlaceName(place.name)),
+              subtitle: const Text('Сохранённое место'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.center_focus_strong_outlined),
+              title: const Text('Показать на карте'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _focusSavedPlace(place);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.directions_car_outlined),
+              title: const Text('Построить маршрут'),
+              onTap: () {
+                Navigator.pop(ctx);
+                unawaited(_routeToSavedPlace(place));
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Редактировать'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _showEditPlaceDialog(place);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('Удалить'),
+              onTap: () {
+                Navigator.pop(ctx);
+                unawaited(_deletePlace(place));
+              },
+            ),
+          ],
         ),
-      ],
+      ),
+    );
+  }
+
+  void _showLongPressPlaceSheet(LatLng point) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.bookmark_add_outlined),
+              title: const Text('Личная точка'),
+              subtitle: const Text('Только для вас'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _showAddPlaceDialog(
+                  lat: point.latitude,
+                  lon: point.longitude,
+                );
+              },
+            ),
+            if (_communityOn)
+              ListTile(
+                leading: const Icon(Icons.groups),
+                title: const Text('Общественная точка'),
+                subtitle: const Text('Для всех пользователей'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  unawaited(
+                    _showAddCommunityPointDialog(
+                      lat: point.latitude,
+                      lon: point.longitude,
+                    ),
+                  );
+                },
+              ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1133,6 +1542,40 @@ class _MapScreenState extends State<MapScreen> {
               ),
             ),
           ),
+      for (final sp in _savedPlaces)
+        Marker(
+          point: LatLng(sp.latitude, sp.longitude),
+          width: 44,
+          height: 44,
+          alignment: Alignment.center,
+          child: GestureDetector(
+            onTap: () => _showSavedPlaceNavSheet(sp),
+            child: Tooltip(
+              message: _normalizePlaceName(sp.name),
+              child: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: HubTheme.primary, width: 2.5),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x33000000),
+                      blurRadius: 4,
+                      offset: Offset(0, 1),
+                    ),
+                  ],
+                ),
+                child: Icon(
+                  SavedPlaceIcons.iconData(sp.iconId),
+                  size: 20,
+                  color: HubTheme.primary,
+                ),
+              ),
+            ),
+          ),
+        ),
     ];
 
     return Scaffold(
@@ -1214,16 +1657,10 @@ class _MapScreenState extends State<MapScreen> {
                   _cardText =
                       'Метка: ${point.latitude.toStringAsFixed(5)}, '
                       '${point.longitude.toStringAsFixed(5)}';
+                  _followMe = false;
                 });
                 _map.move(point, _map.camera.zoom);
-                if (_communityOn) {
-                  unawaited(
-                    _showAddCommunityPointDialog(
-                      lat: point.latitude,
-                      lon: point.longitude,
-                    ),
-                  );
-                }
+                _showLongPressPlaceSheet(point);
               },
               interactionOptions: const InteractionOptions(
                 flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
@@ -1428,7 +1865,8 @@ class _MapScreenState extends State<MapScreen> {
                       const SizedBox(height: 6),
                       MapSideFab(
                         icon: Icons.bookmark_border,
-                        tooltip: 'Мои объекты',
+                        tooltip: 'Мои места',
+                        active: _savedPlaces.isNotEmpty,
                         onTap: () => unawaited(_openMyObjects()),
                       ),
                       const SizedBox(height: 6),
