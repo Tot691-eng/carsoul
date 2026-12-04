@@ -1,6 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../local_store.dart';
+import 'tow_charge_alerts.dart';
 import 'virtual_odometer_service.dart';
 
 class CarSoulBadge {
@@ -45,6 +46,8 @@ class CarBondSnapshot {
     required this.moodTip,
     required this.rank,
     required this.userChats,
+    this.towAlertActive = false,
+    this.batteryAlertActive = false,
   });
 
   final int score;
@@ -59,6 +62,8 @@ class CarBondSnapshot {
   final String moodTip;
   final CarSoulRank rank;
   final int userChats;
+  final bool towAlertActive;
+  final bool batteryAlertActive;
 
   int get unlockedCount => badges.where((b) => b.unlocked).length;
 }
@@ -162,6 +167,8 @@ class CarBondService {
     final economyToday = _hasExpenseOnDay(expenses, now);
     final daysSinceEconomy = _daysSinceExpense(expenses, now);
     final chats = prefs.getInt(userChatCountKey(carId)) ?? 0;
+    final towAlert = await TowChargeAlerts.isTowAlertFresh(carId);
+    final bat = await TowChargeAlerts.batteryAlarm(carId);
 
     var score = 18;
     score += (days * 1).clamp(0, 22);
@@ -180,6 +187,8 @@ class CarBondService {
     }
     score -= (neglectedDays * 6).clamp(0, 42);
     if (neglectedDays >= 3 && !driven) score -= 6;
+    if (towAlert) score -= 22;
+    if (bat.battery) score -= bat.critical ? 18 : 10;
     score = score.clamp(5, 100);
 
     final badges = _badges(
@@ -201,6 +210,9 @@ class CarBondService {
       neglectedDays: neglectedDays,
       drivenToday: driven,
       economyToday: economyToday,
+      towAlert: towAlert,
+      batteryAlert: bat.battery,
+      batteryCritical: bat.critical,
     );
 
     return CarBondSnapshot(
@@ -213,6 +225,8 @@ class CarBondService {
       neglectedDays: neglectedDays,
       moodKey: mood.$1,
       moodLabel: mood.$2,
+      towAlertActive: towAlert,
+      batteryAlertActive: bat.battery,
       moodTip: _tip(
         moodKey: mood.$1,
         neglectedDays: neglectedDays,
@@ -393,7 +407,18 @@ class CarBondService {
     required int neglectedDays,
     required bool drivenToday,
     required bool economyToday,
+    bool towAlert = false,
+    bool batteryAlert = false,
+    bool batteryCritical = false,
   }) {
+    if (towAlert) {
+      return ('alert', 'Мне нужна помощь');
+    }
+    if (batteryAlert) {
+      return batteryCritical
+          ? ('alert', 'Я переживаю за АКБ')
+          : ('tired', 'Я переживаю');
+    }
     var key = 'sleepy';
     var label = 'Я рядом';
     if (score >= 75) {
@@ -420,6 +445,9 @@ class CarBondService {
     required bool economyToday,
     required int chats,
   }) {
+    if (moodKey == 'alert') {
+      return 'Проверь питание и положение машины по телематике.';
+    }
     if (moodKey == 'tired' || neglectedDays >= 3) {
       return 'Напиши в чат или отметь поездку — связь оживает.';
     }

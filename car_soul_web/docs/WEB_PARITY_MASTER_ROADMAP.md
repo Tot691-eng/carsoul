@@ -238,6 +238,41 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 - Sparse trips fetch `/telemetry/.../track` before quality filter.
 - SavedRoutesStore purge / phone↔tracker merge — LIMIT.
 
+### Stage 3.34 — Tow / charge telematics alerts — **DONE (PARTIAL)** ✓
+
+- `TowChargeAlerts` streak + Hub strip snackbar; BROWSER_LIMIT near-car.
+- Push / ownerNear precision — LIMIT.
+
+### Stage 3.35 — Hub chat slim intents — **DONE (PARTIAL)** ✓
+
+- Economy / parking / STO / service / home-work → real screens.
+- Full ChatIntent / personality — LIMIT.
+
+### Stage 3.36 — GPX import / export — **DONE (PARTIAL)** ✓
+
+- Routes library FilePicker import + clipboard GPX export.
+- Difficulty editor — LIMIT.
+
+### Stage 3.37 — Repairs → service component dates — **DONE (PARTIAL)** ✓
+
+- Heuristic `component_id` + `LocalStore` dates on repair save.
+- Cloud AppContext sync — LIMIT.
+
+### Stage 3.38 — Parking / toll actionable hub — **DONE (PARTIAL)** ✓
+
+- CTAs to nearest parking / economy / external maps; no payment API.
+- Live parking payment — LIMIT.
+
+### Stage 3.39 — Economy mileage + ₽/km — **DONE (PARTIAL)** ✓
+
+- Header from VirtualOdometer + period expenses; catchup on open.
+- Full ledger charts — LIMIT.
+
+### Stage 3.40 — Bond tow / battery mood — **DONE (PARTIAL)** ✓
+
+- Score/mood hooks from TowChargeAlerts prefs.
+- Server bond sync — LIMIT.
+
 ---
 
 ## Регрессия на каждом коммите
