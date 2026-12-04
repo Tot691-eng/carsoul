@@ -11,6 +11,7 @@ import '../ui/hub_theme.dart';
 import '../widgets/car_documents_sheet.dart';
 import 'economy_save_sheet.dart';
 import 'fuel_detail_screen.dart';
+import 'maintenance_expenses_screen.dart';
 import 'parking_screen.dart';
 import 'scan_screen.dart';
 import 'toll_roads_screen.dart';
@@ -279,10 +280,20 @@ class _EconomyScreenState extends State<EconomyScreen> {
                                   );
                                   return;
                                 }
+                                if (c.id == 'обслуживание') {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          const MaintenanceExpensesScreen(),
+                                    ),
+                                  );
+                                  return;
+                                }
                                 _addExpense(c.id);
                               },
                               onLongPress: () {
-                                if (c.id == 'топливо') {
+                                if (c.id == 'топливо' ||
+                                    c.id == 'обслуживание') {
                                   _addExpense(c.id);
                                 } else if (c.id == 'парковка') {
                                   Navigator.of(context).push(
