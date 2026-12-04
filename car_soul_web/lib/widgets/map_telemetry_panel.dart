@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../api_client.dart';
+import '../local_store.dart';
 import '../services/car_telemetry_motion.dart';
 import '../services/telemetry_poll_gate.dart';
 import '../services/mileage_catchup_service.dart';
@@ -96,7 +97,12 @@ class _MapTelemetryPanelState extends State<MapTelemetryPanel> {
             fallbackBaseMileage: fallback,
           );
 
-      final rows = _buildRows(merged, effectiveMileage: effective);
+      final enhanced = await LocalStore.loadEnhancedTelemetry();
+      final rows = _buildRows(
+        merged,
+        effectiveMileage: effective,
+        enhanced: enhanced,
+      );
       TelemetryPollGate.markFetched(scope);
       if (!mounted) return;
       setState(() {
@@ -119,6 +125,7 @@ class _MapTelemetryPanelState extends State<MapTelemetryPanel> {
   List<_Row> _buildRows(
     Map<String, dynamic> data, {
     required int effectiveMileage,
+    bool enhanced = true,
   }) {
     final out = <_Row>[];
     final ts = data['timestamp']?.toString();
@@ -177,8 +184,9 @@ class _MapTelemetryPanelState extends State<MapTelemetryPanel> {
     );
 
     // Доп. скаляры из sensors[] (без выдуманных значений).
+    // OFF «Расширенная телематика» — только базовые строки выше.
     final list = data['sensors'];
-    if (list is List) {
+    if (enhanced && list is List) {
       var added = 0;
       for (final s in list) {
         if (added >= 20) break;

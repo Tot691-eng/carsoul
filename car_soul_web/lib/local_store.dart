@@ -239,6 +239,7 @@ class LocalStore {
   static const notificationLevelKey = 'app_notification_level_v1';
   static const enhancedTelemetryKey = 'app_enhanced_telemetry_control';
   static const sosFriendNotifyKey = 'sos_friend_notifications_enabled_v1';
+  static const mapWeatherOptInKey = 'app_map_weather_opt_in_v1';
   static const sosContactsKey = 'sos_emergency_contacts_v1';
   static const mapFabRightKey = 'map_car_me_fab_right';
   static const lastYookassaPaymentKey = 'last_yookassa_payment_id_v1';
@@ -291,6 +292,14 @@ class LocalStore {
 
   static Future<void> saveMapFabRight(bool v) async {
     await (await _p).setBool(mapFabRightKey, v);
+  }
+
+  static Future<bool> loadMapWeatherOptIn() async {
+    return (await _p).getBool(mapWeatherOptInKey) ?? false;
+  }
+
+  static Future<void> saveMapWeatherOptIn(bool v) async {
+    await (await _p).setBool(mapWeatherOptInKey, v);
   }
 
   static Future<List<Map<String, dynamic>>> loadSosContacts() async {

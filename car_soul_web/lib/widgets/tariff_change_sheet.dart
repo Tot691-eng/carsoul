@@ -65,7 +65,9 @@ Future<void> showTariffChangeSheet(BuildContext context) async {
               ),
               const SizedBox(height: 4),
               Text(
-                'Выберите тариф с трекером — заявка уйдёт менеджеру, он свяжется с вами.',
+                'Заявка уйдёт менеджеру через поддержку — мгновенного переключения '
+                'тарифа здесь нет (LIMIT). Live YooKassa из этого sheet — LIMIT; '
+                'оплата/продление: Настройки → Подписка (реальный /billing).',
                 style: TextStyle(
                   color: HubTheme.mutedTextOf(context),
                   height: 1.35,

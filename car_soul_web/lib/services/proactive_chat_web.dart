@@ -1,9 +1,11 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../local_store.dart';
 import 'hub_daily_insights_service.dart';
 import 'service_due_notices.dart';
+import 'tow_charge_alerts.dart';
 
-/// Локальные proactive-подсказки без push (Stage 3.87).
+/// Локальные proactive-подсказки без push (Stage 3.87 + LIMIT polish).
 class ProactiveChatWeb {
   ProactiveChatWeb._();
 
@@ -19,6 +21,9 @@ class ProactiveChatWeb {
     String? docHint,
   }) async {
     if (carId <= 0) return null;
+    final level = await LocalStore.loadNotificationLevel();
+    if (level == 'off') return null;
+
     final prefs = await SharedPreferences.getInstance();
     if (prefs.getBool(_dayKey(carId)) == true) return null;
 
@@ -32,7 +37,19 @@ class ProactiveChatWeb {
     final service = ServiceDueNotices.stripLine(notices);
     String? tip = service;
     if ((tip ?? '').isEmpty) tip = docHint;
+
+    // Voltage / tow local prefs (in-tab only; no push).
     if ((tip ?? '').isEmpty) {
+      final lastV = prefs.getString(TowChargeAlerts.lastVoltageKey(carId));
+      final v = double.tryParse(lastV ?? '');
+      if (v != null && v > 0 && v < 11.8) {
+        tip =
+            'Напряжение бортсети ~${v.toStringAsFixed(1)} V — проверьте заряд АКБ '
+            '(локальная подсказка, без push).';
+      }
+    }
+
+    if ((tip ?? '').isEmpty && level == 'all') {
       final insights = await HubDailyInsightsService.load(
         carId: carId,
         mileage: mileage,
@@ -52,12 +69,14 @@ class ProactiveChatWeb {
   static String _moodDayKey(int carId) =>
       'web_proactive_mood_${carId}_${DateTime.now().toIso8601String().substring(0, 10)}';
 
-  /// Отдельная «настроение»-подсказка, если service/docs tip уже был сегодня.
+  /// Отдельная «настроение»-подсказка (только при уровне «Все»).
   static Future<String?> maybeMoodTip({
     required int carId,
     required String moodKey,
   }) async {
     if (carId <= 0) return null;
+    final level = await LocalStore.loadNotificationLevel();
+    if (level != 'all') return null;
     final prefs = await SharedPreferences.getInstance();
     if (prefs.getBool(_dayKey(carId)) == true) return null;
     if (prefs.getBool(_moodDayKey(carId)) == true) return null;

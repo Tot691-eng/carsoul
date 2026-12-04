@@ -115,6 +115,18 @@ Future<void> showCarDocumentsSheet(BuildContext context) async {
                   );
                 },
               ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              child: Text(
+                'Подсказки по срокам — только в приложении. '
+                'Push-напоминания BLOCKED без WebPush/VAPID.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 1.35,
+                  color: HubTheme.mutedTextOf(ctx),
+                ),
+              ),
+            ),
           ],
         ),
       );

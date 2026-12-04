@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 
+import '../local_store.dart';
 import '../services/web_speech_listen.dart';
 import '../session.dart';
 
@@ -43,11 +44,19 @@ class FeatureFlags {
   /// Иначе UI должен показывать BROWSER_LIMIT, не fake listening.
   static bool get webSpeechSttAvailable => WebSpeechListen.isSupported;
 
-  /// Погода на карте (Open-Meteo) — выключено по умолчанию (3.82).
+  /// Dev/global kill-switch (tests); user opt-in живёт в LocalStore.
   static bool showMapWeather = false;
 
+  /// Погода на карте: opt-in в Настройках ИЛИ preview whitelist + global flag.
+  static Future<bool> mapWeatherAllowed() async {
+    if (showMapWeather) return true;
+    return LocalStore.loadMapWeatherOptIn();
+  }
+
   static bool mapWeatherEnabledFor(BuildContext context) {
-    if (!showMapWeather) return false;
-    return showIncompleteFeatures(context);
+    // Sync path for widgets: global flag OR cached opt-in via FutureBuilder callers.
+    if (showMapWeather) return true;
+    // Preview whitelist can force-enable when global flag is on only.
+    return false;
   }
 }

@@ -389,6 +389,21 @@ class _HubScreenState extends State<HubScreen> {
       case HubChatIntent.mapWork:
         _push(const MapScreen(initialPlaceIcon: SavedPlaceIcons.work));
         return;
+      case HubChatIntent.documents:
+        showCarDocumentsSheet(context);
+        return;
+      case HubChatIntent.routes:
+        _push(const RoutesScreen());
+        return;
+      case HubChatIntent.scan:
+        _push(const ScanScreen());
+        return;
+      case HubChatIntent.repairs:
+        _push(const RepairsScreen());
+        return;
+      case HubChatIntent.achievements:
+        _push(const AchievementsScreen());
+        return;
       case HubChatIntent.none:
         return;
     }
@@ -944,13 +959,13 @@ class _HubScreenState extends State<HubScreen> {
                       onPlus: _openPlus,
                       onMic: _toggleMic,
                       onToggleTts: () {
-                        setState(() => _ttsMuted = !_ttsMuted);
+                        // Честный LIMIT: на Web нет TTS/Silero — mute ничего не озвучивает.
+                        setState(() => _ttsMuted = true);
                         ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
+                          const SnackBar(
                             content: Text(
-                              _ttsMuted
-                                  ? 'Озвучка ответов выключена'
-                                  : 'Озвучка ответов включена',
+                              'BROWSER_LIMIT: TTS/Silero на Web нет — '
+                              'озвучка ответов недоступна',
                             ),
                           ),
                         );
@@ -1533,12 +1548,10 @@ class _Composer extends StatelessWidget {
       children: [
         if (chatMode) ...[
           IconButton(
-            tooltip: ttsMuted ? 'Включить озвучку' : 'Выключить озвучку',
+            tooltip: 'BROWSER_LIMIT: TTS/Silero на Web нет',
             onPressed: onToggleTts,
             icon: Icon(
-              ttsMuted
-                  ? Icons.volume_off_outlined
-                  : Icons.volume_up_outlined,
+              Icons.volume_off_outlined,
               color: HubTheme.mutedTextOf(context),
             ),
           ),

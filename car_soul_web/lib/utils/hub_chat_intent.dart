@@ -11,6 +11,11 @@ enum HubChatIntent {
   driveControl,
   wearQuery,
   telemetryQuery,
+  documents,
+  routes,
+  scan,
+  repairs,
+  achievements,
   none,
 }
 
@@ -96,6 +101,51 @@ HubChatIntent detectHubChatIntent(String text) {
   ])) {
     return HubChatIntent.service;
   }
+  if (_containsAny(t, const [
+    'документ',
+    'осаго',
+    'каско',
+    'права',
+    'стс',
+    'всё под рукой',
+    'все под рукой',
+  ])) {
+    return HubChatIntent.documents;
+  }
+  if (_containsAny(t, const [
+    'мои маршруты',
+    'сохраненные маршруты',
+    'сохранённые маршруты',
+    'открой маршруты',
+    'библиотека маршрутов',
+  ])) {
+    return HubChatIntent.routes;
+  }
+  if (_containsAny(t, const [
+    'скан',
+    'сканер',
+    'распознай чек',
+    'распознать документ',
+    'ocr',
+  ])) {
+    return HubChatIntent.scan;
+  }
+  if (_containsAny(t, const [
+    'ремонт',
+    'заказ-наряд',
+    'заказ наряд',
+    'история ремонтов',
+  ])) {
+    return HubChatIntent.repairs;
+  }
+  if (_containsAny(t, const [
+    'достижен',
+    'ачивк',
+    'наш путь',
+    'бейдж',
+  ])) {
+    return HubChatIntent.achievements;
+  }
   return HubChatIntent.none;
 }
 
@@ -119,6 +169,16 @@ String hubChatIntentReply(HubChatIntent intent) {
       return ''; // локальный ответ в HubScreen
     case HubChatIntent.telemetryQuery:
       return ''; // локальный ответ в HubScreen
+    case HubChatIntent.documents:
+      return 'Открываю «Всё под рукой» — документы авто.';
+    case HubChatIntent.routes:
+      return 'Открываю сохранённые маршруты.';
+    case HubChatIntent.scan:
+      return 'Открываю сканер чеков и заказ-нарядов.';
+    case HubChatIntent.repairs:
+      return 'Открываю историю ремонтов.';
+    case HubChatIntent.achievements:
+      return 'Открываю достижения и «наш путь».';
     case HubChatIntent.none:
       return '';
   }

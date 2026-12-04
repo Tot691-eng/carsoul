@@ -9,7 +9,7 @@ import '../session.dart';
 import '../ui/hub_theme.dart';
 import '../utils/feature_flags.dart';
 
-/// Погода на карте — Open-Meteo; по умолчанию скрыто (3.82).
+/// Погода на карте — Open-Meteo; по умолчанию скрыто (opt-in в Настройках).
 class MapWeatherChip extends StatefulWidget {
   const MapWeatherChip({super.key, required this.carId, this.compact = true});
 
@@ -21,17 +21,24 @@ class MapWeatherChip extends StatefulWidget {
 }
 
 class _MapWeatherChipState extends State<MapWeatherChip> {
+  bool _enabled = false;
   String? _label;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _boot());
+  }
+
+  Future<void> _boot() async {
+    final optIn = await FeatureFlags.mapWeatherAllowed();
+    if (!mounted) return;
+    setState(() => _enabled = optIn);
+    if (optIn) await _load();
   }
 
   Future<void> _load() async {
-    if (!FeatureFlags.mapWeatherEnabledFor(context)) return;
     try {
       final session = context.read<Session>();
       final loc = await session.api.carLocation(widget.carId);
@@ -64,9 +71,7 @@ class _MapWeatherChipState extends State<MapWeatherChip> {
 
   @override
   Widget build(BuildContext context) {
-    if (!FeatureFlags.mapWeatherEnabledFor(context)) {
-      return const SizedBox.shrink();
-    }
+    if (!_enabled) return const SizedBox.shrink();
     if (_label == null && _error == null) {
       return const SizedBox(
         width: 28,
@@ -79,18 +84,17 @@ class _MapWeatherChipState extends State<MapWeatherChip> {
         message: 'Погода: ограничение браузера или сети',
         child: Chip(
           label: Text(
-            'LIMIT',
-            style: TextStyle(fontSize: 11, color: HubTheme.mutedTextOf(context)),
+            '—°',
+            style: TextStyle(color: HubTheme.mutedTextOf(context), fontSize: 12),
           ),
           visualDensity: VisualDensity.compact,
         ),
       );
     }
-    return ActionChip(
-      avatar: const Icon(Icons.wb_sunny_outlined, size: 18),
-      label: Text(_label!),
+    return Chip(
+      label: Text(_label!, style: const TextStyle(fontSize: 12)),
       visualDensity: VisualDensity.compact,
-      onPressed: _load,
+      avatar: const Icon(Icons.wb_cloudy_outlined, size: 16),
     );
   }
 }

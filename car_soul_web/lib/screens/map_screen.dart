@@ -27,6 +27,7 @@ import '../utils/telemetry_link.dart';
 import '../widgets/hub_voice_wave.dart';
 import '../widgets/map_markers.dart';
 import '../widgets/map_places_actions_panel.dart';
+import '../widgets/free_tier_ui.dart';
 import '../widgets/map_telemetry_panel.dart';
 import '../widgets/map_weather_chip.dart';
 import '../widgets/sos_help_sheet.dart';
@@ -76,7 +77,6 @@ class _MapScreenState extends State<MapScreen> {
   bool _loading = true;
   bool _cardOpen = true;
   bool _followMe = false;
-  bool _show3dHint = false;
   /// Как Android `_mapToolsExpanded`: «+» показывает/скрывает боковые FAB.
   bool _mapToolsExpanded = false;
   bool _musicOpen = false;
@@ -1633,6 +1633,18 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<void> _openTelemetryPanel() async {
     final session = context.read<Session>();
+    if (FreeTierUi.isFreeMe(session.me)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Телематика трекера на Free ограничена — смотрите возможности трекера',
+          ),
+        ),
+      );
+      if (!mounted) return;
+      await TrackerBenefitsScreen.open(context);
+      return;
+    }
     final raw = session.selectedCar?['id'];
     final id = raw is int ? raw : int.tryParse('$raw');
     if (id == null || id <= 0) {
@@ -2209,22 +2221,22 @@ class _MapScreenState extends State<MapScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       MapSideFab(
-                        tooltip: '3D-вид',
-                        active: _show3dHint,
+                        tooltip: 'BLOCKED: MapKit 3D',
+                        active: false,
                         onTap: () {
-                          setState(() => _show3dHint = !_show3dHint);
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
                               content: Text(
-                                '3D MapKit Android на Web недоступен — только raster-тайлы',
+                                'BLOCKED: Native MapKit 3D на Web недоступен — '
+                                'только raster-тайлы',
                               ),
                             ),
                           );
                         },
-                        child: const Text(
+                        child: Text(
                           '3D',
                           style: TextStyle(
-                            color: HubTheme.primary,
+                            color: HubTheme.mutedTextOf(context),
                             fontWeight: FontWeight.w800,
                             fontSize: 14,
                           ),
@@ -2270,10 +2282,22 @@ class _MapScreenState extends State<MapScreen> {
                         onTap: _openTrackPanel,
                       ),
                       const SizedBox(height: 6),
-                      MapSideFab(
-                        icon: Icons.sensors_outlined,
-                        tooltip: 'Телематика',
-                        onTap: () => unawaited(_openTelemetryPanel()),
+                      Builder(
+                        builder: (context) {
+                          final free = FreeTierUi.isFreeMe(
+                            context.watch<Session>().me,
+                          );
+                          return FreeTierLock(
+                            locked: free,
+                            child: MapSideFab(
+                              icon: Icons.sensors_outlined,
+                              tooltip: free
+                                  ? 'Телематика (Free — смотрите тариф)'
+                                  : 'Телематика',
+                              onTap: () => unawaited(_openTelemetryPanel()),
+                            ),
+                          );
+                        },
                       ),
                       const SizedBox(height: 6),
                       MapSideFab(

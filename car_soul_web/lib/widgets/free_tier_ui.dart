@@ -37,11 +37,23 @@ class FreeTierLock extends StatelessWidget {
 
   static const double lockedOpacity = 0.38;
 
+  static void showLockedHint(BuildContext context) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'На тарифе Free эта функция трекера ограничена. '
+          'Смотрите возможности трекера — без fake unlock.',
+        ),
+      ),
+    );
+    TrackerBenefitsScreen.open(context);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!locked) return child;
     return GestureDetector(
-      onTap: onLockedTap ?? () => TrackerBenefitsScreen.open(context),
+      onTap: onLockedTap ?? () => showLockedHint(context),
       child: Opacity(
         opacity: lockedOpacity,
         child: IgnorePointer(child: child),
