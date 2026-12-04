@@ -146,6 +146,12 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 - Trust yellow/red marker border; long-press / sheet CTA to add pin.
 - Vertical filter rail / vote persistence UI — LIMIT.
 
+### Stage 3.16 — Trip history quality filters — **DONE (PARTIAL)** ✓
+
+- Port `TripTrackQuality` (threshold 0.62) + `keepRealTrips` after dedupe.
+- TripHistoryScreen hides GPS junk / 2-point spikes.
+- Local SavedRoutes purge / phone↔tracker merge — LIMIT.
+
 ---
 
 ## Регрессия на каждом коммите

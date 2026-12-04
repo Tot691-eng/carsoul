@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../api_client.dart';
 import '../services/trip_history_dedupe.dart';
+import '../services/trip_track_quality.dart';
 import '../session.dart';
 import '../ui/hub_state_widgets.dart';
 import '../ui/hub_theme.dart';
@@ -50,8 +51,10 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
     try {
       final raw = await session.api.telemetryTrips(id, days: 45);
       final deduped = TripHistoryDedupe.dedupe(raw);
+      // Как Android TrackerTripHistorySync: отсечь GPS-мусор (score < 0.62).
+      final quality = TripTrackQuality.keepRealTrips(deduped);
       final parsed = <_TripItem>[];
-      for (final m in deduped) {
+      for (final m in quality) {
         final started = DateTime.tryParse('${m['started_at'] ?? ''}');
         final ended = DateTime.tryParse('${m['ended_at'] ?? ''}');
         final km = (m['distance_km'] is num)

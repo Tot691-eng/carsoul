@@ -28,7 +28,7 @@
 | Garage DM | list + thread | DM APIs | PARTIAL | Profile entry, compose polish |
 | Community map | Map toggle + FilterChips + vote/create | `/community-map/points|quota|vote` | **PARTIAL** | **3.13–3.15**; rail/persist LIMIT |
 | Map / navigation | flutter_map OSM/Yandex shell | location, track, routes | PARTIAL | Nav layer, follow camera, phone GPS priority rules |
-| Trips history + track | TripHistory + track load | `/telemetry/.../trips|track` | PARTIAL | Quality filters, duplicate trip guards |
+| Trips history + track | TripHistory + track load | `/telemetry/.../trips|track` | **PARTIAL** | **3.16** quality; local purge LIMIT |
 | Telematics Hub strip | LiveTelematicsStrip | location + sensors | PARTIAL→fix | 3.6.1 trust |
 | Map telemetry panel | map_telemetry.part | MapTelemetryPanel | **PARTIAL** | **3.11**; full sensor catalog LIMIT |
 | Tracker commands / engine run | Drive sheet commands | `/telemetry/.../command` | PARTIAL | EngineRunLogic confirmation, SMS fallback |
