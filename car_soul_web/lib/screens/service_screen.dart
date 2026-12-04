@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../local_store.dart';
+import '../services/service_due_notices.dart';
 import '../services/service_wear_calculator.dart';
 import '../services/virtual_odometer_service.dart';
 import '../session.dart';
@@ -59,6 +60,7 @@ class _ServiceScreenState extends State<ServiceScreen> {
   Map<String, String> _dates = {};
   Map<String, double?> _wear = {};
   int? _mileageKm;
+  String? _dueBanner;
   bool _loading = true;
   bool _recsOpen = false;
   bool _compsOpen = true;
@@ -76,6 +78,7 @@ class _ServiceScreenState extends State<ServiceScreen> {
     final hidden = await LocalStore.loadHiddenRecs(id);
     final dates = await LocalStore.loadComponentDates(id);
     int? km;
+    String? dueBanner;
     final wear = <String, double?>{};
     if (carId != null) {
       final mileageRaw =
@@ -98,6 +101,15 @@ class _ServiceScreenState extends State<ServiceScreen> {
           oilIntervalKm: oilInterval,
         );
       }
+      final notices = ServiceDueNotices.collect(
+        carId: carId,
+        mileage: km,
+        lastDates: dates,
+        baselineInstallKm: fallback > 0 ? fallback : null,
+        oilIntervalKm: oilInterval,
+      );
+      dueBanner = ServiceDueNotices.stripLine(notices);
+      await ServiceDueNotices.saveLine(carId, dueBanner);
     }
     if (!mounted) return;
     setState(() {
@@ -105,6 +117,7 @@ class _ServiceScreenState extends State<ServiceScreen> {
       _dates = dates;
       _wear = wear;
       _mileageKm = km;
+      _dueBanner = dueBanner;
       _loading = false;
     });
   }
@@ -268,6 +281,17 @@ class _ServiceScreenState extends State<ServiceScreen> {
                             color: HubTheme.textOf(context),
                           ),
                         ),
+                        if (_dueBanner != null) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            _dueBanner!,
+                            style: const TextStyle(
+                              color: HubTheme.primary,
+                              fontWeight: FontWeight.w700,
+                              height: 1.3,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
