@@ -3,9 +3,11 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../local_store.dart';
+import '../services/virtual_odometer_service.dart';
 import '../ui/hub_theme.dart';
+import '../utils/feature_flags.dart';
 
-/// Аналитика экономии: из LocalStore расходов, иначе тестовая диаграмма (как Android).
+/// Аналитика экономии: из LocalStore расходов; demo только при preview whitelist.
 class EconomySavingsScreen extends StatefulWidget {
   const EconomySavingsScreen({super.key, required this.car});
 
@@ -37,6 +39,8 @@ class _EconomySavingsScreenState extends State<EconomySavingsScreen> {
 
   List<_Seg>? _segments;
   bool _fromExpenses = false;
+  String _period = 'month';
+  String? _rubPerKm;
 
   String get _nickname {
     final nick =
@@ -56,22 +60,64 @@ class _EconomySavingsScreenState extends State<EconomySavingsScreen> {
     _load();
   }
 
+  bool _inPeriod(DateTime? d) {
+    if (d == null) return false;
+    final now = DateTime.now();
+    switch (_period) {
+      case 'quarter':
+        return d.isAfter(now.subtract(const Duration(days: 92)));
+      case 'year':
+        return d.isAfter(now.subtract(const Duration(days: 366)));
+      default:
+        return d.isAfter(now.subtract(const Duration(days: 31)));
+    }
+  }
+
   Future<void> _load() async {
     final items = await LocalStore.loadExpenses(_carId);
+    final refuels = await LocalStore.loadRefuels(_carId);
     final byCat = <String, int>{};
+    var total = 0;
     for (final e in items) {
+      final d = DateTime.tryParse('${e['date'] ?? ''}');
+      if (!_inPeriod(d)) continue;
       final cat = (e['category'] ?? 'прочее').toString();
       final amount = (e['amount'] as num?)?.toInt() ??
           int.tryParse('${e['amount'] ?? ''}') ??
           0;
       if (amount <= 0) continue;
       byCat[cat] = (byCat[cat] ?? 0) + amount;
+      total += amount;
+    }
+    for (final e in refuels) {
+      final d = DateTime.tryParse('${e['date'] ?? ''}');
+      if (!_inPeriod(d)) continue;
+      final amount = (e['amount'] as num?)?.toInt() ??
+          int.tryParse('${e['amount'] ?? ''}') ??
+          0;
+      if (amount <= 0) continue;
+      byCat['топливо'] = (byCat['топливо'] ?? 0) + amount;
+      total += amount;
+    }
+    String? rubKm;
+    final idRaw = _carId;
+    final carId = idRaw is int ? idRaw : int.tryParse('$idRaw');
+    if (carId != null && total > 0) {
+      try {
+        final km = await VirtualOdometerService.getEffectiveMileage(
+          carId: carId,
+          fallbackBaseMileage: 0,
+        );
+        if (km > 0) rubKm = (total / km).toStringAsFixed(1);
+      } catch (_) {}
     }
     if (!mounted) return;
     if (byCat.isEmpty) {
+      final allowDemo = FeatureFlags.showIncompleteFeatures(context);
       setState(() {
-        _segments = _demo;
+        _segments = allowDemo ? _demo : const [];
         _fromExpenses = false;
+        _rubPerKm = null;
       });
       return;
     }
@@ -79,6 +125,7 @@ class _EconomySavingsScreenState extends State<EconomySavingsScreen> {
       ..sort((a, b) => b.value.compareTo(a.value));
     setState(() {
       _fromExpenses = true;
+      _rubPerKm = rubKm;
       _segments = [
         for (var i = 0; i < entries.length; i++)
           _Seg(
@@ -147,7 +194,50 @@ class _EconomySavingsScreenState extends State<EconomySavingsScreen> {
                   fontWeight: FontWeight.bold,
                 ),
           ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final e in const [
+                ('month', 'Месяц'),
+                ('quarter', 'Квартал'),
+                ('year', 'Год'),
+              ])
+                ChoiceChip(
+                  label: Text(e.$2),
+                  selected: _period == e.$1,
+                  onSelected: (_) {
+                    setState(() => _period = e.$1);
+                    _load();
+                  },
+                ),
+            ],
+          ),
+          if (_fromExpenses)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'По вашим расходам',
+                style: TextStyle(
+                  color: HubTheme.primary,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                ),
+              ),
+            ),
+          if (_rubPerKm != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('≈ $_rubPerKm ₽/км'),
+            ),
           const SizedBox(height: 16),
+          if (segments.isEmpty)
+            Text(
+              'Пока нет расходов за период. Добавьте записи в Экономике — '
+              'диаграмма появится из ваших данных (без демо).',
+              style: TextStyle(color: HubTheme.mutedTextOf(context), height: 1.35),
+            )
+          else ...[
           Row(
             children: [
               Expanded(
@@ -241,6 +331,7 @@ class _EconomySavingsScreenState extends State<EconomySavingsScreen> {
               ),
             ),
           ),
+          ],
         ],
       ),
     );
