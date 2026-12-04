@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../local_store.dart';
 import '../services/gpx_service.dart';
+import '../services/tracker_trip_library_sync.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
 import '../utils/saved_routes_utils.dart';
@@ -31,6 +32,14 @@ class _RoutesScreenState extends State<RoutesScreen> {
   }
 
   Future<void> _load() async {
+    final session = context.read<Session>();
+    final idRaw = session.selectedCar?['id'];
+    final carId = idRaw is int ? idRaw : int.tryParse('$idRaw') ?? 0;
+    if (carId > 0) {
+      try {
+        await TrackerTripLibrarySync.sync(api: session.api, carId: carId);
+      } catch (_) {}
+    }
     final items = await LocalStore.loadRoutes(_carId);
     if (!mounted) return;
     setState(() {

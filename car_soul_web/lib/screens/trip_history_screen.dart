@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../api_client.dart';
 import '../services/garage_route_service.dart';
+import '../services/tracker_trip_library_sync.dart';
 import '../services/trip_history_dedupe.dart';
 import '../services/trip_track_quality.dart';
 import '../session.dart';
@@ -52,6 +53,10 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
     try {
       final raw = await session.api.telemetryTrips(id, days: 45);
       final deduped = TripHistoryDedupe.dedupe(raw);
+      // Stage 3.44: purge junk + sync good trips into routes library.
+      try {
+        await TrackerTripLibrarySync.sync(api: session.api, carId: id);
+      } catch (_) {}
       // Stage 3.33: lazy /track для поездок без плотного embedded track.
       final enriched = await _enrichSparseTracks(session.api, id, deduped);
       // Как Android TrackerTripHistorySync: отсечь GPS-мусор (score < 0.62).
