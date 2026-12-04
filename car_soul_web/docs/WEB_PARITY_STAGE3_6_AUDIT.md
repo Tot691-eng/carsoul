@@ -23,7 +23,7 @@
 | Documents + Insurance 3.5 | Deals/calc/offers/kasko/docs | Polis + kasko + local-sync | FULL | Live Polis/mid-office VERIFY |
 | Economy / expenses / scan | Economy + Scan | local + AI recognize | PARTIAL | Fuel deals, parking/toll screens, savings depth |
 | Service / repairs / parts | Service + Repairs + PartsSearch | ZZap APIs | **PARTIAL** | 3.8 STO/ТО; **3.10** chat→Parts |
-| Garage community / posts | MyGarage | garage posts/listings | PARTIAL | Add post/listing flows depth |
+| Garage community / posts | MyGarage + local favorites | garage posts/listings | **PARTIAL** | **3.18** favorites; cloud sync LIMIT |
 | Garage friends | — | friends APIs? | MISSING | `garage_friends_screen` |
 | Garage DM | list + thread | DM APIs | PARTIAL | Profile entry, compose polish |
 | Community map | Map toggle + FilterChips + vote/create | `/community-map/points|quota|vote` | **PARTIAL** | **3.13–3.15**; rail/persist LIMIT |

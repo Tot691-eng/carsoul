@@ -158,6 +158,12 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 - `MapPlacesActionsPanel` + markers, add/edit/delete, route via `/routing`.
 - Voice «домой/на работу» shortcuts / geofence — LIMIT.
 
+### Stage 3.18 — Garage favorites (local) — **DONE (PARTIAL)** ✓
+
+- `GarageFavoritesStore` + star toggles on feed/shop.
+- Favorites tab lists local post/listing snapshots.
+- Cloud local-sync of favorites / server likes CRUD — LIMIT.
+
 ---
 
 ## Регрессия на каждом коммите

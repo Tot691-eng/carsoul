@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../services/garage_favorites_store.dart';
 import '../session.dart';
 import '../ui/hub_state_widgets.dart';
 import '../ui/hub_theme.dart';
@@ -25,6 +26,8 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
   String? _error;
   List<Map<String, dynamic>> _posts = [];
   List<Map<String, dynamic>> _listings = [];
+  List<Map<String, dynamic>> _favPosts = [];
+  List<Map<String, dynamic>> _favListings = [];
   int _unreadMessages = 0;
   final GlobalKey<GarageChatListScreenState> _chatListKey =
       GlobalKey<GarageChatListScreenState>();
@@ -51,20 +54,41 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
     } catch (_) {}
   }
 
+  Future<void> _reloadFavorites() async {
+    final uid = _myUserId;
+    final posts = await GarageFavoritesStore.loadFavoritePosts(uid);
+    final listings = await GarageFavoritesStore.loadFavoriteListings(uid);
+    if (!mounted) return;
+    setState(() {
+      _favPosts = posts;
+      _favListings = listings;
+    });
+  }
+
   Future<void> _load() async {
     setState(() {
       _loading = true;
       _error = null;
     });
     final api = context.read<Session>().api;
+    final uid = _myUserId;
     try {
       final posts = await api.socialPosts();
       final listings = await api.listings();
       final unread = await api.socialMessagesUnread();
+      final flaggedPosts =
+          await GarageFavoritesStore.applyPostFavoriteFlags(uid, posts);
+      final flaggedListings =
+          await GarageFavoritesStore.applyListingFavoriteFlags(uid, listings);
+      final favPosts = await GarageFavoritesStore.loadFavoritePosts(uid);
+      final favListings =
+          await GarageFavoritesStore.loadFavoriteListings(uid);
       if (!mounted) return;
       setState(() {
-        _posts = posts;
-        _listings = listings;
+        _posts = flaggedPosts;
+        _listings = flaggedListings;
+        _favPosts = favPosts;
+        _favListings = favListings;
         _unreadMessages = unread;
         _loading = false;
       });
@@ -76,7 +100,40 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
         _posts = const [];
       });
       await _refreshUnread();
+      await _reloadFavorites();
     }
+  }
+
+  Future<void> _togglePostFavorite(Map<String, dynamic> post) async {
+    final uid = _myUserId;
+    final id = '${post['id'] ?? ''}';
+    if (uid == null || id.isEmpty) return;
+    final next = post['isFavorite'] != true;
+    await GarageFavoritesStore.setPostFavorite(uid, post, next);
+    if (!mounted) return;
+    setState(() {
+      _posts = [
+        for (final p in _posts)
+          if ('${p['id']}' == id) {...p, 'isFavorite': next} else p,
+      ];
+    });
+    await _reloadFavorites();
+  }
+
+  Future<void> _toggleListingFavorite(Map<String, dynamic> listing) async {
+    final uid = _myUserId;
+    final id = '${listing['id'] ?? ''}';
+    if (uid == null || id.isEmpty) return;
+    final next = listing['isFavorite'] != true;
+    await GarageFavoritesStore.setListingFavorite(uid, listing, next);
+    if (!mounted) return;
+    setState(() {
+      _listings = [
+        for (final p in _listings)
+          if ('${p['id']}' == id) {...p, 'isFavorite': next} else p,
+      ];
+    });
+    await _reloadFavorites();
   }
 
   Future<void> _compose() async {
@@ -278,7 +335,7 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final session = context.watch<Session>();
+    context.watch<Session>();
     return Scaffold(
       backgroundColor: HubTheme.pageOf(context),
       appBar: AppBar(
@@ -343,14 +400,27 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
                         _Feed(
                           posts: _visiblePosts,
                           onRefresh: _load,
+                          onFavorite: _togglePostFavorite,
                         ),
                         GarageChatListScreen(
                           key: _chatListKey,
                           embedded: true,
                           onActivity: _refreshUnread,
                         ),
-                        _Shop(listings: _visibleListings),
-                        _FavoritesStub(carTitle: session.carTitle),
+                        _Shop(
+                          listings: _visibleListings,
+                          onFavorite: _toggleListingFavorite,
+                        ),
+                        _FavoritesTab(
+                          posts: _favPosts,
+                          listings: _favListings,
+                          onRefresh: () async {
+                            await _reloadFavorites();
+                            await _load();
+                          },
+                          onTogglePost: _togglePostFavorite,
+                          onToggleListing: _toggleListingFavorite,
+                        ),
                       ],
                     ),
                   ),
@@ -364,6 +434,9 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
           if (i == 1) {
             _chatListKey.currentState?.reload(silent: true);
             _refreshUnread();
+          }
+          if (i == 3) {
+            _reloadFavorites();
           }
         },
         destinations: [
@@ -403,18 +476,28 @@ class _MyGarageScreenState extends State<MyGarageScreen> {
 }
 
 class _Feed extends StatelessWidget {
-  const _Feed({required this.posts, required this.onRefresh});
+  const _Feed({
+    required this.posts,
+    required this.onRefresh,
+    required this.onFavorite,
+    this.shrinkWrap = false,
+  });
   final List<Map<String, dynamic>> posts;
   final Future<void> Function() onRefresh;
+  final Future<void> Function(Map<String, dynamic> post) onFavorite;
+  final bool shrinkWrap;
 
   static int? _authorId(Map<String, dynamic> p) {
-    final id = p['user_id'] ?? p['author_id'] ?? p['owner_user_id'];
+    final id = p['user_id'] ??
+        p['userId'] ??
+        p['author_id'] ??
+        p['owner_user_id'];
     if (id is int) return id;
     return int.tryParse('$id');
   }
 
   static List<String> _photos(Map<String, dynamic> p) {
-    final raw = p['photos'] ?? p['images'] ?? p['media'];
+    final raw = p['photos'] ?? p['images'] ?? p['media'] ?? p['imagePaths'];
     if (raw is! List) return const [];
     return [
       for (final e in raw)
@@ -431,21 +514,32 @@ class _Feed extends StatelessWidget {
         subtitle: 'Нажми +, чтобы написать запись с фото.',
       );
     }
-    return RefreshIndicator(
-      onRefresh: onRefresh,
-      child: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 88),
-        itemCount: posts.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 10),
-        itemBuilder: (context, i) {
+    final list = ListView.separated(
+      shrinkWrap: shrinkWrap,
+      physics: shrinkWrap ? const NeverScrollableScrollPhysics() : null,
+      padding: shrinkWrap
+          ? EdgeInsets.zero
+          : const EdgeInsets.fromLTRB(14, 12, 14, 88),
+      itemCount: posts.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 10),
+      itemBuilder: (context, i) {
           final p = posts[i];
           final author = (p['author_name'] ??
+                  p['authorName'] ??
                   p['display_name'] ??
                   p['username'] ??
                   'Участник')
               .toString();
-          final content = (p['content'] ?? p['text'] ?? '').toString();
-          final when = (p['created_at'] ?? p['createdAt'] ?? '').toString();
+          final content = (p['content'] ??
+                  p['text'] ??
+                  p['description'] ??
+                  '')
+              .toString();
+          final when = (p['created_at'] ??
+                  p['createdAt'] ??
+                  p['createdAtIso'] ??
+                  '')
+              .toString();
           final uid = _authorId(p);
           final photos = _photos(p);
           return Container(
@@ -507,6 +601,18 @@ class _Feed extends StatelessWidget {
                           ],
                         ),
                       ),
+                      IconButton(
+                        tooltip: 'Избранное',
+                        onPressed: () => onFavorite(p),
+                        icon: Icon(
+                          p['isFavorite'] == true
+                              ? Icons.star_rounded
+                              : Icons.star_outline_rounded,
+                          color: p['isFavorite'] == true
+                              ? const Color(0xFFF9A825)
+                              : HubTheme.mutedTextOf(context),
+                        ),
+                      ),
                       if (uid != null)
                         Icon(
                           Icons.chevron_right,
@@ -548,14 +654,16 @@ class _Feed extends StatelessWidget {
             ),
           );
         },
-      ),
     );
+    if (shrinkWrap) return list;
+    return RefreshIndicator(onRefresh: onRefresh, child: list);
   }
 }
 
 class _Shop extends StatelessWidget {
-  const _Shop({required this.listings});
+  const _Shop({required this.listings, required this.onFavorite});
   final List<Map<String, dynamic>> listings;
+  final Future<void> Function(Map<String, dynamic> listing) onFavorite;
 
   @override
   Widget build(BuildContext context) {
@@ -585,6 +693,7 @@ class _Shop extends StatelessWidget {
             : const <String>[];
         final ownerId = l['owner_user_id'] ?? l['user_id'] ?? l['author_id'];
         final oid = ownerId is int ? ownerId : int.tryParse('$ownerId');
+        final fav = l['isFavorite'] == true;
         return ListTile(
           tileColor: Colors.white,
           shape: RoundedRectangleBorder(
@@ -612,6 +721,16 @@ class _Shop extends StatelessWidget {
               if (cat.isNotEmpty) cat,
             ].join(' · '),
           ),
+          trailing: IconButton(
+            tooltip: 'Избранное',
+            onPressed: () => onFavorite(l),
+            icon: Icon(
+              fav ? Icons.star_rounded : Icons.star_outline_rounded,
+              color: fav
+                  ? const Color(0xFFF9A825)
+                  : HubTheme.mutedTextOf(context),
+            ),
+          ),
           onTap: oid == null
               ? null
               : () {
@@ -627,37 +746,118 @@ class _Shop extends StatelessWidget {
   }
 }
 
-class _FavoritesStub extends StatelessWidget {
-  const _FavoritesStub({required this.carTitle});
-  final String carTitle;
+class _FavoritesTab extends StatelessWidget {
+  const _FavoritesTab({
+    required this.posts,
+    required this.listings,
+    required this.onRefresh,
+    required this.onTogglePost,
+    required this.onToggleListing,
+  });
+
+  final List<Map<String, dynamic>> posts;
+  final List<Map<String, dynamic>> listings;
+  final Future<void> Function() onRefresh;
+  final Future<void> Function(Map<String, dynamic> post) onTogglePost;
+  final Future<void> Function(Map<String, dynamic> listing) onToggleListing;
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: HubTheme.hairlineOf(context)),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.favorite, color: HubTheme.primary),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Избранное для «$carTitle» — LIMIT: синхронизация '
-                  'избранного как на Android ещё не перенесена.',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-              ),
-            ],
-          ),
+    final muted = HubTheme.mutedTextOf(context);
+    if (posts.isEmpty && listings.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: onRefresh,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(24),
+          children: [
+            const SizedBox(height: 48),
+            Icon(Icons.star_outline_rounded, size: 72, color: muted),
+            const SizedBox(height: 12),
+            const Text(
+              'Пока пусто',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Отмечайте звёздочкой посты и товары — они появятся здесь.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: muted),
+            ),
+          ],
         ),
-      ],
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: onRefresh,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+        children: [
+          const Text(
+            'Избранное',
+            style: TextStyle(
+              fontWeight: FontWeight.w800,
+              fontSize: 18,
+              color: HubTheme.primary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Сохранённые истории и объявления (локально на устройстве)',
+            style: TextStyle(fontSize: 13, color: muted),
+          ),
+          if (posts.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            const Text(
+              'Истории',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+            ),
+            const SizedBox(height: 8),
+            _Feed(
+              posts: posts,
+              onRefresh: onRefresh,
+              onFavorite: onTogglePost,
+              shrinkWrap: true,
+            ),
+          ],
+          if (listings.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            const Text(
+              'Магазин',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+            ),
+            const SizedBox(height: 8),
+            ...listings.map((l) {
+              final title =
+                  (l['title'] ?? l['name'] ?? 'Объявление').toString();
+              final price = (l['price_label'] ??
+                      l['priceLabel'] ??
+                      l['price'] ??
+                      '')
+                  .toString()
+                  .trim();
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.storefront, color: HubTheme.primary),
+                title: Text(
+                  title,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: price.isEmpty ? null : Text(price),
+                trailing: IconButton(
+                  onPressed: () => onToggleListing(l),
+                  icon: const Icon(
+                    Icons.star_rounded,
+                    color: Color(0xFFF9A825),
+                  ),
+                ),
+              );
+            }),
+          ],
+        ],
+      ),
     );
   }
 }
