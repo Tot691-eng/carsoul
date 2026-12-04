@@ -112,6 +112,12 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 - Entry: Settings (Free), Map track panel, Drive sheet (onlyVoice).
 - TariffChangeSheet / voice launcher — LIMIT.
 
+### Stage 3.10 — Parts from chat — **DONE (PARTIAL)** ✓
+
+- `parts_chat_intent.dart` + Hub intercept → `PartsSearchScreen(initialQuery)`.
+- Plus menu «Подобрать запчасть».
+- Full ChatIntent/PartsVocab/inline ZZap chat — LIMIT.
+
 ---
 
 ## Регрессия на каждом коммите

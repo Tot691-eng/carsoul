@@ -6,6 +6,7 @@ import '../services/web_speech_listen.dart';
 import '../session.dart';
 import '../ui/car_name_hint.dart';
 import '../ui/hub_theme.dart';
+import '../utils/parts_chat_intent.dart';
 import '../widgets/drive_controls_sheet.dart';
 import '../widgets/hub_voice_wave.dart';
 import '../widgets/telematics_strip.dart';
@@ -18,6 +19,7 @@ import 'hub_tab_host_screen.dart';
 import 'car_memory_screen.dart';
 import 'map_screen.dart';
 import 'my_garage_screen.dart';
+import 'parts_search_screen.dart';
 import 'repairs_screen.dart';
 import 'routes_screen.dart';
 import '../widgets/car_documents_sheet.dart';
@@ -94,6 +96,16 @@ class _HubScreenState extends State<HubScreen> {
     );
   }
 
+  void _openPartsSearch({String? initialQuery}) {
+    final car = context.read<Session>().selectedCar;
+    _push(
+      PartsSearchScreen(
+        car: car == null ? null : Map<String, dynamic>.from(car),
+        initialQuery: initialQuery,
+      ),
+    );
+  }
+
   Future<void> _send([String? forced]) async {
     final text = (forced ?? _input.text).trim();
     if (text.isEmpty || _sending) return;
@@ -113,6 +125,30 @@ class _HubScreenState extends State<HubScreen> {
       if (carId > 0) {
         await CarBondService.recordUserChat(carId);
       }
+
+      // Stage 3.10: parts intent → реальный PartsSearchScreen (ZZap), без fake в чате.
+      if (isPartsChatIntent(text)) {
+        final q = extractPartsQueryFromChat(text);
+        final label = q.isEmpty ? 'запчасть' : '«$q»';
+        final reply =
+            'Открываю подбор $label в каталоге ZZap. '
+            'Результаты — только с сервера, без демо-офферов.';
+        _history
+          ..add({'role': 'user', 'content': text})
+          ..add({'role': 'assistant', 'content': reply});
+        if (_history.length > 24) _history.removeRange(0, _history.length - 24);
+        CarVoiceWave.instance.speaking();
+        setState(() => _bubbles.add(_ChatBubble(text: reply, mine: false)));
+        Future<void>.delayed(const Duration(milliseconds: 500), () {
+          if (mounted) {
+            CarVoiceWave.instance.idle();
+            _openPartsSearch(initialQuery: q.isEmpty ? null : q);
+          }
+        });
+        await _refreshBondMood();
+        return;
+      }
+
       final reply = await session.api.chat(
         text,
         history: List<Map<String, dynamic>>.from(_history),
@@ -343,6 +379,11 @@ class _HubScreenState extends State<HubScreen> {
                     icon: Icons.build_outlined,
                     label: 'Сервис',
                     onTap: () => _push(const ServiceScreen()),
+                  ),
+                  row(
+                    icon: Icons.build_circle_outlined,
+                    label: 'Подобрать запчасть',
+                    onTap: () => _openPartsSearch(),
                   ),
                   row(
                     icon: Icons.map_outlined,
