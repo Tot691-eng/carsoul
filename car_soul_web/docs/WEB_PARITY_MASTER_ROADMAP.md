@@ -124,6 +124,11 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 - location/sensors + VirtualOdometer; poll 20с.
 - Full Android sensor catalog / overlay pin — LIMIT.
 
+### Stage 3.12 — SOS help sheet — **DONE (PARTIAL)** ✓
+
+- `sos_help_sheet.dart`: server SOS + contacts SMS/tel/112 + clipboard.
+- Map + Drive entry; SMS desktop = BROWSER_LIMIT; Push friends = BLOCKED.
+
 ---
 
 ## Регрессия на каждом коммите

@@ -19,6 +19,7 @@ import '../utils/telemetry_link.dart';
 import '../widgets/hub_voice_wave.dart';
 import '../widgets/map_markers.dart';
 import '../widgets/map_telemetry_panel.dart';
+import '../widgets/sos_help_sheet.dart';
 import 'app_settings_screen.dart';
 import 'cars_screen.dart';
 import 'routes_screen.dart';
@@ -488,69 +489,38 @@ class _MapScreenState extends State<MapScreen> {
     await MapTelemetryPanel.open(context, carId: id);
   }
 
-  void _openSos() {
-    _sheet(
-      'SOS — помощь',
-      [
-        Text(
-          'Отправь запрос помощи с текущими координатами (телефон или авто).',
-          style: TextStyle(color: HubTheme.mutedTextOf(context)),
-        ),
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(
-            backgroundColor: HubTheme.primary,
-            padding: const EdgeInsets.symmetric(vertical: 14),
-          ),
-          onPressed: () async {
-            Navigator.pop(context);
-            final p = _me ?? _car;
-            if (p == null) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Нет координат для SOS')),
-              );
-              return;
-            }
-            final session = context.read<Session>();
-            try {
-              await session.api.postSos(
-                latitude: p.latitude,
-                longitude: p.longitude,
-                message: 'SOS с карты Web',
-                carId: session.selectedCarId,
-              );
-              if (!mounted) return;
-              setState(() {
-                _cardOpen = true;
-                _cardText =
-                    'SOS отправлен: ${p.latitude.toStringAsFixed(5)}, '
-                    '${p.longitude.toStringAsFixed(5)}';
-              });
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('SOS отправлен на сервер')),
-              );
-            } on ApiException catch (e) {
-              if (!mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(e.message)),
-              );
-            } catch (e) {
-              if (!mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('$e')),
-              );
-            }
-          },
-          icon: const Icon(Icons.sos),
-          label: const Text('Отправить SOS'),
-        ),
-        TextButton(
-          onPressed: () {
-            Navigator.pop(context);
-          },
-          child: const Text('Отмена'),
-        ),
-      ],
+  Future<void> _openSos() async {
+    final session = context.read<Session>();
+    final p = _me ?? _car;
+    final coords = p == null
+        ? null
+        : '${p.latitude.toStringAsFixed(5)}, ${p.longitude.toStringAsFixed(5)}';
+    await showSosHelpSheet(
+      context: context,
+      vehicleLabel: session.carTitle,
+      coordsLine: coords,
+      onServerSos: (message) async {
+        final point = _me ?? _car;
+        if (point == null) {
+          throw Exception('Нет координат для SOS');
+        }
+        await session.api.postSos(
+          latitude: point.latitude,
+          longitude: point.longitude,
+          message: message ?? 'SOS с карты Web',
+          carId: session.selectedCarId,
+        );
+        if (!mounted) return;
+        setState(() {
+          _cardOpen = true;
+          _cardText =
+              'SOS отправлен: ${point.latitude.toStringAsFixed(5)}, '
+              '${point.longitude.toStringAsFixed(5)}';
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('SOS отправлен на сервер')),
+        );
+      },
     );
   }
 
@@ -1064,7 +1034,7 @@ class _MapScreenState extends State<MapScreen> {
                       MapSideFab(
                         icon: Icons.sos,
                         tooltip: 'SOS — запрос помощи',
-                        onTap: _openSos,
+                        onTap: () => unawaited(_openSos()),
                       ),
                     ],
                   ),

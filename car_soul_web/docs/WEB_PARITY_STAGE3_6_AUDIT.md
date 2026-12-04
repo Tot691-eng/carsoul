@@ -32,7 +32,7 @@
 | Telematics Hub strip | LiveTelematicsStrip | location + sensors | PARTIAL→fix | 3.6.1 trust |
 | Map telemetry panel | map_telemetry.part | MapTelemetryPanel | **PARTIAL** | **3.11**; full sensor catalog LIMIT |
 | Tracker commands / engine run | Drive sheet commands | `/telemetry/.../command` | PARTIAL | EngineRunLogic confirmation, SMS fallback |
-| SOS | Drive/map SOS | `/sos` | PARTIAL | Contacts UX, friend notify depth |
+| SOS | Drive/map SOS sheet | `/sos` | **PARTIAL** | **3.12** sheet; Push friends BLOCKED |
 | Virtual odometer / mileage | car.current_mileage only | car + telemetry mileage | PARTIAL | `VirtualOdometerService` не портирован |
 | Voice STT/TTS | Wave UI + LIMIT in settings | — | BROWSER_LIMIT | Web Speech/Silero path |
 | Push / Web Push | Settings **BLOCKED** copy | — | **BLOCKED** | 3.6.10 stopper; нужен Backend WebPush/VAPID |

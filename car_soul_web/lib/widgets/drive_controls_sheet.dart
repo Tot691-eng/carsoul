@@ -6,6 +6,7 @@ import '../screens/tracker_benefits_screen.dart';
 import '../services/engine_run_web.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
+import 'sos_help_sheet.dart';
 
 Future<void> showDriveControlsSheet(
   BuildContext context, {
@@ -278,35 +279,44 @@ class _DriveControlsBodyState extends State<_DriveControlsBody> {
   Future<void> _sos() async {
     final session = context.read<Session>();
     final id = session.selectedCarId;
-    setState(() => sending = true);
-    try {
-      double? lat;
-      double? lon;
-      if (id != null) {
+    final label = widget.carName;
+    double? lat;
+    double? lon;
+    if (id != null) {
+      try {
         final loc = await session.api.carLocation(id);
         final parsed = ApiClient.parseLatLon(loc);
         lat = parsed.$1;
         lon = parsed.$2;
-      }
-      if (lat == null || lon == null) {
-        _toast('Нет координат для SOS. Открой карту и включи GPS.');
-        return;
-      }
-      await session.api.postSos(
-        latitude: lat,
-        longitude: lon,
-        message: 'SOS из управления',
-        carId: id,
-      );
-      _toast('SOS отправлен');
-      setState(() => statusLine = 'SOS активен');
-    } on ApiException catch (e) {
-      _toast(e.message);
-    } catch (e) {
-      _toast('$e');
-    } finally {
-      if (mounted) setState(() => sending = false);
+      } catch (_) {}
     }
+    if (!mounted) return;
+    final coords = (lat != null && lon != null)
+        ? '${lat.toStringAsFixed(5)}, ${lon.toStringAsFixed(5)}'
+        : null;
+    final latFixed = lat;
+    final lonFixed = lon;
+    await showSosHelpSheet(
+      context: context,
+      vehicleLabel: label,
+      coordsLine: coords,
+      onServerSos: (message) async {
+        if (latFixed == null || lonFixed == null) {
+          throw Exception(
+            'Нет координат для SOS. Открой карту и включи GPS.',
+          );
+        }
+        await session.api.postSos(
+          latitude: latFixed,
+          longitude: lonFixed,
+          message: message ?? 'SOS из управления',
+          carId: id,
+        );
+        if (!mounted) return;
+        _toast('SOS отправлен');
+        setState(() => statusLine = 'SOS активен');
+      },
+    );
   }
 
   void _toast(String msg) {
