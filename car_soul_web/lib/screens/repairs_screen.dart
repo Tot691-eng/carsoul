@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
+import '../api_client.dart';
 import '../local_store.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
@@ -41,6 +43,77 @@ class _RepairsScreenState extends State<RepairsScreen> {
     });
   }
 
+  Future<void> _scanWorkOrderInto(
+    TextEditingController title,
+    TextEditingController cost,
+    TextEditingController note,
+  ) async {
+    final picked = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 2000,
+      imageQuality: 85,
+    );
+    if (picked == null || !mounted) return;
+    final api = context.read<Session>().api;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()),
+    );
+    try {
+      final bytes = await picked.readAsBytes();
+      final res = await api.recognizeDocumentFromPhoto(
+            bytes: bytes,
+            filename: picked.name.isEmpty ? 'work_order.jpg' : picked.name,
+            docType: 'work_order',
+          );
+      if (mounted) Navigator.of(context).pop();
+      final fieldsRaw = res['fields'];
+      if (fieldsRaw is! Map) return;
+      final fields = <String, String>{};
+      for (final e in fieldsRaw.entries) {
+        final v = e.value?.toString().trim() ?? '';
+        if (v.isNotEmpty) fields['${e.key}'] = v;
+      }
+      for (final k in ['title', 'works', 'work', 'description']) {
+        final v = (fields[k] ?? '').trim();
+        if (v.isNotEmpty) {
+          title.text = v;
+          break;
+        }
+      }
+      for (final k in ['amount_rub', 'amount', 'total', 'sum', 'cost']) {
+        final v = (fields[k] ?? '').trim();
+        if (v.isEmpty) continue;
+        final digits = v.replaceAll(RegExp(r'[^\d]'), '');
+        if (digits.isNotEmpty) {
+          cost.text = digits;
+          break;
+        }
+      }
+      final noteBits = [
+        for (final k in ['station', 'merchant', 'note', 'comment'])
+          if ((fields[k] ?? '').trim().isNotEmpty) fields[k]!.trim(),
+      ];
+      if (noteBits.isNotEmpty) note.text = noteBits.join(' · ');
+      if (mounted) setState(() {});
+    } on ApiException catch (e) {
+      if (mounted) Navigator.of(context).pop();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message)),
+        );
+      }
+    } catch (e) {
+      if (mounted) Navigator.of(context).pop();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('OCR: $e')),
+        );
+      }
+    }
+  }
+
   Future<void> _edit({Map<String, dynamic>? existing}) async {
     final title = TextEditingController(text: existing?['title']?.toString());
     final cost = TextEditingController(
@@ -55,6 +128,14 @@ class _RepairsScreenState extends State<RepairsScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => _scanWorkOrderInto(title, cost, note),
+                  icon: const Icon(Icons.document_scanner_outlined),
+                  label: const Text('Скан заказ-наряда'),
+                ),
+              ),
               TextField(
                 controller: title,
                 decoration: const InputDecoration(labelText: 'Что сделали'),
