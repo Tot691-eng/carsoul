@@ -835,6 +835,106 @@ class _MapScreenState extends State<MapScreen> {
         _communityEnabledCategories,
       );
 
+  Widget _buildCommunityCategoryFilterRail() {
+    final allIds = CommunityMapCategories.list.map((e) => e['id']!).toList();
+    final allOn = _communityEnabledCategories.length >= allIds.length;
+    final muted = HubTheme.mutedTextOf(context);
+    return Material(
+      elevation: 3,
+      color: Colors.white.withValues(alpha: 0.94),
+      borderRadius: const BorderRadius.only(
+        topRight: Radius.circular(12),
+        bottomRight: Radius.circular(12),
+      ),
+      child: SizedBox(
+        width: 46,
+        child: Column(
+          children: [
+            Tooltip(
+              message: allOn ? 'Скрыть все' : 'Показать все',
+              child: InkWell(
+                onTap: () {
+                  setState(() {
+                    if (allOn) {
+                      _communityEnabledCategories = {};
+                    } else {
+                      _communityEnabledCategories = {
+                        ...CommunityMapCategories.allIds,
+                      };
+                    }
+                  });
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Icon(
+                    allOn ? Icons.layers_clear : Icons.layers,
+                    size: 20,
+                    color: HubTheme.primary,
+                  ),
+                ),
+              ),
+            ),
+            Container(height: 1, color: HubTheme.hairlineOf(context)),
+            Expanded(
+              child: ListView.builder(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                itemCount: CommunityMapCategories.list.length,
+                itemBuilder: (context, index) {
+                  final e = CommunityMapCategories.list[index];
+                  final id = e['id']!;
+                  final on = _communityEnabledCategories.contains(id);
+                  return Tooltip(
+                    message: e['label']!,
+                    preferBelow: false,
+                    child: InkWell(
+                      onTap: () {
+                        setState(() {
+                          final next = {..._communityEnabledCategories};
+                          if (on) {
+                            next.remove(id);
+                          } else {
+                            next.add(id);
+                          }
+                          _communityEnabledCategories = next;
+                        });
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: Center(
+                          child: Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: on
+                                  ? HubTheme.primary.withValues(alpha: 0.12)
+                                  : Colors.transparent,
+                              border: Border.all(
+                                color: on
+                                    ? HubTheme.primary
+                                    : muted.withValues(alpha: 0.35),
+                                width: on ? 2 : 1,
+                              ),
+                            ),
+                            child: Icon(
+                              CommunityMapCategories.iconFor(id),
+                              size: 17,
+                              color: on ? HubTheme.primary : muted,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _loadCommunity() async {
     final origin = _me ?? _car ?? _center;
     final session = context.read<Session>();
@@ -1681,6 +1781,13 @@ class _MapScreenState extends State<MapScreen> {
               MarkerLayer(markers: markers),
             ],
           ),
+          if (_communityOn)
+            Positioned(
+              left: 0,
+              top: 72,
+              bottom: 120,
+              child: _buildCommunityCategoryFilterRail(),
+            ),
 
           // Имя + статус — скрываем при открытом «+» (как Android).
           if (!_mapToolsExpanded) ...[
