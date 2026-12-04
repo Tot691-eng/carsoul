@@ -35,6 +35,19 @@ class LocalStore {
     await (await _p).setString(_carKey('expenses', carId), jsonEncode(items));
   }
 
+  // —— Заправки (отдельный ledger, паритет Android refuels) ——
+  static Future<List<Map<String, dynamic>>> loadRefuels(Object? carId) async {
+    final raw = (await _p).getString(_carKey('refuels', carId));
+    return _decodeList(raw);
+  }
+
+  static Future<void> saveRefuels(
+    Object? carId,
+    List<Map<String, dynamic>> items,
+  ) async {
+    await (await _p).setString(_carKey('refuels', carId), jsonEncode(items));
+  }
+
   // —— Ремонты ——
   static Future<List<Map<String, dynamic>>> loadRepairs(Object? carId) async {
     final raw = (await _p).getString(_carKey('repairs', carId));

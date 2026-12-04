@@ -70,6 +70,7 @@ class OurPathService {
     if (carId <= 0) return const [];
     final ledger = await VirtualOdometerService.readDailyKmLedger(carId);
     final expenses = await LocalStore.loadExpenses(carId);
+    final refuels = await LocalStore.loadRefuels(carId);
     final byMonth = <(int, int), _Acc>{};
     _Acc acc((int, int) k) => byMonth.putIfAbsent(k, _Acc.new);
 
@@ -79,16 +80,32 @@ class OurPathService {
       if (e.value > 0) a.daysDriven += 1;
     }
 
+    for (final m in refuels) {
+      final d = _parseDate(m['date']?.toString());
+      if (d == null) continue;
+      final a = acc((d.year, d.month));
+      a.refuels += 1;
+      final lit = m['liters'];
+      a.liters += lit is num ? lit.toDouble() : double.tryParse('$lit') ?? 0;
+      final amountRaw = m['amount'];
+      final amount = amountRaw is num
+          ? amountRaw.round()
+          : int.tryParse('$amountRaw') ?? 0;
+      if (amount > 0) a.spendRub += amount;
+    }
+
     for (final m in expenses) {
       final d = _parseDate(m['date']?.toString());
       if (d == null) continue;
+      // Уже учтено через refuel ledger.
+      if (m['refuel_id'] != null) continue;
       final a = acc((d.year, d.month));
       final cat = (m['category'] ?? '').toString();
       final amountRaw = m['amountRub'] ?? m['amount'];
       final amount = amountRaw is num
           ? amountRaw.round()
           : int.tryParse('$amountRaw') ?? 0;
-      if (cat == 'fuel') {
+      if (cat == 'fuel' || cat == 'топливо') {
         a.refuels += 1;
         final lit = m['liters'] ?? m['volumeLiters'];
         final liters = lit is num ? lit.toDouble() : double.tryParse('$lit') ?? 0;

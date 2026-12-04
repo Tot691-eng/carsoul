@@ -10,6 +10,7 @@ import '../ui/hub_state_widgets.dart';
 import '../ui/hub_theme.dart';
 import '../widgets/car_documents_sheet.dart';
 import 'economy_save_sheet.dart';
+import 'fuel_detail_screen.dart';
 import 'parking_screen.dart';
 import 'scan_screen.dart';
 import 'toll_roads_screen.dart';
@@ -269,9 +270,21 @@ class _EconomyScreenState extends State<EconomyScreen> {
                             borderRadius: BorderRadius.circular(16),
                             child: InkWell(
                               borderRadius: BorderRadius.circular(16),
-                              onTap: () => _addExpense(c.id),
+                              onTap: () {
+                                if (c.id == 'топливо') {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => const FuelDetailScreen(),
+                                    ),
+                                  );
+                                  return;
+                                }
+                                _addExpense(c.id);
+                              },
                               onLongPress: () {
-                                if (c.id == 'парковка') {
+                                if (c.id == 'топливо') {
+                                  _addExpense(c.id);
+                                } else if (c.id == 'парковка') {
                                   Navigator.of(context).push(
                                     MaterialPageRoute(
                                       builder: (_) => const ParkingScreen(),
