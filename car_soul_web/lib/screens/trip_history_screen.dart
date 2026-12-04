@@ -5,6 +5,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
 import '../api_client.dart';
+import '../services/garage_route_service.dart';
 import '../services/trip_history_dedupe.dart';
 import '../services/trip_track_quality.dart';
 import '../session.dart';
@@ -108,6 +109,48 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
         _error = '$e';
         _items = const [];
       });
+    }
+  }
+
+  Future<void> _publishToGarage(_TripItem trip, int index) async {
+    final session = context.read<Session>();
+    final carId = session.selectedCarId;
+    if (carId == null) {
+      _toast('Авто не выбрано');
+      return;
+    }
+    if (trip.startedAt == null || trip.endedAt == null) {
+      _toast('У поездки нет интервала времени — трек недоступен');
+      return;
+    }
+    setState(() => _openingIndex = index);
+    try {
+      final res = await session.api.telemetryTrack(
+        carId,
+        fromIso: trip.startedAt!.toUtc().toIso8601String(),
+        toIso: trip.endedAt!.toUtc().toIso8601String(),
+        limit: 2500,
+      );
+      final parsed = ApiClient.parseTrackItems(res['items']);
+      if (parsed.length < 2) {
+        _toast('Мало точек трека для публикации');
+        return;
+      }
+      final track = [for (final p in parsed) (lat: p.lat, lon: p.lon)];
+      await GarageRouteService.publishTrip(
+        api: session.api,
+        title: 'Поездка ${trip.when}',
+        track: track,
+        meta: trip.meta,
+        carId: carId,
+      );
+      if (!mounted) return;
+      _toast('Поездка опубликована в гараже');
+    } catch (e) {
+      if (!mounted) return;
+      _toast('Не удалось опубликовать: $e');
+    } finally {
+      if (mounted) setState(() => _openingIndex = null);
     }
   }
 
@@ -258,15 +301,9 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
                             ),
                             visualDensity: VisualDensity.compact,
                           ),
-                          onPressed: () {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  '«В гараж» с медиа — следующий этап (social/posts)',
-                                ),
-                              ),
-                            );
-                          },
+                          onPressed: opening
+                              ? null
+                              : () => _publishToGarage(trip, i),
                           icon: const Icon(Icons.garage_outlined, size: 18),
                           label: const Text('В гараж'),
                         ),

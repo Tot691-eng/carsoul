@@ -974,11 +974,13 @@ class ApiClient {
     required String content,
     List<String> photos = const [],
     int? carId,
+    Map<String, dynamic>? location,
   }) async {
     await post('/social/posts', {
       'content': content,
       'photos': photos,
       if (carId != null) 'car_id': carId,
+      if (location != null) 'location': location,
     });
   }
 
