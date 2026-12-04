@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../services/car_bond_service.dart';
 import '../services/web_speech_listen.dart';
 import '../session.dart';
 import '../ui/car_name_hint.dart';
@@ -53,8 +54,14 @@ class _HubScreenState extends State<HubScreen> {
   bool _micActive = false;
   bool _ttsMuted = false;
   String? _partialVoice;
+  String _moodLabel = 'Мне спокойно';
+  String _moodKey = 'calm';
 
-  static const _moodLabel = 'Мне спокойно';
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _refreshBondMood());
+  }
 
   @override
   void dispose() {
@@ -62,6 +69,21 @@ class _HubScreenState extends State<HubScreen> {
     _input.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshBondMood() async {
+    if (!mounted) return;
+    final session = context.read<Session>();
+    final car = session.selectedCar;
+    final idRaw = car?['id'];
+    final id = idRaw is int ? idRaw : int.tryParse('$idRaw') ?? 0;
+    if (id > 0) await CarBondService.touchOpened(id);
+    final bond = await CarBondService.load(carId: id, car: car);
+    if (!mounted) return;
+    setState(() {
+      _moodLabel = bond.moodLabel;
+      _moodKey = bond.moodKey;
+    });
   }
 
   void _ensureGreeting() {
@@ -86,6 +108,11 @@ class _HubScreenState extends State<HubScreen> {
     _jumpBottom();
     try {
       final car = session.selectedCar;
+      final idRaw = car?['id'];
+      final carId = idRaw is int ? idRaw : int.tryParse('$idRaw') ?? 0;
+      if (carId > 0) {
+        await CarBondService.recordUserChat(carId);
+      }
       final reply = await session.api.chat(
         text,
         history: List<Map<String, dynamic>>.from(_history),
@@ -109,6 +136,7 @@ class _HubScreenState extends State<HubScreen> {
       Future<void>.delayed(const Duration(milliseconds: 900), () {
         if (mounted) CarVoiceWave.instance.idle();
       });
+      await _refreshBondMood();
     } catch (e) {
       CarVoiceWave.instance.idle();
       setState(
@@ -504,12 +532,16 @@ class _HubScreenState extends State<HubScreen> {
                 child: FittedBox(
                   fit: BoxFit.contain,
                   child: Image.asset(
-                    'assets/mood/mood_calm.png',
+                    'assets/mood/mood_$_moodKey.png',
                     filterQuality: FilterQuality.high,
-                    errorBuilder: (_, __, ___) => Icon(
-                      Icons.directions_car_filled_rounded,
-                      size: carH * 0.7,
-                      color: HubTheme.primary,
+                    errorBuilder: (_, __, ___) => Image.asset(
+                      'assets/mood/mood_calm.png',
+                      filterQuality: FilterQuality.high,
+                      errorBuilder: (_, __, ___) => Icon(
+                        Icons.directions_car_filled_rounded,
+                        size: carH * 0.7,
+                        color: HubTheme.primary,
+                      ),
                     ),
                   ),
                 ),

@@ -94,6 +94,12 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 - Backend block: только `POST/DELETE /push/fcm-token` + `fcm_push_service` (Android/APNS); нет VAPID / web subscription API.
 - FULL push в браузере — **стоп** до Backend `WebpushConfig` или нативного Web Push pipeline.
 
+### Stage 3.7 — Bond / Achievements (local) — **DONE (PARTIAL)** ✓
+
+- `CarBondService` (score/mood/rank/badges) из prefs + VirtualOdometer + expenses/repairs.
+- `AchievementsScreen` показывает реальные счётчики; Hub mood из bond.
+- Server bond sync / полный milestone catalog / bg tow-battery в score — **LIMIT**.
+
 ---
 
 ## Регрессия на каждом коммите

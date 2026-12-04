@@ -24,6 +24,13 @@ class VirtualOdometerService {
 
   static DateTime _dayKey(DateTime d) => DateTime(d.year, d.month, d.day);
 
+  /// Есть ли км в дневном ledger за сегодня (для bond / drivenToday).
+  static Future<bool> hasDrivenToday(int carId) async {
+    final ledger = await readDailyKmLedger(carId);
+    final today = _dayKey(DateTime.now());
+    return (ledger[today] ?? 0) > 0;
+  }
+
   /// Накопленные км/день по GPS (для «Наш путь» / экономики).
   static Future<Map<DateTime, int>> readDailyKmLedger(int carId) async {
     final prefs = await SharedPreferences.getInstance();
