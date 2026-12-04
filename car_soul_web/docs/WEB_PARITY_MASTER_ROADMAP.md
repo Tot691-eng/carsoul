@@ -171,7 +171,7 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 ### Stage 3.20 — Community map filter rail — **DONE (PARTIAL)** ✓
 
 - Left vertical category rail when community layer on.
-- Filter prefs persistence — LIMIT (map-move reload → 3.27).
+- Filter prefs → 3.30; map-move reload → 3.27.
 
 ### Stage 3.21 — Garage profile listing favorites — **DONE (PARTIAL)** ✓
 
@@ -206,12 +206,37 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 ### Stage 3.27 — Community map-move reload — **DONE (PARTIAL)** ✓
 
 - 600 ms debounce `_scheduleCommunityReload` on gesture when layer on.
-- Filter prefs persistence — LIMIT.
+- Filter prefs → 3.30.
 
 ### Stage 3.28 — Engine transition text — **DONE (PARTIAL)** ✓
 
 - `refreshDisplay` returns `transitionText`; drive sheet statusLine.
 - Full Android voice/emotion event bus — LIMIT.
+
+### Stage 3.29 — Saved routes library + map preview — **DONE (PARTIAL)** ✓
+
+- Save polyline from map; Routes «На карте» opens `MapScreen(initialTrack)`.
+- GPX import / difficulty editor — LIMIT.
+
+### Stage 3.30 — Community filter prefs — **DONE (PARTIAL)** ✓
+
+- Account-scoped layer + categories via `CommunityMapPrefs`.
+- Server-side filter API — LIMIT.
+
+### Stage 3.31 — Document / work-order OCR — **DONE (PARTIAL)** ✓
+
+- Scan photo → `/ai/recognize-document`; repairs «Скан заказ-наряда».
+- On-device ML Kit / line-item editor — LIMIT.
+
+### Stage 3.32 — TariffChangeSheet — **DONE (PARTIAL)** ✓
+
+- Tariff list + support request; TrackerBenefits CTA.
+- In-app tariff switch / live YooKassa from sheet — LIMIT.
+
+### Stage 3.33 — Trip lazy track enrich — **DONE (PARTIAL)** ✓
+
+- Sparse trips fetch `/telemetry/.../track` before quality filter.
+- SavedRoutesStore purge / phone↔tracker merge — LIMIT.
 
 ---
 

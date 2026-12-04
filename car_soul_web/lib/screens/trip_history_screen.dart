@@ -52,8 +52,10 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
     try {
       final raw = await session.api.telemetryTrips(id, days: 45);
       final deduped = TripHistoryDedupe.dedupe(raw);
+      // Stage 3.33: lazy /track для поездок без плотного embedded track.
+      final enriched = await _enrichSparseTracks(session.api, id, deduped);
       // Как Android TrackerTripHistorySync: отсечь GPS-мусор (score < 0.62).
-      final quality = TripTrackQuality.keepRealTrips(deduped);
+      final quality = TripTrackQuality.keepRealTrips(enriched);
       final parsed = <_TripItem>[];
       for (final m in quality) {
         final started = DateTime.tryParse('${m['started_at'] ?? ''}');
@@ -110,6 +112,48 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
         _items = const [];
       });
     }
+  }
+
+  /// Подгрузить треки пачками (≤4 параллельно) перед quality filter.
+  Future<List<Map<String, dynamic>>> _enrichSparseTracks(
+    ApiClient api,
+    int carId,
+    List<Map<String, dynamic>> trips,
+  ) async {
+    final out = List<Map<String, dynamic>>.from(trips);
+    final indexes = <int>[];
+    for (var i = 0; i < out.length; i++) {
+      if (TripTrackQuality.needsLazyTrack(out[i])) indexes.add(i);
+    }
+    // Ограничим число lazy-запросов за один экран.
+    final capped = indexes.take(12).toList();
+    const concurrency = 4;
+    for (var i = 0; i < capped.length; i += concurrency) {
+      final slice = capped.skip(i).take(concurrency).toList();
+      await Future.wait(slice.map((ix) async {
+        final trip = out[ix];
+        final started = DateTime.tryParse('${trip['started_at'] ?? ''}');
+        final ended = DateTime.tryParse('${trip['ended_at'] ?? ''}');
+        if (started == null || ended == null) return;
+        try {
+          final res = await api.telemetryTrack(
+            carId,
+            fromIso: started.toUtc().toIso8601String(),
+            toIso: ended.toUtc().toIso8601String(),
+            limit: 2500,
+          );
+          final parsed = ApiClient.parseTrackItems(res['items']);
+          if (parsed.length < 2) return;
+          out[ix] = TripTrackQuality.enrichTripWithTrack(
+            trip,
+            [for (final p in parsed) (lat: p.lat, lon: p.lon)],
+          );
+        } catch (_) {
+          // Без трека quality filter отсечёт или оставит по start/end.
+        }
+      }));
+    }
+    return out;
   }
 
   Future<void> _publishToGarage(_TripItem trip, int index) async {

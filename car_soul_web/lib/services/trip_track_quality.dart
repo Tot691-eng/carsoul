@@ -147,6 +147,29 @@ class TripTrackQuality {
     return out;
   }
 
+  /// Вшить точки трека в trip map (для scoring без встроенного track).
+  static Map<String, dynamic> enrichTripWithTrack(
+    Map<String, dynamic> trip,
+    List<({double lat, double lon})> points,
+  ) {
+    if (points.length < 2) return trip;
+    final copy = Map<String, dynamic>.from(trip);
+    copy['track'] = [
+      for (final p in points) [p.lat, p.lon],
+    ];
+    return copy;
+  }
+
+  /// Нужен ли lazy `/track`: встроенный track слишком короткий.
+  static bool needsLazyTrack(Map<String, dynamic> trip) {
+    final embedded = trackFromTripItem(trip);
+    // Только start/end (2 pts) или пусто — догружаем полный трек.
+    if (embedded.length >= 5) return false;
+    final started = DateTime.tryParse('${trip['started_at'] ?? ''}');
+    final ended = DateTime.tryParse('${trip['ended_at'] ?? ''}');
+    return started != null && ended != null;
+  }
+
   /// Фильтр сырых trips после dedupe: km≥0.3, track≥2, score≥0.62.
   static List<Map<String, dynamic>> keepRealTrips(
     List<Map<String, dynamic>> items,
