@@ -273,6 +273,41 @@ empty/error/loading parity, wide layout, Hub density — **без** нового
 - Score/mood hooks from TowChargeAlerts prefs.
 - Server bond sync — LIMIT.
 
+### Stage 3.41 — Service wear calculator — **DONE (PARTIAL)** ✓
+
+- `ServiceWearCalculator` + wear bars / filtered recs on ServiceScreen.
+- Full Car model / cloud component sync — LIMIT.
+
+### Stage 3.42 — Phone route recorder (web) — **DONE (PARTIAL / BROWSER_LIMIT)** ✓
+
+- `PhoneRouteRecorderWeb` + MapScreen start/stop + Drive CTA.
+- Background recording — BROWSER_LIMIT.
+
+### Stage 3.43 — Hub home/work routing — **DONE (PARTIAL)** ✓
+
+- Hub intents → `MapScreen(initialPlaceIcon: home/work)`.
+- Voice geofence — LIMIT.
+
+### Stage 3.44 — Tracker trip library sync — **DONE (PARTIAL)** ✓
+
+- `TrackerTripLibrarySync` purge junk + insert good trips; trip/routes open.
+- Full phone↔tracker merge editor — LIMIT.
+
+### Stage 3.45 — Fuel detail + refuels — **DONE (PARTIAL)** ✓
+
+- `FuelDetailScreen` + LocalStore refuels; economy fuel tap; our_path ledger.
+- Cloud refuel sync — LIMIT.
+
+### Stage 3.46 — Hub document expiry — **DONE (PARTIAL)** ✓
+
+- Soft hint chip under telematics → documents sheet.
+- Push reminders — BLOCKED / LIMIT.
+
+### Stage 3.47 — Hub expense chat write — **DONE (PARTIAL)** ✓
+
+- `parseHubExpenseChat` → LocalStore expenses (+ refuel for fuel).
+- Full ChatIntent / AI confirm — LIMIT.
+
 ---
 
 ## Регрессия на каждом коммите
