@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
 import '../local_store.dart';
 import '../session.dart';
 import '../ui/hub_theme.dart';
+import '../utils/saved_routes_utils.dart';
 import 'map_screen.dart';
 
 class RoutesScreen extends StatefulWidget {
@@ -63,9 +65,35 @@ class _RoutesScreenState extends State<RoutesScreen> {
       'id': DateTime.now().millisecondsSinceEpoch.toString(),
       'title': t,
       'meta': 'библиотека',
+      'is_library': true,
+      'created_ms': DateTime.now().millisecondsSinceEpoch,
+      'track': const <List<double>>[],
     });
+    _items = SavedRoutesUtils.capKept(_items);
     setState(() {});
     await LocalStore.saveRoutes(_carId, _items);
+  }
+
+  void _openOnMap(Map<String, dynamic> r) {
+    final parsed = SavedRoutesUtils.parseTrack(r['track']);
+    if (parsed.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('У маршрута нет трека — сохраните путь с карты'),
+        ),
+      );
+      return;
+    }
+    final pts = [for (final p in parsed) LatLng(p.lat, p.lon)];
+    final title = '${r['title'] ?? 'Маршрут'}';
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MapScreen(
+          initialTrack: pts,
+          trackLabel: title,
+        ),
+      ),
+    );
   }
 
   @override
@@ -99,6 +127,8 @@ class _RoutesScreenState extends State<RoutesScreen> {
                   separatorBuilder: (_, __) => const SizedBox(height: 10),
                   itemBuilder: (context, i) {
                     final r = _items[i];
+                    final trackLen =
+                        SavedRoutesUtils.parseTrack(r['track']).length;
                     return Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
@@ -125,7 +155,8 @@ class _RoutesScreenState extends State<RoutesScreen> {
                                   ),
                                 ),
                                 Text(
-                                  '${r['meta'] ?? ''}',
+                                  '${r['meta'] ?? ''}'
+                                  '${trackLen >= 2 ? ' · $trackLen тчк' : ''}',
                                   style: TextStyle(
                                     color: HubTheme.mutedTextOf(context),
                                     fontSize: 13,
@@ -135,20 +166,7 @@ class _RoutesScreenState extends State<RoutesScreen> {
                             ),
                           ),
                           TextButton(
-                            onPressed: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => const MapScreen(),
-                                ),
-                              );
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Отрисовка сохранённого трека на карте — следующий шаг parity',
-                                  ),
-                                ),
-                              );
-                            },
+                            onPressed: () => _openOnMap(r),
                             child: const Text('На карте'),
                           ),
                           IconButton(

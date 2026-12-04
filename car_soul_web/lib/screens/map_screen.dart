@@ -18,7 +18,9 @@ import '../session.dart';
 import '../ui/car_name_hint.dart';
 import '../ui/hub_state_widgets.dart';
 import '../ui/hub_theme.dart';
+import '../utils/community_map_prefs.dart';
 import '../utils/saved_places_storage.dart';
+import '../utils/saved_routes_utils.dart';
 import '../utils/telemetry_link.dart';
 import '../widgets/hub_voice_wave.dart';
 import '../widgets/map_markers.dart';
@@ -99,6 +101,17 @@ class _MapScreenState extends State<MapScreen> {
     }
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       _provider = await LocalStore.loadMapProvider();
+      final email = _userEmail();
+      final prefs = await CommunityMapPrefs.load(email);
+      if (mounted) {
+        setState(() {
+          _communityOn = prefs.layerOn;
+          _communityEnabledCategories = prefs.categories;
+        });
+      }
+      if (mounted && _communityOn) {
+        unawaited(_loadCommunity());
+      }
       if (mounted) setState(() {});
       await _load();
       if (_routeLine.length >= 2) {
@@ -109,6 +122,66 @@ class _MapScreenState extends State<MapScreen> {
         unawaited(_locateCar(context.read<Session>(), silent: true));
       });
     });
+  }
+
+  Future<void> _persistCommunityPrefs() async {
+    await CommunityMapPrefs.save(
+      userEmail: _userEmail(),
+      layerOn: _communityOn,
+      categories: _communityEnabledCategories,
+    );
+  }
+
+  Future<void> _saveCurrentRouteToLibrary() async {
+    if (_routeLine.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Нет маршрута для сохранения')),
+      );
+      return;
+    }
+    final titleCtrl = TextEditingController(
+      text: (widget.trackLabel ?? '').trim().isEmpty
+          ? 'Маршрут'
+          : widget.trackLabel!.trim(),
+    );
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Сохранить маршрут'),
+        content: TextField(
+          controller: titleCtrl,
+          decoration: const InputDecoration(labelText: 'Название'),
+          autofocus: true,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final session = context.read<Session>();
+    final carId = session.selectedCar?['id'];
+    final track = [
+      for (final p in _routeLine) (lat: p.latitude, lon: p.longitude),
+    ];
+    final item = SavedRoutesUtils.buildLibraryItem(
+      title: titleCtrl.text.trim(),
+      track: track,
+    );
+    final items = await LocalStore.loadRoutes(carId);
+    items.insert(0, item);
+    await LocalStore.saveRoutes(carId, SavedRoutesUtils.capKept(items));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Сохранено: ${item['title']}')),
+    );
   }
 
   void _fitTrack() {
@@ -876,6 +949,7 @@ class _MapScreenState extends State<MapScreen> {
                       };
                     }
                   });
+                  unawaited(_persistCommunityPrefs());
                 },
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),
@@ -910,6 +984,7 @@ class _MapScreenState extends State<MapScreen> {
                           }
                           _communityEnabledCategories = next;
                         });
+                        unawaited(_persistCommunityPrefs());
                       },
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 3),
@@ -1257,6 +1332,7 @@ class _MapScreenState extends State<MapScreen> {
                               };
                             }
                           });
+                          unawaited(_persistCommunityPrefs());
                           if (v) unawaited(_loadCommunity());
                         },
                       ),
@@ -1304,12 +1380,14 @@ class _MapScreenState extends State<MapScreen> {
                                     ...CommunityMapCategories.allIds,
                                   };
                                 });
+                                unawaited(_persistCommunityPrefs());
                               },
                               child: const Text('Все'),
                             ),
                             TextButton(
                               onPressed: () {
                                 bump(() => _communityEnabledCategories = {});
+                                unawaited(_persistCommunityPrefs());
                               },
                               child: const Text('Скрыть'),
                             ),
@@ -1357,6 +1435,7 @@ class _MapScreenState extends State<MapScreen> {
                                     }
                                     _communityEnabledCategories = next;
                                   });
+                                  unawaited(_persistCommunityPrefs());
                                 },
                               ),
                           ],
@@ -1371,6 +1450,7 @@ class _MapScreenState extends State<MapScreen> {
         );
       },
     );
+    unawaited(_persistCommunityPrefs());
     if (_communityOn) unawaited(_loadCommunity());
   }
 
@@ -1707,6 +1787,12 @@ class _MapScreenState extends State<MapScreen> {
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
         actions: [
+          if (_routeLine.length >= 2)
+            IconButton(
+              tooltip: 'Сохранить маршрут',
+              icon: const Icon(Icons.bookmark_add_outlined),
+              onPressed: () => unawaited(_saveCurrentRouteToLibrary()),
+            ),
           IconButton(
             tooltip: 'Профиль',
             icon: const Icon(Icons.badge_outlined),
