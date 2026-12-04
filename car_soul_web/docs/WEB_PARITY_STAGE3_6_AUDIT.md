@@ -34,7 +34,7 @@
 | SOS | Drive/map SOS | `/sos` | PARTIAL | Contacts UX, friend notify depth |
 | Virtual odometer / mileage | car.current_mileage only | car + telemetry mileage | PARTIAL | `VirtualOdometerService` не портирован |
 | Voice STT/TTS | Wave UI + LIMIT in settings | — | BROWSER_LIMIT | Web Speech/Silero path |
-| Push / Web Push | Settings LIMIT | — | BLOCKED | Нужен backend WebPush или LIMIT-only |
+| Push / Web Push | Settings **BLOCKED** copy | — | **BLOCKED** | 3.6.10 stopper; нужен Backend WebPush/VAPID |
 | Billing / tariffs | Settings billing card | create-payment / sync | PARTIAL | Live YooKassa VERIFY |
 | Achievements / bond | Achievements shell | local | PARTIAL | Sync/backend bond if required |
 | Car memory / Our path | — | local insights | MISSING | Порт экранов |

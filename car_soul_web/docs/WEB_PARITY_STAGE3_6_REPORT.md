@@ -1,7 +1,7 @@
 # WEB_PARITY_STAGE3_6_REPORT
 
 **Дата:** 2026-12-03 (Europe/Moscow)  
-**Статус:** Audit DONE · **3.6.1–3.6.9 DONE** · далее 3.6.10 Push BLOCKED  
+**Статус:** Audit DONE · **3.6.1–3.6.10 DONE (LIMIT)** · Push delivery **BLOCKED** (Backend)  
 **Аудит:** `WEB_PARITY_STAGE3_6_AUDIT.md` · Roadmap: `WEB_PARITY_MASTER_ROADMAP.md`
 
 ---
@@ -240,3 +240,30 @@ VoiceScreenLauncher / intent router, Silero TTS, `/ai/speech`, Push (3.6.10).
 | `flutter analyze` / `flutter test` | **No issues** / **96/96** |
 | `flutter build web --release` | **OK** |
 | Live Chrome STT | **Не E2E** |
+
+---
+
+## Stage 3.6.10 — Push (BLOCKED / LIMIT-only)
+
+### Android эталон (справка)
+- `lib/services/car_fcm_service.dart` — `FirebaseMessaging.getToken()`, `registerWithBackend` → `ApiService.registerFcmToken`
+- `lib/services/api_service.dart` — `POST /push/fcm-token` (platform `android`/`ios`)
+- Backend: `app/api/v1/push.py` — `POST`/`DELETE /push/fcm-token`; send — `app/services/fcm_push_service.py` (AndroidConfig/APNS, **без** `WebpushConfig`)
+
+### Web (честный LIMIT)
+- Settings: copy **BLOCKED** — нет Web Push permission, service worker push handler, регистрации токена на web
+- Уровень уведомлений — только `LocalStore` (как до 3.6.10)
+- **Не делали:** FCM web token, fake toast «push», SW push
+
+### Блокер FULL parity
+Backend не экспонирует Web Push / VAPID subscription API; FCM send path не включает `WebpushConfig`. Отдельного web-push endpoint в `car_soul_backend/app` **нет**.
+
+### Verify
+| Check | Result |
+|-------|--------|
+| `settings_parity_test` (BLOCKED + WebPush/VAPID copy) | **pass** |
+| `push_web_parity_test` | **pass** |
+| `flutter analyze lib test` | **No issues** |
+| `flutter test` | **99/99** |
+| `flutter build web --release` | **OK** (regression) |
+| Реальная доставка push в браузере | **BLOCKED** — не тестируем |

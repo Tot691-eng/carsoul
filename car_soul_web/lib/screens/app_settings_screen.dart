@@ -535,8 +535,9 @@ class _AppSettingsScreenState extends State<AppSettingsScreen>
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                       child: Text(
-                        'Доставка push в браузере пока не подключена (Stage 3.6). '
-                        'Уровень сохраняется локально — без имитации доставки.',
+                        'BLOCKED: push в браузере недоступен без Backend WebPush/VAPID '
+                        '(сейчас только FCM для Android/iOS). Уровень сохраняется локально — '
+                        'токен не регистрируется, доставку не имитируем.',
                         style: TextStyle(
                           fontSize: 12.5,
                           color: HubTheme.mutedTextOf(context),

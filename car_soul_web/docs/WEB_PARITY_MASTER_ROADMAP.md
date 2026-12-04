@@ -80,17 +80,19 @@ Fuel deals, parking, toll, savings screens (existing APIs only).
 
 Add post/listing, profile entry to DM, community filters.
 
-### Stage 3.6.8 — Design polish pass — **P2**
+### Stage 3.6.8 — Design polish pass — **DONE** ✓
 
-После 3.6.1–3.6.4: empty/error/loading parity, wide layout, Hub density — **без** нового брендбука.
+empty/error/loading parity, wide layout, Hub density — **без** нового брендбука.
 
-### Stage 3.6.9 — Voice Web path — **BROWSER_LIMIT**
+### Stage 3.6.9 — Voice Web path — **DONE (PARTIAL / BROWSER_LIMIT)** ✓
 
-Честный Web Speech или documented LIMIT; без fake STT.
+Честный Web Speech STT + LIMIT fallback; без fake listening / Silero TTS.
 
-### Stage 3.6.10 — Push — **BLOCKED / LIMIT**
+### Stage 3.6.10 — Push — **DONE (LIMIT / BLOCKED стоппер)** ✓
 
-Без Backend WebPush — только UI LIMIT. Стоп с описанием блокера, если продукт потребует FULL.
+- Settings: copy **BLOCKED** (Backend WebPush/VAPID); без регистрации FCM/web token.
+- Backend block: только `POST/DELETE /push/fcm-token` + `fcm_push_service` (Android/APNS); нет VAPID / web subscription API.
+- FULL push в браузере — **стоп** до Backend `WebpushConfig` или нативного Web Push pipeline.
 
 ---
 
