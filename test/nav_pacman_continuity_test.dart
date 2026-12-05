@@ -1,0 +1,157 @@
+import 'package:car_soul_flutter/navigation/route_plan.dart';
+import 'package:car_soul_flutter/navigation/route_ribbon.dart';
+import 'package:car_soul_flutter/navigation/yandex_nav_layer.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:yandex_mapkit/yandex_mapkit.dart' as ym;
+
+RouteTrafficSegmentDto _seg(List<RouteLatLon> g, String level) =>
+    RouteTrafficSegmentDto(
+      geometry: g,
+      level: level,
+      dataKind: 'provider_traffic_level',
+    );
+
+/// Длинный маршрут с softBlends — раньше давал gap при headHorizon/n>=4.
+RoutePlan _longPlan() {
+  final pts = <RouteLatLon>[
+    for (var i = 0; i <= 40; i++)
+      RouteLatLon(lat: 55.75 + i * 0.0008, lon: 37.60),
+    for (var i = 1; i <= 30; i++)
+      RouteLatLon(lat: 55.75 + 40 * 0.0008, lon: 37.60 + i * 0.001),
+  ];
+  final segs = <RouteTrafficSegmentDto>[];
+  for (var i = 0; i < pts.length - 1; i++) {
+    final level = switch (i % 4) {
+      0 => 'free',
+      1 => 'light',
+      2 => 'heavy',
+      _ => 'severe',
+    };
+    segs.add(_seg([pts[i], pts[i + 1]], level));
+  }
+  return RoutePlan(
+    profile: 'car',
+    geometry: pts,
+    distanceM: 8000,
+    durationS: 900,
+    trafficSegments: segs,
+  );
+}
+
+double _polyLen(ym.PolylineMapObject line) {
+  final pts = line.polyline.points;
+  var s = 0.0;
+  for (var i = 1; i < pts.length; i++) {
+    s += RouteRibbon.haversineM(
+      pts[i - 1].latitude,
+      pts[i - 1].longitude,
+      pts[i].latitude,
+      pts[i].longitude,
+    );
+  }
+  return s;
+}
+
+({ym.Point? headFirst, ym.Point? headLast, double drawn}) _colorDrawn(
+  List<ym.MapObject> objects,
+) {
+  ym.Point? first;
+  ym.Point? last;
+  var s = 0.0;
+  for (final o in objects) {
+    if (o is ym.PolylineMapObject &&
+        o.mapId.value == YandexRibbonLayer.colorHeadId) {
+      first = o.polyline.points.first;
+      last = o.polyline.points.last;
+      s += _polyLen(o);
+    } else if (o is ym.MapObjectCollection &&
+        o.mapId.value == YandexRibbonLayer.colorBodyId) {
+      for (final c in o.mapObjects.cast<ym.PolylineMapObject>()) {
+        s += _polyLen(c);
+      }
+    }
+  }
+  return (headFirst: first, headLast: last, drawn: s);
+}
+
+void main() {
+  test('Pac-Man: pin eats the tail — no drawn meters behind the arrow', () {
+    final ribbon = RouteRibbon.build(
+      _longPlan(),
+      softBlends: true,
+      smoothIterations: 2,
+    );
+    expect(ribbon.length, greaterThan(1000));
+    final layer = YandexRibbonLayer();
+    for (final frac in [0.1, 0.25, 0.4, 0.55, 0.7, 0.85]) {
+      final m = ribbon.length * frac;
+      final pin = ribbon.pointAt(m);
+      final out = <ym.MapObject>[];
+      layer.appendTo(
+        out,
+        ribbon,
+        m - 25, // отстающий progress — как на кадре с лагом GPS
+        colorWidth: 6.5,
+        casingWidth: 9,
+        pinLat: pin.lat,
+        pinLon: pin.lon,
+      );
+      final d = _colorDrawn(out);
+      expect(d.headFirst, isNotNull);
+      // Голова начинается в стрелке (pin), не на старом progress.
+      expect(d.headFirst!.latitude, closeTo(pin.lat, 1e-7));
+      expect(d.headFirst!.longitude, closeTo(pin.lon, 1e-7));
+      // Нарисовано ≈ остаток впереди pin, без хвоста позади.
+      expect(d.drawn, closeTo(ribbon.length - m, 1.5));
+      expect(d.drawn, lessThan(ribbon.length - m + 2));
+      expect(d.drawn, greaterThan(ribbon.length - m - 2));
+    }
+  });
+
+  test('Pac-Man: head+body cover remainder without a forward gap', () {
+    final ribbon = RouteRibbon.build(
+      _longPlan(),
+      softBlends: true,
+      smoothIterations: 2,
+    );
+    final layer = YandexRibbonLayer();
+    for (var m = 30.0; m < ribbon.length - 80; m += 47) {
+      final out = <ym.MapObject>[];
+      final pin = ribbon.pointAt(m);
+      layer.appendTo(
+        out,
+        ribbon,
+        m,
+        colorWidth: 6.5,
+        casingWidth: 9,
+        pinLat: pin.lat,
+        pinLon: pin.lon,
+      );
+      final d = _colorDrawn(out);
+      // Полный остаток без «дыры» между головой и телом.
+      expect(
+        d.drawn,
+        closeTo(ribbon.length - m, 1.5),
+        reason: 'gap/tail at m=$m drawn=${d.drawn} want=${ribbon.length - m}',
+      );
+    }
+  });
+
+  test('fast ribbon then full softBlends keeps the same geomKey/points', () {
+    final plan = _longPlan();
+    RouteRibbon.resetCache();
+    final fast = RouteRibbon.forPlan(
+      plan,
+      softBlends: false,
+      smoothIterations: 1,
+    );
+    final full = RouteRibbon.forPlan(
+      plan,
+      softBlends: true,
+      smoothIterations: 2,
+    );
+    expect(full.geomKey, fast.geomKey);
+    expect(identical(full.points, fast.points), isTrue);
+    expect(full.length, closeTo(fast.length, 1e-9));
+  });
+}

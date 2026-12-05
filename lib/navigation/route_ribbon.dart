@@ -344,35 +344,46 @@ class RouteRibbon {
   /// Остаток куска короче этого не рисуем — сразу следующий кусок.
   static const double headMinMeters = 0.02;
 
-  /// Остаток куска от позы стрелки до его конца.
+  /// Остаток куска от позы стрелки до его конца (или до [toM]).
   /// [pin] — визуальная поза стрелки: первая точка ленты совпадает со стрелкой
   /// в том же кадре (без «хвоста», который догоняет позже).
   List<RibbonPoint> headPoints(
     RouteRibbonChunk chunk,
     double progressM, {
     RibbonPoint? pin,
+    double? toM,
   }) {
     // Если стрелка чуть впереди progressM — режем от проекции pin,
     // иначе между progress и pin остаются вершины «позади машины».
     var from = progressM;
     if (pin != null) {
-      final pinM = projectNear(pin, aroundM: progressM);
+      final pinM = projectNear(pin, aroundM: progressM, behindM: 14);
       if (pinM != null && pinM > from) from = pinM;
     }
-    final raw = from <= chunk.startM
-        ? List<RibbonPoint>.of(chunk.points)
-        : slice(from, chunk.endM);
+    final end = toM == null ? chunk.endM : math.min(chunk.endM, toM);
+    final start = math.max(from, chunk.startM);
+    if (end <= start + headMinMeters) return const [];
+    final full = start <= chunk.startM + 1e-4 && end >= chunk.endM - 1e-4;
+    final raw = full ? List<RibbonPoint>.of(chunk.points) : slice(start, end);
     return _withPin(raw, pin);
   }
 
   /// Метры вдоль ленты около [aroundM] для точки [p] (локальный поиск).
-  double? projectNear(RibbonPoint p, {required double aroundM}) {
+  /// [behindM] — насколько назад можно смотреть. На шпильке ближайшая
+  /// точка часто лежит на уже пройденном плече; дальше окна не откатываемся.
+  double? projectNear(
+    RibbonPoint p, {
+    required double aroundM,
+    double behindM = 20,
+  }) {
     if (isEmpty) return null;
     final center = aroundM.clamp(0.0, length);
-    final fromSeg = segmentAt((center - 40).clamp(0.0, length));
+    final back = behindM.isFinite ? behindM.clamp(0.0, 80.0) : 20.0;
+    final fromSeg = segmentAt((center - back).clamp(0.0, length));
     final hit = _locateForward(p, fromSeg, center);
-    if (hit.m.isFinite) return hit.m.clamp(0.0, length);
-    return null;
+    if (!hit.m.isFinite) return null;
+    if (hit.m < center - back - 0.5) return null;
+    return hit.m.clamp(0.0, length);
   }
 
   /// Макс. длина «хвоста» pin→дорога. Дальше — off-route: не рисуем хорду,

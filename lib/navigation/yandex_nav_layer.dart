@@ -82,8 +82,10 @@ class YandexRibbonLayer {
         ? (lat: pinLat, lon: pinLon)
         : null;
     // Режем от позы стрелки, не от отстающего progress — хвост не «догоняет».
+    // behindM ~14: на шпильке не цепляем уже пройденное плечо, но не отстаём
+    // от стрелки на коротком окне (4 м давало хвост на изгибах).
     if (pin != null) {
-      final pinM = ribbon.projectNear(pin, aroundM: m);
+      final pinM = ribbon.projectNear(pin, aroundM: m, behindM: 14);
       if (pinM != null && pinM > m) m = pinM;
     }
     _append(out, ribbon, m, casing: true, pin: pin);

@@ -3620,9 +3620,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       return;
     }
     RouteTrafficColors.resetProgress();
-    // Стрелка едет по той же сглаженной линии, что нарисована на карте:
-    // остаток ленты начинается ровно в её позе, без хвоста и забегания.
-    final ribbon = RouteRibbon.forPlan(sel);
+    // Быстрый первый кадр (без softBlends) — длинный маршрут иначе подвешивает UI.
+    // Полная лента с blend догоняет следующим microtask; points те же (geomKey).
+    final ribbon = RouteRibbon.forPlan(
+      sel,
+      softBlends: false,
+      smoothIterations: 1,
+    );
     _navRibbonCache = ribbon;
     _navRibbonPlan = sel;
     final session = ActiveRouteSession.instance;
@@ -3654,6 +3658,22 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     unawaited(_ensureNavArrowIcon());
     _syncNavArrowMode();
     _pumpNav();
+    scheduleMicrotask(() {
+      if (!mounted || !_navRouteActive) return;
+      final plan = _navTask?.selectedRoute;
+      if (plan == null) return;
+      if (RouteRibbon.geometryKey(plan) != ribbon.geomKey) return;
+      final full = RouteRibbon.forPlan(
+        plan,
+        softBlends: true,
+        smoothIterations: 2,
+      );
+      if (!mounted || !_navRouteActive) return;
+      if (_navRibbonCache?.geomKey != full.geomKey) return;
+      _navRibbonCache = full;
+      _navRibbonPlan = plan;
+      _pumpNav();
+    });
   }
 
   void _refreshNavRemainingStats() {
@@ -4550,12 +4570,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       });
       RouteTrafficColors.resetProgress();
       _syncNavMotionFromTask();
-      await _persistNavTask(ready);
+      unawaited(_persistNavTask(ready));
       final geom = ready.selectedRoute?.geometry ?? const <RouteLatLon>[];
       if (geom.length >= 2) {
-        await _fitCameraToLatLngPoints([
-          for (final p in geom) latlng.LatLng(p.lat, p.lon),
-        ]);
+        // Не ждём fit перед первым кадром ленты — иначе «тормоза» на старте.
+        unawaited(
+          _fitCameraToLatLngPoints([
+            for (final p in geom) latlng.LatLng(p.lat, p.lon),
+          ]),
+        );
       }
       final selected = ready.selectedRoute;
       if (selected != null) {

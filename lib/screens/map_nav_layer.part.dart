@@ -106,8 +106,7 @@ extension _MapScreenNavLayer on _MapScreenState {
         colorWidth: _MapScreenState._kNavRouteSelectedWidth,
         casingWidth: _MapScreenState._kNavRouteSelectedWidth +
             _MapScreenState._kNavRouteCasingExtra,
-        // Pin всегда для обрезки хвоста (projectNear). Хорда через поле
-        // отсекается в RouteRibbon.maxPinChordMeters / _withPin.
+        // Линия начинается в иконке. Хорда через поле отсекается в RouteRibbon.
         pinLat: fix?.lat,
         pinLon: fix?.lon,
       );
