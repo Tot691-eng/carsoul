@@ -79,4 +79,28 @@ void main() {
     expect(secondM, isNotNull);
     expect(secondM!, greaterThanOrEqualTo(ahead - 2));
   });
+
+  test('projection does not snap onto the road already passed', () {
+    final plan = RoutePlan(
+      profile: 'car',
+      geometry: const [
+        RouteLatLon(lat: 55.7500, lon: 37.6000),
+        RouteLatLon(lat: 55.7510, lon: 37.6000),
+        RouteLatLon(lat: 55.7520, lon: 37.6000),
+        RouteLatLon(lat: 55.7530, lon: 37.6000),
+        RouteLatLon(lat: 55.7540, lon: 37.6000),
+      ],
+      distanceM: 500,
+      durationS: 60,
+    );
+    final ribbon = RouteRibbon.build(
+      plan,
+      softBlends: false,
+      smoothIterations: 0,
+    );
+    final center = ribbon.length * 0.55;
+    final passed = ribbon.pointAt(ribbon.length * 0.15);
+    final hit = ribbon.projectNear(passed, aroundM: center, behindM: 16);
+    expect(hit == null || hit >= center - 16.5, isTrue);
+  });
 }
