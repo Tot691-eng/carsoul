@@ -27,7 +27,13 @@ extension _MapScreenNavLayer on _MapScreenState {
       _navRibbonPlan = sel;
       return cached;
     }
-    final ribbon = RouteRibbon.forPlan(sel);
+    // На кадре ведения — только быстрая лента. softBlends поднимает
+    // _syncNavMotionFromTask отдельным microtask, иначе UI встаёт.
+    final ribbon = RouteRibbon.forPlan(
+      sel,
+      softBlends: false,
+      smoothIterations: 1,
+    );
     final prevSig = cached?.signature;
     final geomChanged =
         cached == null || (ribbon.length - (cached.length)).abs() > 2.0;

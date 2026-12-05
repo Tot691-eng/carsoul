@@ -593,14 +593,13 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
       return;
     }
     final fix = motion.displayFix;
-    var m = motion.hasPose ? motion.progressMeters : 0.0;
+    final progress = motion.hasPose ? motion.progressMeters : 0.0;
     // Линия начинается в иконке. Хорда через поле режется maxPinChordMeters.
     final pin = fix == null ? null : (lat: fix.lat, lon: fix.lon);
     final ribbonPreview = RouteRibbon.forPlan(plan);
-    if (pin != null && !ribbonPreview.isEmpty) {
-      final pinM = ribbonPreview.projectNear(pin, aroundM: m, behindM: 14);
-      if (pinM != null && pinM > m) m = pinM;
-    }
+    final m = ribbonPreview.isEmpty
+        ? progress
+        : ribbonPreview.trimStartM(progress, pin: pin);
     // Не теряем кадры: пока идёт await updateLine — копим последний прогресс.
     _pendingRibbonM = m;
     _pendingRibbonPin = pin;

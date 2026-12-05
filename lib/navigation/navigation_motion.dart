@@ -235,11 +235,34 @@ class NavigationMotion extends ChangeNotifier {
       _predV = 0;
       _accel = 0;
       _dispSpeed = 0;
+      // Pac-Man: даже вне жёсткого матча двигаем progress вдоль ленты,
+      // если GPS ещё в soft-коридоре (~softSnap). Иначе progress замирает,
+      // а стрелка уезжает в free — и за ней остаётся весь красный хвост.
+      if (_hasPose &&
+          match.distM.isFinite &&
+          match.distM <= 170 &&
+          match.progressM.isFinite) {
+        final next = math.max(_displayM, match.progressM);
+        if (next > _displayM + 0.5) {
+          _displayM = next;
+          _predM = math.max(_predM, next);
+          _lastMatchM = next;
+        }
+      }
       _enterFree(phone, gpsSpeed);
       if (!_hasPose) {
-        // Первая поза вне ленты: стрелка там, где телефон, лента целая.
+        // Первая поза вне ленты: стрелка на телефоне; ленту всё равно
+        // подрежем по soft-проекции, если GPS рядом с дорогой.
+        if (match.distM.isFinite &&
+            match.distM <= 170 &&
+            match.progressM.isFinite &&
+            match.progressM > 1) {
+          _displayM = match.progressM.clamp(0.0, _routeLen);
+          _predM = _displayM;
+          _lastMatchM = _displayM;
+        }
         _snapFreeOffset();
-        _bearing = courseForMatch ?? _chordBearing(0, 8);
+        _bearing = courseForMatch ?? _chordBearing(_displayM, 8);
         _camBearing = _bearing;
         _publishPose(at: phone.at);
       } else {

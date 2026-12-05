@@ -74,20 +74,15 @@ class YandexRibbonLayer {
       _colorBody = null;
       _colorBodyFrom = -1;
     }
-    var m = progressM.isFinite ? progressM.clamp(0.0, ribbon.length) : 0.0;
     final pin = (pinLat != null &&
             pinLon != null &&
             pinLat.isFinite &&
             pinLon.isFinite)
         ? (lat: pinLat, lon: pinLon)
         : null;
-    // Режем от позы стрелки, не от отстающего progress — хвост не «догоняет».
-    // behindM ~14: на шпильке не цепляем уже пройденное плечо, но не отстаём
-    // от стрелки на коротком окне (4 м давало хвост на изгибах).
-    if (pin != null) {
-      final pinM = ribbon.projectNear(pin, aroundM: m, behindM: 14);
-      if (pinM != null && pinM > m) m = pinM;
-    }
+    // Pac-Man: режем от проекции стрелки (широкий snap), не от отстающего
+    // progress — иначе на перекрёстке/off-route остаётся красный хвост.
+    final m = ribbon.trimStartM(progressM, pin: pin);
     _append(out, ribbon, m, casing: true, pin: pin);
     _append(out, ribbon, m, casing: false, pin: pin);
   }

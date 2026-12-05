@@ -355,11 +355,7 @@ class RouteRibbon {
   }) {
     // Если стрелка чуть впереди progressM — режем от проекции pin,
     // иначе между progress и pin остаются вершины «позади машины».
-    var from = progressM;
-    if (pin != null) {
-      final pinM = projectNear(pin, aroundM: progressM, behindM: 14);
-      if (pinM != null && pinM > from) from = pinM;
-    }
+    final from = trimStartM(progressM, pin: pin);
     final end = toM == null ? chunk.endM : math.min(chunk.endM, toM);
     final start = math.max(from, chunk.startM);
     if (end <= start + headMinMeters) return const [];
@@ -375,16 +371,48 @@ class RouteRibbon {
     RibbonPoint p, {
     required double aroundM,
     double behindM = 20,
+    double maxDistM = 60,
+    double aheadM = 150,
   }) {
     if (isEmpty) return null;
     final center = aroundM.clamp(0.0, length);
     final back = behindM.isFinite ? behindM.clamp(0.0, 80.0) : 20.0;
     final fromSeg = segmentAt((center - back).clamp(0.0, length));
-    final hit = _locateForward(p, fromSeg, center);
+    final hit = _locateForward(
+      p,
+      fromSeg,
+      center,
+      maxDistM: maxDistM,
+      aheadM: aheadM,
+    );
     if (!hit.m.isFinite) return null;
     if (hit.m < center - back - 0.5) return null;
     return hit.m.clamp(0.0, length);
   }
+
+  /// Метр обрезки ленты: стрелка (pin) важнее отстающего progress.
+  ///
+  /// Шире обычного projectNear: сглаженная геометрия на перекрёстке часто
+  /// уезжает от GPS на 60–100 м, и старый порог оставлял весь хвост.
+  double trimStartM(double progressM, {RibbonPoint? pin}) {
+    var m = progressM.isFinite ? progressM.clamp(0.0, length) : 0.0;
+    if (pin == null || !pin.lat.isFinite || !pin.lon.isFinite) return m;
+    final pinM = projectNear(
+      pin,
+      aroundM: m,
+      behindM: 8,
+      maxDistM: trimMaxDistMeters,
+      aheadM: trimAheadMeters,
+    );
+    if (pinM != null && pinM > m) m = pinM;
+    return m;
+  }
+
+  /// Допуск бокового отклонения GPS/сглаживания при Pac-Man trim.
+  static const double trimMaxDistMeters = 120;
+
+  /// Сколько метров вперёд от progress искать проекцию стрелки.
+  static const double trimAheadMeters = 500;
 
   /// Макс. длина «хвоста» pin→дорога. Дальше — off-route: не рисуем хорду,
   /// оставляем геометрию по дороге до пересчёта маршрута.
@@ -412,11 +440,7 @@ class RouteRibbon {
     RibbonPoint? pin,
   }) {
     if (isEmpty) return const [];
-    var m = progressM.clamp(0.0, length);
-    if (pin != null) {
-      final pinM = projectNear(pin, aroundM: m);
-      if (pinM != null && pinM > m) m = pinM;
-    }
+    final m = trimStartM(progressM, pin: pin);
     final out = <({List<RibbonPoint> points, Color color})>[];
     final first = firstChunkAt(colorChunks, m);
     for (var i = first; i < colorChunks.length; i++) {
@@ -436,20 +460,22 @@ class RouteRibbon {
   /// Остаток подложки от [progressM] одной линией.
   List<RibbonPoint> remainingLine(double progressM, {RibbonPoint? pin}) {
     if (isEmpty) return const [];
-    var m = progressM.clamp(0.0, length);
-    if (pin != null) {
-      final pinM = projectNear(pin, aroundM: m);
-      if (pinM != null && pinM > m) m = pinM;
-    }
+    final m = trimStartM(progressM, pin: pin);
     if (m >= length - headMinMeters) return const [];
     return _withPin(slice(m, length), pin);
   }
 
-  ({double m, int seg}) _locateForward(RibbonPoint p, int fromSeg, double estM) {
+  ({double m, int seg}) _locateForward(
+    RibbonPoint p,
+    int fromSeg,
+    double estM, {
+    double maxDistM = 60,
+    double aheadM = 150,
+  }) {
     var bestD = double.infinity;
     var bestM = estM;
     var bestSeg = fromSeg;
-    final limit = estM + 150;
+    final limit = estM + aheadM;
     for (var i = fromSeg; i < points.length - 1; i++) {
       if (cum[i] > limit && i > fromSeg) break;
       final a = points[i];
@@ -473,7 +499,7 @@ class RouteRibbon {
       }
     }
     // Далеко от линии — сглаживание увело геометрию; берём долю длины.
-    if (bestD > 60) return (m: estM, seg: fromSeg);
+    if (bestD > maxDistM) return (m: estM, seg: fromSeg);
     return (m: bestM, seg: bestSeg);
   }
 

@@ -154,4 +154,47 @@ void main() {
     expect(identical(full.points, fast.points), isTrue);
     expect(full.length, closeTo(fast.length, 1e-9));
   });
+
+  test('trimStartM advances past lagging progress even with lateral GPS offset', () {
+    final ribbon = RouteRibbon.build(
+      _longPlan(),
+      softBlends: false,
+      smoothIterations: 1,
+    );
+    final m = ribbon.length * 0.4;
+    final onRoad = ribbon.pointAt(m);
+    // ~80 м в сторону (по долготе) — старый порог 60 м оставлял весь хвост.
+    const metersPerLon = 111320.0 * 0.56; // cos(~55.75°)
+    final pin = (lat: onRoad.lat, lon: onRoad.lon + 80 / metersPerLon);
+    final trim = ribbon.trimStartM(m - 40, pin: pin);
+    expect(trim, greaterThan(m - 5));
+    expect(trim, lessThan(m + 30));
+
+    final layer = YandexRibbonLayer();
+    final out = <ym.MapObject>[];
+    layer.appendTo(
+      out,
+      ribbon,
+      m - 40,
+      colorWidth: 6.5,
+      casingWidth: 9,
+      pinLat: pin.lat,
+      pinLon: pin.lon,
+    );
+    final d = _colorDrawn(out);
+    expect(d.drawn, lessThan(ribbon.length - (m - 20)));
+    expect(d.drawn, closeTo(ribbon.length - trim, 3));
+  });
+
+  test('trimStartM does not roll back onto a hairpin behind the arrow', () {
+    final ribbon = RouteRibbon.build(
+      _longPlan(),
+      softBlends: false,
+      smoothIterations: 1,
+    );
+    final m = ribbon.length * 0.55;
+    final behind = ribbon.pointAt(m - 25);
+    final trim = ribbon.trimStartM(m, pin: behind);
+    expect(trim, closeTo(m, 1.0));
+  });
 }

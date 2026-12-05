@@ -522,6 +522,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         'pr${PhoneRouteRecorder.instance.recording ? 1 : 0}_'
         'sos${_activeSosAlerts.map((a) => '${a.id}:${a.latitude.toStringAsFixed(4)},${a.longitude.toStringAsFixed(4)}').join('|')}_'
         'nav${_navTask?.phase.name}_${_navTask?.selectedRouteIndex}_'
+        '${_navRouteConfirmed ? 1 : 0}_'
         '${_navTask?.routes.length ?? 0}_'
         '${_navTask?.selectedRoute?.geometry.length ?? 0}';
   }
@@ -1176,7 +1177,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final task = _navTask;
     if (task != null &&
         task.phase == NavigationTaskPhase.ready &&
-        task.routes.isNotEmpty) {
+        task.routes.isNotEmpty &&
+        !_navRouteConfirmed) {
       for (var i = 0; i < task.routes.length; i++) {
         if (i == task.selectedRouteIndex) continue;
         final geom = task.routes[i].geometry;
@@ -1189,8 +1191,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           ),
         );
       }
-      // Выбранный маршрут целиком рисует CarsoulLibreMap (лента, которую
-      // «съедает» стрелка) — здесь только альтернативы и фоновые треки.
+      // Выбранный маршрут рисует CarsoulLibreMap (Pac-Man). Альт. — только
+      // до подтверждения, иначе синий «хвост» под стрелкой.
     }
     return out;
   }
@@ -2352,8 +2354,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       return;
     }
 
-    // Выбранный маршрут рисует слой ведения: лента «съедается» под стрелкой.
-    // Здесь только альтернативы; тап по линии переключает активный маршрут.
+    // Во время ведения альтернативы не рисуем: полная синяя линия под
+    // стрелкой выглядит как «хвост» и гоняет MapKit на каждом setState.
+    // Выбор Альт.1/2 — из карточки маршрута.
+    if (_navRouteConfirmed) return;
+
+    // До «Поехали» — альтернативы целиком; тап по линии переключает маршрут.
     for (var i = 0; i < task.routes.length; i++) {
       if (i == task.selectedRouteIndex) continue;
       final geom = task.routes[i].geometry;
@@ -3658,22 +3664,26 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     unawaited(_ensureNavArrowIcon());
     _syncNavArrowMode();
     _pumpNav();
-    scheduleMicrotask(() {
-      if (!mounted || !_navRouteActive) return;
-      final plan = _navTask?.selectedRoute;
-      if (plan == null) return;
-      if (RouteRibbon.geometryKey(plan) != ribbon.geomKey) return;
-      final full = RouteRibbon.forPlan(
-        plan,
-        softBlends: true,
-        smoothIterations: 2,
-      );
-      if (!mounted || !_navRouteActive) return;
-      if (_navRibbonCache?.geomKey != full.geomKey) return;
-      _navRibbonCache = full;
-      _navRibbonPlan = plan;
-      _pumpNav();
-    });
+    // softBlends только после подтверждения ведения и не в том же кадре:
+    // на «поиске маршрута» lerp сотен кусков подвешивал UI.
+    if (_navRouteConfirmed) {
+      Future<void>.delayed(const Duration(milliseconds: 320), () {
+        if (!mounted || !_navRouteActive || !_navRouteConfirmed) return;
+        final plan = _navTask?.selectedRoute;
+        if (plan == null) return;
+        if (RouteRibbon.geometryKey(plan) != ribbon.geomKey) return;
+        final full = RouteRibbon.forPlan(
+          plan,
+          softBlends: true,
+          smoothIterations: 2,
+        );
+        if (!mounted || !_navRouteActive) return;
+        if (_navRibbonCache?.geomKey != full.geomKey) return;
+        _navRibbonCache = full;
+        _navRibbonPlan = plan;
+        _pumpNav();
+      });
+    }
   }
 
   void _refreshNavRemainingStats() {
@@ -4574,11 +4584,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       final geom = ready.selectedRoute?.geometry ?? const <RouteLatLon>[];
       if (geom.length >= 2) {
         // Не ждём fit перед первым кадром ленты — иначе «тормоза» на старте.
-        unawaited(
-          _fitCameraToLatLngPoints([
-            for (final p in geom) latlng.LatLng(p.lat, p.lon),
-          ]),
-        );
+        // Только редкие точки для bounds — не гоняем тысячи LatLng.
+        unawaited(_fitCameraToLatLngPoints(_sampleRouteBounds(geom)));
       }
       final selected = ready.selectedRoute;
       if (selected != null) {
@@ -4809,6 +4816,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (wasAwaitingJoin) {
       unawaited(_rebuildCurrentNavRoute());
     }
+    // Альт. линии убираем из статики; softBlends — после старта, не на превью.
+    _invalidateYandexMapObjectsCache();
+    final keepProgress =
+        _navMotion.hasPose ? _navMotion.progressMeters : null;
+    _syncNavMotionFromTask(
+      resumeProgressM: keepProgress != null && keepProgress > 1
+          ? keepProgress
+          : null,
+    );
     // Камера начинает подлёт к стрелке сразу, не дожидаясь конца озвучки.
     _pumpNav();
     final selected = _navTask?.selectedRoute;
@@ -7842,6 +7858,23 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Редкие точки геометрии для fit-камеры (без тысяч LatLng на UI-потоке).
+  List<latlng.LatLng> _sampleRouteBounds(List<RouteLatLon> geom) {
+    if (geom.isEmpty) return const [];
+    if (geom.length <= 24) {
+      return [for (final p in geom) latlng.LatLng(p.lat, p.lon)];
+    }
+    final out = <latlng.LatLng>[
+      latlng.LatLng(geom.first.lat, geom.first.lon),
+    ];
+    final step = ((geom.length - 1) / 20).ceil().clamp(1, geom.length);
+    for (var i = step; i < geom.length - 1; i += step) {
+      out.add(latlng.LatLng(geom[i].lat, geom[i].lon));
+    }
+    out.add(latlng.LatLng(geom.last.lat, geom.last.lon));
+    return out;
+  }
+
   Future<void> _fitCameraToLatLngPoints(List<latlng.LatLng> points) async {
     if (points.isEmpty) return;
     if (points.length == 1) {
@@ -10560,7 +10593,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final task = _navTask;
     if (task == null ||
         task.phase != NavigationTaskPhase.ready ||
-        task.routes.isEmpty) {
+        task.routes.isEmpty ||
+        _navRouteConfirmed) {
+      // Во время ведения альты не рисуем — полная линия даёт синий «хвост».
       return const [];
     }
     final out = <Polyline>[];
