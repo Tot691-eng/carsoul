@@ -1275,6 +1275,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _navCam.release();
       _yxCamSent = null;
       _yxCamPending = null;
+      // Иначе подлёт к стрелке молча не стартует после «Поехали».
+      _yxCamPreparing = false;
+      _yxCamBusy = false;
+    } else if (forceSnap) {
       _yxCamPreparing = false;
       _yxCamBusy = false;
     }
@@ -3664,26 +3668,29 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     unawaited(_ensureNavArrowIcon());
     _syncNavArrowMode();
     _pumpNav();
-    // softBlends только после подтверждения ведения и не в том же кадре:
-    // на «поиске маршрута» lerp сотен кусков подвешивал UI.
-    if (_navRouteConfirmed) {
-      Future<void>.delayed(const Duration(milliseconds: 320), () {
-        if (!mounted || !_navRouteActive || !_navRouteConfirmed) return;
-        final plan = _navTask?.selectedRoute;
-        if (plan == null) return;
-        if (RouteRibbon.geometryKey(plan) != ribbon.geomKey) return;
-        final full = RouteRibbon.forPlan(
-          plan,
-          softBlends: true,
-          smoothIterations: 2,
-        );
-        if (!mounted || !_navRouteActive) return;
-        if (_navRibbonCache?.geomKey != full.geomKey) return;
-        _navRibbonCache = full;
-        _navRibbonPlan = plan;
-        _pumpNav();
-      });
-    }
+    if (_navRouteConfirmed) _scheduleNavRibbonSoftBlends();
+  }
+
+  /// softBlends после старта ведения — не на превью (иначе UI встаёт).
+  void _scheduleNavRibbonSoftBlends() {
+    final geomKey = _navRibbonCache?.geomKey;
+    if (geomKey == null || geomKey.isEmpty) return;
+    Future<void>.delayed(const Duration(milliseconds: 320), () {
+      if (!mounted || !_navRouteActive || !_navRouteConfirmed) return;
+      final plan = _navTask?.selectedRoute;
+      if (plan == null) return;
+      if (RouteRibbon.geometryKey(plan) != geomKey) return;
+      final full = RouteRibbon.forPlan(
+        plan,
+        softBlends: true,
+        smoothIterations: 2,
+      );
+      if (!mounted || !_navRouteActive) return;
+      if (_navRibbonCache?.geomKey != full.geomKey) return;
+      _navRibbonCache = full;
+      _navRibbonPlan = plan;
+      _pumpNav();
+    });
   }
 
   void _refreshNavRemainingStats() {
@@ -4803,9 +4810,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _follow3dEpoch++;
     });
     _navFollowResumeTimer?.cancel();
-    _navCam.release();
-    _yxCamSent = null;
-    _yxCamPending = null;
     final confirmed = _navTask;
     if (confirmed != null) {
       ActiveRouteSession.instance.adoptTask(confirmed, confirmed: true);
@@ -4816,17 +4820,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (wasAwaitingJoin) {
       unawaited(_rebuildCurrentNavRoute());
     }
-    // Альт. линии убираем из статики; softBlends — после старта, не на превью.
+    // Альт. линии убираем; softBlends — после старта. Не зовём setRoute
+    // заново: сброс позы + залипший _yxCamPreparing оставлял камеру
+    // north-up в стороне от стрелки.
     _invalidateYandexMapObjectsCache();
-    final keepProgress =
-        _navMotion.hasPose ? _navMotion.progressMeters : null;
-    _syncNavMotionFromTask(
-      resumeProgressM: keepProgress != null && keepProgress > 1
-          ? keepProgress
-          : null,
-    );
-    // Камера начинает подлёт к стрелке сразу, не дожидаясь конца озвучки.
-    _pumpNav();
+    _scheduleNavRibbonSoftBlends();
+    final phone = PhoneFixSource.instance.fix;
+    if (phone != null) _navMotion.onPhoneGps(phone);
+    // Heading-up + подлёт к стрелке (чистит preparing/busy).
+    _reengageNavFollow(forceSnap: true);
     final selected = _navTask?.selectedRoute;
     if (selected != null) {
       unawaited(_speakNav(
@@ -4892,6 +4894,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       });
     }
     _syncPhoneFixWant();
+    // Яндекс на маршруте: всегда heading-up follow к стрелке.
+    // Не через _updateYandexDriveCamera — он при уже «active» follow
+    // только просит кадр и молчит, если _yxCamPreparing завис.
+    if (settings.mapProvider == AppConstants.mapProviderYandex &&
+        _navRouteConfirmed) {
+      _reengageNavFollow(forceSnap: snapFollow || !_navCam.engaged);
+      return;
+    }
     if (_usesYandex3d(settings) || _yandexNavFollowActive) {
       await _updateYandexDriveCamera(animate: true);
       return;

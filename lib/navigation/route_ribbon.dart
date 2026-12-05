@@ -411,8 +411,9 @@ class RouteRibbon {
   /// Допуск бокового отклонения GPS/сглаживания при Pac-Man trim.
   static const double trimMaxDistMeters = 120;
 
-  /// Сколько метров вперёд от progress искать проекцию стрелки.
-  static const double trimAheadMeters = 500;
+  /// Окно поиска pin вперёд от progress. Большое: при free-режиме progress
+  /// может застыть у старта, а стрелка уже на сотни метров впереди.
+  static const double trimAheadMeters = 8000;
 
   /// Макс. длина «хвоста» pin→дорога. Дальше — off-route: не рисуем хорду,
   /// оставляем геометрию по дороге до пересчёта маршрута.

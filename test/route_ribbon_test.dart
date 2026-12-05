@@ -186,7 +186,7 @@ void main() {
     motion.dispose();
   });
 
-  test('off-route near the road still advances progress for Pac-Man trim', () {
+  test('off-route near the road advances trim floor without jumping the arrow', () {
     final ribbon = RouteRibbon.build(_cornerPlan(), softBlends: false);
     final motion = NavigationMotion()..setRoute(ribbon.points);
     final start = DateTime.utc(2026, 1, 1, 12);
@@ -206,6 +206,7 @@ void main() {
     expect(motion.offRoute, isFalse);
     final matched = motion.progressMeters;
     expect(matched, greaterThan(150));
+    final arrowBefore = motion.displayFix!;
 
     // Уходим во двор (~145 м в сторону) — дальше softSnap, free-режим.
     motion.onPhoneGps(
@@ -220,8 +221,16 @@ void main() {
       ),
     );
     expect(motion.offRoute, isTrue);
-    // Progress не замирает — иначе лента оставляет хвост за стрелкой.
-    expect(motion.progressMeters, greaterThanOrEqualTo(matched));
+    // Визуал не телепортируется; trim-пол растёт для Pac-Man.
+    expect(motion.trimProgressMeters, greaterThanOrEqualTo(matched));
+    final arrowAfter = motion.displayFix!;
+    final jump = RouteRibbon.haversineM(
+      arrowBefore.lat,
+      arrowBefore.lon,
+      arrowAfter.lat,
+      arrowAfter.lon,
+    );
+    expect(jump, lessThan(5));
     motion.dispose();
   });
 }

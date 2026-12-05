@@ -108,7 +108,8 @@ extension _MapScreenNavLayer on _MapScreenState {
       _yxRibbonLayer.appendTo(
         out,
         ribbon,
-        _navMotion.hasPose ? _navMotion.progressMeters : 0,
+        // trimProgressMeters не отстаёт в free/off-route (progressMeters может).
+        _navMotion.hasPose ? _navMotion.trimProgressMeters : 0,
         colorWidth: _MapScreenState._kNavRouteSelectedWidth,
         casingWidth: _MapScreenState._kNavRouteSelectedWidth +
             _MapScreenState._kNavRouteCasingExtra,
@@ -775,7 +776,7 @@ extension _MapScreenNavLayer on _MapScreenState {
     }
     final ribbon = _navRibbon();
     if (ribbon == null || ribbon.isEmpty) return out;
-    final m = _navMotion.hasPose ? _navMotion.progressMeters : 0.0;
+    final m = _navMotion.hasPose ? _navMotion.trimProgressMeters : 0.0;
     final fix = _navMotion.displayFix;
     final pin = fix == null ? null : (lat: fix.lat, lon: fix.lon);
     final casing = ribbon.remainingLine(m, pin: pin);

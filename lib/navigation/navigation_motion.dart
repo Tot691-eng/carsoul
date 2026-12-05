@@ -69,6 +69,10 @@ class NavigationMotion extends ChangeNotifier {
   /// Поза до смены маршрута — чтобы стрелка не прыгала при перестроении.
   ({double lat, double lon})? _carry;
 
+  /// Пол для Pac-Man trim: даже в free/off-route двигается по soft-проекции,
+  /// не трогая [_displayM] (иначе рывок стрелки при съезде).
+  double _trimFloorM = 0;
+
   /// Без фикса дольше — считаем GPS потерянным и плавно тормозим визуал.
   static const double staleSeconds = 3.0;
 
@@ -90,6 +94,11 @@ class NavigationMotion extends ChangeNotifier {
   bool get offRoute => _offRoute;
   bool get hasPose => _hasPose;
   double get progressMeters => _displayM;
+
+  /// Метр обрезки ленты: не отстаёт от стрелки в free/off-route.
+  double get trimProgressMeters =>
+      math.max(_displayM, _trimFloorM).clamp(0.0, _routeLen <= 0 ? 0.0 : _routeLen);
+
   double get routeLengthMeters => _routeLen;
   int get trimCell => _trimCell;
   int get routeTrimCell =>
@@ -119,6 +128,7 @@ class NavigationMotion extends ChangeNotifier {
         _routeLen > 1) {
       final m = resumeProgressM.clamp(0.0, _routeLen);
       _displayM = m;
+      _trimFloorM = m;
       _predM = m;
       _lastMatchM = m;
       _hasPose = true;
@@ -140,6 +150,7 @@ class NavigationMotion extends ChangeNotifier {
 
   void _resetKinematics() {
     _displayM = 0;
+    _trimFloorM = 0;
     _speedMps = 0;
     _predM = 0;
     _predV = 0;
@@ -235,34 +246,23 @@ class NavigationMotion extends ChangeNotifier {
       _predV = 0;
       _accel = 0;
       _dispSpeed = 0;
-      // Pac-Man: даже вне жёсткого матча двигаем progress вдоль ленты,
-      // если GPS ещё в soft-коридоре (~softSnap). Иначе progress замирает,
-      // а стрелка уезжает в free — и за ней остаётся весь красный хвост.
-      if (_hasPose &&
-          match.distM.isFinite &&
+      // Trim-пол для ленты (не двигаем _displayM — иначе рывок стрелки).
+      if (match.distM.isFinite &&
           match.distM <= 170 &&
           match.progressM.isFinite) {
-        final next = math.max(_displayM, match.progressM);
-        if (next > _displayM + 0.5) {
-          _displayM = next;
-          _predM = math.max(_predM, next);
-          _lastMatchM = next;
-        }
+        _trimFloorM = math.max(_trimFloorM, match.progressM);
       }
       _enterFree(phone, gpsSpeed);
       if (!_hasPose) {
-        // Первая поза вне ленты: стрелка на телефоне; ленту всё равно
-        // подрежем по soft-проекции, если GPS рядом с дорогой.
+        // Первая поза вне ленты: стрелка на телефоне; ленту режем по trimFloor.
         if (match.distM.isFinite &&
             match.distM <= 170 &&
             match.progressM.isFinite &&
             match.progressM > 1) {
-          _displayM = match.progressM.clamp(0.0, _routeLen);
-          _predM = _displayM;
-          _lastMatchM = _displayM;
+          _trimFloorM = math.max(_trimFloorM, match.progressM);
         }
         _snapFreeOffset();
-        _bearing = courseForMatch ?? _chordBearing(_displayM, 8);
+        _bearing = courseForMatch ?? _chordBearing(0, 8);
         _camBearing = _bearing;
         _publishPose(at: phone.at);
       } else {
@@ -275,6 +275,7 @@ class NavigationMotion extends ChangeNotifier {
     final wasOff = _offRoute;
     _offRoute = false;
     _free = false;
+    _trimFloorM = math.max(_trimFloorM, match.progressM);
 
     final dt = prevGpsAt == null
         ? 0.0
@@ -560,6 +561,10 @@ class NavigationMotion extends ChangeNotifier {
       courseDeg: _bearing,
     );
     _trimCell = (_displayM / trimCellMeters).floor();
+    // На ленте trim не отстаёт от визуала.
+    if (!_offRoute) {
+      _trimFloorM = math.max(_trimFloorM, _displayM);
+    }
     notifyListeners();
   }
 
