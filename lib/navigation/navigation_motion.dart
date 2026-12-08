@@ -201,6 +201,113 @@ class NavigationMotion extends ChangeNotifier {
 
   bool get _needsAnimation => _running && _hasPose && !_settled;
 
+  /// После фона / длинной паузы: сразу к текущему GPS на ленте и trim
+  /// всего пройденного (как в Яндекс.Навигаторе). Без плавного догона
+  /// с прежней точки и без анти-телепорта на 300 м.
+  ///
+  /// Возвращает `true`, если поза на маршруте; `false` — съехали, стрелка
+  /// на телефоне, trim по soft-проекции если она есть.
+  bool snapAfterGap(
+    GeoFix phone, {
+    double softSnapM = 220,
+  }) {
+    _rawGpsFix = phone;
+    _lastGpsAt = phone.at;
+    _sinceGpsS = 0;
+    _settled = false;
+    _carry = null;
+
+    if (_route.length < 2) {
+      _displayFix = phone;
+      _hasPose = true;
+      _speedMps = (phone.speedMps ?? 0).clamp(0.0, 55.0);
+      if (phone.courseDeg != null) {
+        _bearing = phone.courseDeg!;
+        _camBearing = phone.courseDeg!;
+      }
+      notifyListeners();
+      return true;
+    }
+
+    final gpsSpeed = (phone.speedMps ?? 0).clamp(0.0, 55.0);
+    final courseForMatch =
+        (phone.courseDeg != null && gpsSpeed >= 1.0) ? phone.courseDeg : null;
+    final soft = softSnapM.clamp(130.0, 400.0);
+    final maxSnap = (phone.accuracyM != null && phone.accuracyM! > 25)
+        ? math.max(100.0, soft * 0.55)
+        : math.max(70.0, soft * 0.45);
+    // Ищем по всему остатку маршрута вперёд от текущей позы.
+    final fromM = (_displayM - 50).clamp(0.0, _routeLen);
+    final match = _matchRange(
+      lat: phone.lat,
+      lon: phone.lon,
+      courseDeg: courseForMatch,
+      maxSnap: maxSnap,
+      softSnap: soft,
+      fromM: fromM,
+      toM: _routeLen,
+      allowRewindM: 40,
+    );
+
+    if (match.ok ||
+        (match.distM.isFinite && match.distM <= soft && match.progressM.isFinite)) {
+      final m = match.progressM.clamp(0.0, _routeLen);
+      // После паузы только вперёд: не откатываем trim/стрелку.
+      final progressed = math.max(math.max(_displayM, _trimFloorM), m);
+      _displayM = progressed;
+      _predM = progressed;
+      _trimFloorM = progressed;
+      _lastMatchM = progressed;
+      _offRoute = false;
+      _free = false;
+      _offN = 0;
+      _offE = 0;
+      _speedMps = gpsSpeed;
+      _predV = gpsSpeed;
+      _dispSpeed = gpsSpeed;
+      _accel = 0;
+      _bearing = _chordBearing(_displayM, 8);
+      _camBearing = _chordBearing(_displayM, 45);
+      _publishPose(at: phone.at);
+      if (_needsAnimation) _wakeFrames();
+      return true;
+    }
+
+    // Далеко от ленты: стрелка на актуальном GPS, без блокировки «>300 м».
+    _offRoute = true;
+    _free = true;
+    _freeLat = phone.lat;
+    _freeLon = phone.lon;
+    if (gpsSpeed >= 1.0 && phone.courseDeg != null) {
+      final rad = phone.courseDeg! * math.pi / 180.0;
+      _freeVN = gpsSpeed * math.cos(rad);
+      _freeVE = gpsSpeed * math.sin(rad);
+    } else {
+      _freeVN = 0;
+      _freeVE = 0;
+    }
+    _speedMps = gpsSpeed < 0.6 ? 0 : gpsSpeed;
+    _predV = 0;
+    _accel = 0;
+    _dispSpeed = 0;
+    // Soft-проекция для Pac-Man, если ещё «рядом» с дорогой.
+    if (match.distM.isFinite &&
+        match.distM <= 400 &&
+        match.progressM.isFinite &&
+        match.progressM > _trimFloorM) {
+      _trimFloorM = match.progressM.clamp(0.0, _routeLen);
+    }
+    _hasPose = true;
+    _displayFix = phone;
+    if (phone.courseDeg != null && gpsSpeed >= 1.0) {
+      _bearing = phone.courseDeg!;
+      _camBearing = phone.courseDeg!;
+    }
+    notifyListeners();
+    if (_needsAnimation) _wakeFrames();
+    return false;
+  }
+
   /// Сырой GPS телефона (единственный вход координат при активной навигации).
   void onPhoneGps(GeoFix phone) {
     // Тот же фикс повторно (таймер записи, смена настроек) — не новый замер:
@@ -725,6 +832,7 @@ class NavigationMotion extends ChangeNotifier {
     required double softSnap,
     required double fromM,
     required double toM,
+    double allowRewindM = 25,
   }) {
     final startIdx = _segAt(fromM);
 
@@ -750,9 +858,9 @@ class NavigationMotion extends ChangeNotifier {
       }
       final penalty = aligned ? 0.0 : 12.0;
       final score = hit.distM + penalty;
-      // Не уезжаем назад больше чем на 25 м по ленте.
+      // Не уезжаем назад больше чем на [allowRewindM] по ленте.
       final progress = _cum[i] + hit.t * (_cum[i + 1] - _cum[i]);
-      if (progress + 25 < _displayM) continue;
+      if (progress + allowRewindM < _displayM) continue;
       if (score < bestDist) {
         bestDist = score;
         bestProgress = progress;

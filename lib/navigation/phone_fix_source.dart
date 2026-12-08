@@ -88,13 +88,20 @@ class PhoneFixSource extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Сброс сглаживания (после фона — иначе анти-телепорт держит старт).
+  void resetFilter() => _filter.reset();
+
   /// Свежий замер (после фона / перед пересчётом). Не блокирует поток.
-  Future<GeoFix?> pollOnce() async {
+  ///
+  /// [forResume]: не отдаём древний [_own] при ошибке/плохой точности —
+  /// вызывающий делает hard-snap только по актуальному GPS.
+  Future<GeoFix?> pollOnce({bool forResume = false}) async {
+    if (forResume) _filter.reset();
     try {
       final perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied ||
           perm == LocationPermission.deniedForever) {
-        return _own;
+        return forResume ? null : _own;
       }
       final pos = await Geolocator.getCurrentPosition(
         locationSettings: _navigationActive
@@ -106,8 +113,11 @@ class PhoneFixSource extends ChangeNotifier {
                 accuracy: LocationAccuracy.high,
                 distanceFilter: 0,
               ),
-      ).timeout(const Duration(seconds: 4));
-      if (pos.accuracy > 80) return _own;
+      ).timeout(Duration(seconds: forResume ? 6 : 4));
+      final accLimit = forResume ? 120.0 : 80.0;
+      if (pos.accuracy > accLimit) {
+        return forResume ? null : _own;
+      }
       final speed =
           (pos.speed.isFinite && pos.speed >= 0) ? pos.speed : null;
       final heading = pos.heading;
@@ -124,12 +134,13 @@ class PhoneFixSource extends ChangeNotifier {
         speedMps: speed,
         courseDeg: course,
       );
+      // После длинной паузы фильтр мог отвергнуть скачок — берём сырой фикс.
       final smooth = _filter.filter(fix) ?? fix;
       _own = smooth;
       notifyListeners();
       return smooth;
     } catch (_) {
-      return _own;
+      return forResume ? null : _own;
     }
   }
 

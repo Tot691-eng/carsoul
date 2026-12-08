@@ -1229,22 +1229,46 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (_navRouteActive && _navRouteConfirmed) {
         PhoneFixSource.instance.setWanted(true);
         PhoneFixSource.instance.setNavigationActive(true);
+        // Сохраняем прогресс: после recreate не откатываемся к старту.
+        ActiveRouteSession.instance
+            .updateProgress(_navMotion.trimProgressMeters);
+        unawaited(() async {
+          final prefs = await SharedPreferences.getInstance();
+          await ActiveRouteSession.instance.persist(prefs);
+        }());
       }
     }
   }
 
-  /// Свёрнули приложение и вернулись: камера и стрелка — к актуальному GPS.
+  /// Свёрнули приложение и вернулись: сразу к актуальному GPS на маршруте,
+  /// trim всего пройденного, продолжение ведения (как в Навигаторе).
   Future<void> _resumeNavAfterBackground() async {
     if (!mounted || !_navRouteActive || !_navRouteConfirmed) return;
     PhoneFixSource.instance.setWanted(true);
     PhoneFixSource.instance.setNavigationActive(true);
-    final fresh = await PhoneFixSource.instance.pollOnce();
-    if (!mounted) return;
-    final phone = fresh ?? PhoneFixSource.instance.fix;
-    if (phone != null) {
-      _navMotion.onPhoneGps(phone);
+    if (!_navMotion.isRunning) _navMotion.start();
+
+    GeoFix? phone;
+    for (var attempt = 0; attempt < 3 && phone == null; attempt++) {
+      phone = await PhoneFixSource.instance.pollOnce(forResume: true);
+      if (!mounted) return;
+      if (phone == null && attempt < 2) {
+        await Future<void>.delayed(Duration(milliseconds: 250 * (attempt + 1)));
+      }
     }
-    // Heading-up сразу; release только если камера далеко от телефона.
+    if (!mounted) return;
+    // Свежий замер важнее кэша; кэш — только если GPS молчит.
+    phone ??= PhoneFixSource.instance.fix;
+    if (phone != null) {
+      _navMotion.snapAfterGap(phone);
+      ActiveRouteSession.instance
+          .updateProgress(_navMotion.trimProgressMeters);
+      unawaited(() async {
+        final prefs = await SharedPreferences.getInstance();
+        await ActiveRouteSession.instance.persist(prefs);
+      }());
+    }
+    // Heading-up сразу к новой позе.
     _reengageNavFollow(forceSnap: true);
   }
 
@@ -3363,6 +3387,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       unawaited(_syncMediaPollInterval());
       if (_navRouteActive) {
         _navMotion.start();
+        // Вернулись на вкладку карты в движении — сразу к текущей точке.
+        if (_navRouteConfirmed) {
+          unawaited(_resumeNavAfterBackground());
+        }
       }
     }
     _syncPhoneFixWant();
@@ -3488,9 +3516,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (task != null &&
         task.phase == NavigationTaskPhase.ready &&
         task.selectedRoute != null) {
-      _syncNavMotionFromTask(
-        resumeProgressM: restoredSession ? session.progressMeters : null,
-      );
+      // Живой прогресс motion важнее устаревшего диска (фон без persist).
+      final live = (_navRouteConfirmed && _navMotion.hasPose)
+          ? _navMotion.trimProgressMeters
+          : 0.0;
+      final disk = restoredSession ? session.progressMeters : 0.0;
+      final resume =
+          live > disk + 1 ? live : (disk > 1 ? disk : null);
+      _syncNavMotionFromTask(resumeProgressM: resume);
     }
     // Чат положил waiting(text) без координат — резолвим ярлык/геокодер.
     // Если есть initialRouteQuery, его разберёт _bootstrapNavPlacesAndRoute.
