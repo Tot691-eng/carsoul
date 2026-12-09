@@ -348,6 +348,14 @@ class NavigationMotion extends ChangeNotifier {
     _settled = false;
 
     if (!match.ok) {
+      // Большой скачок GPS (фон / туннель): hard-snap, не морозим стрелку.
+      final cur = _displayFix;
+      if (_hasPose &&
+          cur != null &&
+          _haversineM(cur.lat, cur.lon, phone.lat, phone.lon) > 300) {
+        snapAfterGap(phone);
+        return;
+      }
       _offRoute = true;
       _speedMps = gpsSpeed < 0.6 ? 0 : gpsSpeed;
       _predV = 0;
@@ -387,6 +395,29 @@ class NavigationMotion extends ChangeNotifier {
     final dt = prevGpsAt == null
         ? 0.0
         : phone.at.difference(prevGpsAt).inMicroseconds / 1e6;
+    // Длинная пауза на маршруте: сразу к match (Pac-Man), без догона кадрами.
+    if (_hasPose &&
+        !wasOff &&
+        dt >= 2.0 &&
+        match.progressM - _displayM > 40) {
+      final m = math.max(math.max(_displayM, _trimFloorM), match.progressM)
+          .clamp(0.0, _routeLen);
+      _displayM = m;
+      _predM = m;
+      _trimFloorM = m;
+      _lastMatchM = m;
+      _speedMps = gpsSpeed;
+      _predV = gpsSpeed;
+      _dispSpeed = gpsSpeed;
+      _accel = 0;
+      _offN = 0;
+      _offE = 0;
+      _bearing = _chordBearing(_displayM, 8);
+      _camBearing = _chordBearing(_displayM, 45);
+      _publishPose(at: phone.at);
+      if (_needsAnimation) _wakeFrames();
+      return;
+    }
     var v = gpsSpeed;
     if (_hasPose && !wasOff && dt > 0.15 && dt < 8) {
       // Доплер точнее; разность match'ей — подстраховка, когда скорости нет.

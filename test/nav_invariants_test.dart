@@ -330,52 +330,23 @@ void main() {
         );
       }
       expect(cam.engaged, isTrue);
-      // «Поехали»: release + новый подлёт (как _reengageNavFollow forceSnap).
+      // «Поехали»: release + engageNow + мгновенный update (hard snap).
       cam.release();
       expect(cam.engaged, isFalse);
-      cam.beginBlend(
-        const NavCameraPose(
-          lat: 55.76,
-          lon: 37.61,
-          zoom: 14,
-          azimuth: 10,
-          tilt: 20,
-        ),
-        seconds: 0.4,
+      cam.engageNow();
+      final pose = cam.update(
+        dt: 1 / 60,
+        lat: _lat0,
+        lon: _lon0,
+        bearingDeg: 90,
+        speedMps: 10,
+        targetTilt: 55,
+        anchorBelowCenterPx: 180,
       );
-      NavCameraPose? prev;
-      var maxStep = 0.0;
-      for (var i = 0; i < 36; i++) {
-        final pose = cam.update(
-          dt: 1 / 60,
-          lat: _lat0,
-          lon: _lon0,
-          bearingDeg: 90,
-          speedMps: 10,
-          targetTilt: 55,
-          anchorBelowCenterPx: 180,
-        );
-        if (prev != null &&
-            pose.lat.isFinite &&
-            pose.lon.isFinite &&
-            prev!.lat.isFinite &&
-            prev!.lon.isFinite) {
-          final d = RouteRibbon.haversineM(
-            prev!.lat,
-            prev!.lon,
-            pose.lat,
-            pose.lon,
-          );
-          if (d.isFinite) maxStep = math.max(maxStep, d);
-        }
-        prev = pose;
-      }
-      // Подлёт с далека: шаг за кадр ограничен, без телепорта на км.
-      expect(maxStep.isFinite, isTrue);
-      expect(maxStep, lessThan(150));
+      expect(cam.engaged, isTrue);
       expect(cam.blending, isFalse);
-      expect(cam.lastPose!.azimuth, closeTo(90, 1));
-      expect(cam.lastPose!.tilt, closeTo(55, 1));
+      expect(pose.azimuth, closeTo(90, 0.05));
+      expect(pose.tilt, closeTo(55, 0.05));
     });
 
     test('off-route near road keeps ribbon trim advancing with motion', () {

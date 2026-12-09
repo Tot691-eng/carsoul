@@ -126,6 +126,41 @@ void main() {
     motion.dispose();
   });
 
+  test('on-route GPS after long gap hard-advances display and trim', () {
+    final motion = NavigationMotion();
+    motion.setRoute(_northRoute());
+    motion.start();
+    motion.onPhoneGps(
+      GeoFix(
+        lat: 55.75005,
+        lon: 37.60001,
+        at: DateTime.utc(2026, 1, 1, 12, 0, 0),
+        source: PositionSourceKind.phone,
+        speedMps: 8,
+        courseDeg: 0,
+        accuracyM: 8,
+      ),
+    );
+    expect(motion.progressMeters, lessThan(80));
+
+    // 90 с паузы, фикс на ~450 м впереди по ленте.
+    motion.onPhoneGps(
+      GeoFix(
+        lat: 55.7545,
+        lon: 37.60002,
+        at: DateTime.utc(2026, 1, 1, 12, 1, 30),
+        source: PositionSourceKind.phone,
+        speedMps: 12,
+        courseDeg: 0,
+        accuracyM: 10,
+      ),
+    );
+    expect(motion.offRoute, isFalse);
+    expect(motion.progressMeters, greaterThan(400));
+    expect(motion.trimProgressMeters, greaterThan(400));
+    motion.dispose();
+  });
+
   test('ordinary onPhoneGps still rejects far teleport without snap', () {
     final motion = NavigationMotion();
     motion.setRoute(const [

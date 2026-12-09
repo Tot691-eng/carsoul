@@ -1295,16 +1295,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _follow3d = true;
       if (far) _follow3dEpoch++;
     });
-    if (far || !_navCam.engaged) {
+    // forceSnap / далеко: мгновенный heading-up на стрелку (не async blend).
+    if (far || forceSnap || !_navCam.engaged) {
+      if (_mapSettingsNow.mapProvider == AppConstants.mapProviderYandex) {
+        _hardSnapYandexNavCamera();
+        return;
+      }
       _navCam.release();
       _yxCamSent = null;
       _yxCamPending = null;
-      // Иначе подлёт к стрелке молча не стартует после «Поехали».
       _yxCamPreparing = false;
       _yxCamBusy = false;
-    } else if (forceSnap) {
-      _yxCamPreparing = false;
-      _yxCamBusy = false;
+      _navCam.engageNow();
     }
     _pumpNav();
   }
@@ -3705,6 +3707,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   /// softBlends после старта ведения — не на превью (иначе UI встаёт).
+  /// Только перекраска пробок на тех же points (smoothIterations: 1),
+  /// иначе геометрия разъедется с motion и Pac-Man оставит хвост.
   void _scheduleNavRibbonSoftBlends() {
     final geomKey = _navRibbonCache?.geomKey;
     if (geomKey == null || geomKey.isEmpty) return;
@@ -3716,10 +3720,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       final full = RouteRibbon.forPlan(
         plan,
         softBlends: true,
-        smoothIterations: 2,
+        smoothIterations: 1,
       );
       if (!mounted || !_navRouteActive) return;
       if (_navRibbonCache?.geomKey != full.geomKey) return;
+      // Длина должна совпасть с motion — иначе pin-trim промахивается.
+      if ((full.length - _navMotion.routeLengthMeters).abs() > 2.0) return;
       _navRibbonCache = full;
       _navRibbonPlan = plan;
       _pumpNav();
@@ -3771,7 +3777,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _maybeAutoReroute();
       _refreshNavRemainingStats();
       if (_navMotion.hasPose) {
-        ActiveRouteSession.instance.updateProgress(_navMotion.progressMeters);
+        ActiveRouteSession.instance
+            .updateProgress(_navMotion.trimProgressMeters);
       }
       final dist = _navRemainingDistanceM ?? 0;
       final etaBucket = ((_navRemainingEtaS ?? 0) / 15).floor(); // ~15 с
@@ -3964,7 +3971,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         (task.selectedRoute?.geometry.length ?? 0) >= 2) {
       session.adoptTask(task, confirmed: _navRouteConfirmed);
       if (_navMotion.hasPose) {
-        session.updateProgress(_navMotion.progressMeters);
+        session.updateProgress(_navMotion.trimProgressMeters);
       }
       await session.persist(prefs);
     }
@@ -4115,7 +4122,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (task == null || !task.hasDestination) return;
     final keepRoutes = task.routes;
     final keepIndex = task.selectedRouteIndex;
-    final keepProgress = _navMotion.progressMeters;
+    final keepProgress = _navMotion.trimProgressMeters;
     RouteLatLon? from;
     if (_navAwaitingPhoneJoin &&
         task.originLat != null &&
@@ -4858,9 +4865,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     // north-up в стороне от стрелки.
     _invalidateYandexMapObjectsCache();
     _scheduleNavRibbonSoftBlends();
+    if (!_navMotion.isRunning) _navMotion.start();
     final phone = PhoneFixSource.instance.fix;
-    if (phone != null) _navMotion.onPhoneGps(phone);
-    // Heading-up + подлёт к стрелке (чистит preparing/busy).
+    // Сразу к текущему GPS на ленте (не плавный догон с превью-точки).
+    if (phone != null) {
+      _navMotion.snapAfterGap(phone);
+      ActiveRouteSession.instance
+          .updateProgress(_navMotion.trimProgressMeters);
+    }
+    // Один hard heading-up snap — без второго forceSnap в focus (гонка).
     _reengageNavFollow(forceSnap: true);
     final selected = _navTask?.selectedRoute;
     if (selected != null) {
@@ -4874,7 +4887,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       // Баннер/голос «машина далеко от телефона» убраны: навигация всегда
       // по GPS телефона; трекер — только для истории, без сообщений.
     }
-    await _focusCameraOnNavGuidance(snapFollow: true);
+    await _focusCameraOnNavGuidance(snapFollow: false);
   }
 
   /// Расстояние телефон↔трекер (диагностика; в UI навигации не показываем).

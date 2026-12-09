@@ -43,11 +43,11 @@ extension _MapScreenNavLayer on _MapScreenState {
     _navRibbonCache = ribbon;
     _navRibbonPlan = sel;
     // Геометрия сменилась мимо sync: motion обязан ехать по этой же линии.
-    // Resume метров — только при том же geomKey (не чужой коридор).
+    // Resume — trimProgressMeters (Pac-Man), иначе setRoute откатывает ленту к 0.
     if (geomChanged &&
         (ribbon.length - _navMotion.routeLengthMeters).abs() > 0.5) {
       final keep = sameGeomKey && _navMotion.hasPose
-          ? _navMotion.progressMeters
+          ? _navMotion.trimProgressMeters
           : null;
       scheduleMicrotask(() {
         if (mounted) {
@@ -612,25 +612,61 @@ extension _MapScreenNavLayer on _MapScreenState {
         });
   }
 
+  /// Мгновенный heading-up на стрелку (Поехали / фон / forceSnap).
+  /// Не ждём getCameraPosition — иначе north-up и «стрелка уезжает вверх».
+  void _hardSnapYandexNavCamera() {
+    _yxCamPreparing = false;
+    _yxCamBusy = false;
+    _yxCamSent = null;
+    _yxCamPending = null;
+    _yxCamManualWas = false;
+    _yxCalibAt = null;
+    _navCam.release();
+    _navCam.engageNow();
+    final c = _yandexController;
+    final fix = _navMotion.displayFix;
+    if (c == null || fix == null || !mounted) {
+      _requestNavFrame();
+      return;
+    }
+    final settings = _mapSettingsNow;
+    final pose = _navCam.update(
+      dt: 0.016,
+      lat: fix.lat,
+      lon: fix.lon,
+      bearingDeg: _navMotion.cameraBearingDeg,
+      speedMps: _navMotion.speedMps,
+      targetTilt: _yandexTiltForMode(settings),
+      anchorBelowCenterPx: _navAnchorPx,
+      flat: !settings.show3d,
+    );
+    _yxCamPending = pose;
+    _flushYandexNavCamera(c);
+    _requestNavFrame();
+  }
+
   /// Вход в ведение: узнаём, где камера сейчас, и подлетаем к стрелке.
   void _engageYandexFollow(ym.YandexMapController c) {
     _yxCamPreparing = true;
     // Если getCameraPosition завис — не оставляем follow «мёртвым».
     Timer? prepareTimeout;
-    prepareTimeout = Timer(const Duration(milliseconds: 900), () {
+    prepareTimeout = Timer(const Duration(milliseconds: 600), () {
       if (!_yxCamPreparing || !mounted) return;
-      _yxCamPreparing = false;
-      _navCam.engageNow();
-      _requestNavFrame();
+      _hardSnapYandexNavCamera();
     });
     c.getCameraPosition().then<void>(
       (cam) {
         prepareTimeout?.cancel();
-        if (!mounted || !_yandexNavFollowActive) return;
+        if (!mounted) return;
+        // Follow мог мигнуть inactive на setState — всё равно цепляем,
+        // если маршрут подтверждён и есть поза (иначе навсегда north-up).
+        if (!_yandexNavFollowActive &&
+            !(_navRouteConfirmed && _navMotion.hasPose && _mapPointers == 0)) {
+          _yxCamPreparing = false;
+          return;
+        }
         final fix = _navMotion.displayFix;
-        // Далеко от текущей камеры (после фона / телепорта) — сразу snap
-        // с правильным heading-up азимутом, без медленного «доезда» с севера.
-        var seconds = 0.45;
+        // Далеко от текущей камеры (превью / фон) — сразу snap на стрелку.
         if (fix != null) {
           final d = RouteRibbon.haversineM(
             cam.target.latitude,
@@ -638,15 +674,15 @@ extension _MapScreenNavLayer on _MapScreenState {
             fix.lat,
             fix.lon,
           );
-          if (d > 250) {
-            _navCam.engageNow();
+          if (d > 120) {
+            _hardSnapYandexNavCamera();
             return;
           }
-          seconds = d < 80 ? 0.35 : 0.55;
         }
         final wantAz = _manualCameraPose
             ? _manualBearingDeg
             : _navMotion.cameraBearingDeg;
+        final seconds = fix == null ? 0.4 : 0.35;
         _navCam.beginBlend(
           NavCameraPose(
             lat: cam.target.latitude,
@@ -661,7 +697,7 @@ extension _MapScreenNavLayer on _MapScreenState {
       },
       onError: (Object _) {
         prepareTimeout?.cancel();
-        if (mounted) _navCam.engageNow();
+        if (mounted) _hardSnapYandexNavCamera();
       },
     ).whenComplete(() {
       prepareTimeout?.cancel();
