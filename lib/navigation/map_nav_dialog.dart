@@ -39,6 +39,7 @@ class MapNavDialog extends StatelessWidget {
     this.liveRemainingEtaSeconds,
     this.fillAvailableHeight = false,
     this.awaitingPhoneJoin = false,
+    this.arrived = false,
   });
 
   final NavigationTask task;
@@ -81,12 +82,19 @@ class MapNavDialog extends StatelessWidget {
   /// Маршрут от точки на карте: телефон ещё не на линии.
   final bool awaitingPhoneJoin;
 
+  /// Доехали до конца маршрута — текст «приехали», не «едем к…».
+  final bool arrived;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final selected = task.selectedRoute;
     final name = carName.trim().isEmpty ? 'CarSoul' : carName.trim();
-    final body = _message(task, awaitingPhoneJoin: awaitingPhoneJoin);
+    final body = _message(
+      task,
+      awaitingPhoneJoin: awaitingPhoneJoin,
+      arrived: arrived,
+    );
     final radius = HubTheme.panelRadius;
 
     final collapsedHint = suggestions.isNotEmpty
@@ -98,6 +106,7 @@ class MapNavDialog extends StatelessWidget {
             liveRemainingDistanceM: liveRemainingDistanceM,
             liveRemainingEtaSeconds: liveRemainingEtaSeconds,
             awaitingPhoneJoin: awaitingPhoneJoin,
+            arrived: arrived,
           );
 
     final header = InkWell(
@@ -193,8 +202,10 @@ class MapNavDialog extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${_etaLine(selected, liveSeconds: liveRemainingEtaSeconds)} · '
-                    '${_distanceLine(selected, liveMeters: liveRemainingDistanceM)}',
+                    arrived
+                        ? 'На месте · 0 км'
+                        : '${_etaLine(selected, liveSeconds: liveRemainingEtaSeconds)} · '
+                            '${_distanceLine(selected, liveMeters: liveRemainingDistanceM)}',
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                       fontSize: 16,
@@ -428,6 +439,7 @@ class MapNavDialog extends StatelessWidget {
   static String _message(
     NavigationTask task, {
     bool awaitingPhoneJoin = false,
+    bool arrived = false,
   }) {
     if (awaitingPhoneJoin && task.phase == NavigationTaskPhase.ready) {
       return 'Вы не на маршруте. Когда окажетесь на нём — начну ведение.';
@@ -436,6 +448,13 @@ class MapNavDialog extends StatelessWidget {
       case NavigationTaskPhase.building:
         return 'Строю маршрут к «${task.destinationLabel ?? task.title}»…';
       case NavigationTaskPhase.ready:
+        if (arrived) {
+          final dest = (task.destinationLabel ?? task.title).trim();
+          if (dest.isEmpty) {
+            return 'Хозяин, мы на месте. Маршрут пройден.';
+          }
+          return 'Хозяин, мы приехали к «$dest». Маршрут пройден.';
+        }
         return 'Едем к «${task.destinationLabel ?? task.title}».';
       case NavigationTaskPhase.error:
         return task.errorMessage ??
@@ -456,6 +475,7 @@ class MapNavDialog extends StatelessWidget {
     double? liveRemainingDistanceM,
     int? liveRemainingEtaSeconds,
     bool awaitingPhoneJoin = false,
+    bool arrived = false,
   }) {
     if (awaitingPhoneJoin && task.phase == NavigationTaskPhase.ready) {
       return 'Вы не на маршруте';
@@ -473,6 +493,9 @@ class MapNavDialog extends StatelessWidget {
       case NavigationTaskPhase.waiting:
         return dest.isEmpty ? 'Куда едем?' : 'Жду старт · $dest';
       case NavigationTaskPhase.ready:
+        if (arrived) {
+          return dest.isEmpty ? 'На месте · маршрут пройден' : 'Приехали · $dest';
+        }
         if (selected == null) {
           return dest.isEmpty ? 'Маршрут готов' : 'Едем к $dest';
         }
@@ -485,7 +508,9 @@ class MapNavDialog extends StatelessWidget {
   }
 
   static String _etaLine(RoutePlan plan, {int? liveSeconds}) {
-    final sec = (liveSeconds ?? plan.etaSeconds.round()).clamp(1, 99999);
+    final raw = liveSeconds ?? plan.etaSeconds.round();
+    if (raw <= 0) return 'на месте';
+    final sec = raw.clamp(1, 99999);
     final mins = (sec / 60).round().clamp(1, 9999);
     if (mins < 60) return '$mins мин';
     final h = mins ~/ 60;
@@ -495,6 +520,7 @@ class MapNavDialog extends StatelessWidget {
 
   static String _distanceLine(RoutePlan plan, {double? liveMeters}) {
     final meters = liveMeters ?? plan.distanceM;
+    if (meters < 5) return '0 км';
     final km = meters / 1000.0;
     final kmStr = km >= 100
         ? km.toStringAsFixed(0)

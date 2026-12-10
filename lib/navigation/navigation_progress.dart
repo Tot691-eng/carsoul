@@ -29,7 +29,8 @@ class NavigationProgress {
       progressM: progressM,
       planDistanceM: plan.distanceM,
     );
-    if (total <= 1 || rem < 5) return 1;
+    // Уже на финише — 0, не «1 мин» при 0,0 км.
+    if (total <= 1 || rem < 5) return 0;
 
     final frac = (rem / total).clamp(0.0, 1.0);
     final scaled = plan.etaSeconds * frac;
@@ -47,5 +48,28 @@ class NavigationProgress {
   static DateTime? etaClock({required int remainingSeconds}) {
     if (remainingSeconds <= 0) return DateTime.now();
     return DateTime.now().add(Duration(seconds: remainingSeconds));
+  }
+
+  /// Порог «мы на месте»: остаток ленты или близость к точке назначения.
+  static const double arrivalRemainMeters = 40;
+  static const double arrivalDestMeters = 55;
+
+  static bool isArrived({
+    required double remainingM,
+    required double progressM,
+    required double routeLengthM,
+    double? distanceToDestinationM,
+    double remainThresholdM = arrivalRemainMeters,
+    double destThresholdM = arrivalDestMeters,
+  }) {
+    if (remainingM.isFinite && remainingM <= remainThresholdM) return true;
+    if (routeLengthM > 1 &&
+        progressM.isFinite &&
+        progressM >= routeLengthM - remainThresholdM) {
+      return true;
+    }
+    final d = distanceToDestinationM;
+    if (d != null && d.isFinite && d <= destThresholdM) return true;
+    return false;
   }
 }

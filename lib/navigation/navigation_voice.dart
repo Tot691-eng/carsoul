@@ -374,6 +374,19 @@ class NavigationVoice {
         'Веду по GPS владельца; машинку по маршруту не двигаю.';
   }
 
+  /// Прибытие в конец маршрута — текст панели и голос.
+  static String arrivedSpeech({
+    required String carName,
+    String? destinationLabel,
+  }) {
+    final name = carName.trim().isEmpty ? 'Я' : carName.trim();
+    final dest = (destinationLabel ?? '').trim();
+    if (dest.isEmpty) {
+      return '$name: хозяин, мы на месте. Маршрут пройден.';
+    }
+    return '$name: хозяин, мы приехали к «$dest». Маршрут пройден.';
+  }
+
   static RoutePlan? _longerAlternative(
     RoutePlan selected,
     List<RoutePlan> all,

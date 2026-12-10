@@ -428,6 +428,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   int? _navRemainingEtaS;
   int _navEtaUiBucket = -1;
   int _navDistUiBucket = -1;
+  /// Доехали до конца — текст/голос «приехали» один раз за сессию маршрута.
+  bool _navArrived = false;
+  bool _navArrivalAnnounced = false;
   GeoFix? _trackerFix;
   bool _follow3d = true;
   bool _navChromeReady = false;
@@ -3771,6 +3774,71 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _navRemainingEtaS = eta;
   }
 
+  /// Конец маршрута: остаток ≈ 0 или рядом с точкой назначения.
+  bool _isNavArrivedNow() {
+    if (!_navRouteActive || !_navRouteConfirmed || !_navMotion.hasPose) {
+      return false;
+    }
+    if (_navMotion.offRoute) return false;
+    double? destDist;
+    final task = _navTask;
+    final fix = _navMotion.displayFix;
+    if (task != null &&
+        task.hasDestination &&
+        fix != null &&
+        task.destinationLat != null &&
+        task.destinationLon != null) {
+      destDist = RouteRibbon.haversineM(
+        fix.lat,
+        fix.lon,
+        task.destinationLat!,
+        task.destinationLon!,
+      );
+    }
+    return NavigationProgress.isArrived(
+      remainingM: _navRemainingDistanceM ?? double.infinity,
+      progressM: _navMotion.progressMeters,
+      routeLengthM: _navMotion.routeLengthMeters,
+      distanceToDestinationM: destDist,
+    );
+  }
+
+  /// Один раз за сессию: текст панели + голос «мы приехали».
+  void _maybeHandleNavArrival() {
+    if (!_navRouteActive || !_navRouteConfirmed) {
+      if (_navArrived || _navArrivalAnnounced) {
+        _navArrived = false;
+        _navArrivalAnnounced = false;
+      }
+      return;
+    }
+    final hit = _isNavArrivedNow();
+    if (!hit) {
+      // Уехали дальше порога после ложного срабатывания — снова можно объявить.
+      if (_navArrived &&
+          (_navRemainingDistanceM ?? 0) >
+              NavigationProgress.arrivalRemainMeters * 2.5) {
+        _navArrived = false;
+        _navArrivalAnnounced = false;
+      }
+      return;
+    }
+    if (_navArrived && _navArrivalAnnounced) return;
+    _navArrived = true;
+    if (_navArrivalAnnounced) return;
+    _navArrivalAnnounced = true;
+    final speech = NavigationVoice.arrivedSpeech(
+      carName: widget.car.nickname,
+      destinationLabel: _navTask?.destinationLabel ?? _navTask?.title,
+    );
+    if (!_navDialogExpanded) {
+      setState(() => _navDialogExpanded = true);
+    } else {
+      setState(() {});
+    }
+    unawaited(_speakNav(speech));
+  }
+
   /// Кадр перехода «аватар ↔ стрелка» — тоже кадр слоя ведения.
   void _onMarkerMorphTick() => _pumpNav();
 
@@ -3787,6 +3855,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _maybeJoinFixedOriginRoute();
       _maybeAutoReroute();
       _refreshNavRemainingStats();
+      _maybeHandleNavArrival();
       if (_navMotion.hasPose) {
         ActiveRouteSession.instance
             .updateProgress(_navMotion.trimProgressMeters);
@@ -4857,6 +4926,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _mapCameraDetached = false;
       _manualCameraPose = false;
       _navDialogExpanded = true;
+      _navArrived = false;
+      _navArrivalAnnounced = false;
       // Heading-up сразу: иначе north-up и стрелка «едет вниз».
       _follow3d = true;
       _follow3dEpoch++;
@@ -5052,6 +5123,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _navRemainingEtaS = null;
     _navEtaUiBucket = -1;
     _navDistUiBucket = -1;
+    _navArrived = false;
+    _navArrivalAnnounced = false;
     _offRouteSince = null;
     _autoRerouteBusy = false;
     setState(() {
@@ -9525,6 +9598,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                                   routeConfirmed: _navRouteConfirmed,
                                   armedRouteIndex: _navRouteArmedIndex,
                                   awaitingPhoneJoin: _navAwaitingPhoneJoin,
+                                  arrived: _navArrived,
                                   divergenceWarning: null,
                                   liveRemainingDistanceM:
                                       _navRemainingDistanceM,
@@ -9582,6 +9656,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                                       routeConfirmed: _navRouteConfirmed,
                                       armedRouteIndex: _navRouteArmedIndex,
                                       awaitingPhoneJoin: _navAwaitingPhoneJoin,
+                                      arrived: _navArrived,
                                       divergenceWarning: null,
                                       liveRemainingDistanceM:
                                           _navRemainingDistanceM,
