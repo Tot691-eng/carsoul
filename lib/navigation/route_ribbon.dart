@@ -351,24 +351,20 @@ class RouteRibbon {
   /// Остаток куска короче этого не рисуем — сразу следующий кусок.
   static const double headMinMeters = 0.02;
 
-  /// Остаток куска от позы стрелки до его конца (или до [toM]).
-  /// [pin] — визуальная поза стрелки: первая точка ленты совпадает со стрелкой
-  /// в том же кадре (без «хвоста», который догоняет позже).
+  /// Остаток куска от [progressM]/pin до конца куска (или до [toM]).
+  /// Как в Навигаторе: старт на геометрии маршрута, без хорды через поле.
   List<RibbonPoint> headPoints(
     RouteRibbonChunk chunk,
     double progressM, {
     RibbonPoint? pin,
     double? toM,
   }) {
-    // Если стрелка чуть впереди progressM — режем от проекции pin,
-    // иначе между progress и pin остаются вершины «позади машины».
     final from = trimStartM(progressM, pin: pin);
     final end = toM == null ? chunk.endM : math.min(chunk.endM, toM);
     final start = math.max(from, chunk.startM);
     if (end <= start + headMinMeters) return const [];
     final full = start <= chunk.startM + 1e-4 && end >= chunk.endM - 1e-4;
-    final raw = full ? List<RibbonPoint>.of(chunk.points) : slice(start, end);
-    return _withPin(raw, pin);
+    return full ? List<RibbonPoint>.of(chunk.points) : slice(start, end);
   }
 
   /// Метры вдоль ленты около [aroundM] для точки [p] (локальный поиск).
@@ -403,40 +399,26 @@ class RouteRibbon {
     return hit.m.clamp(0.0, length);
   }
 
-  /// Метр обрезки ленты: стрелка (pin) важнее отстающего progress.
-  ///
-  /// Шире обычного projectNear: сглаженная геометрия на перекрёстке часто
-  /// уезжает от GPS на 60–100 м, и старый порог оставлял весь хвост.
+  /// Cut meter like MapKit DrivingRoute.position: closest pin on geometry.
   double trimStartM(double progressM, {RibbonPoint? pin}) {
     var m = progressM.isFinite ? progressM.clamp(0.0, length) : 0.0;
     if (pin == null || !pin.lat.isFinite || !pin.lon.isFinite) return m;
+    // Navigator-style: closest on whole geometry first (PolylineIndex.closest).
+    final any = projectAnywhere(pin, maxDistM: trimAnywhereMaxMeters);
     final near = projectNear(
       pin,
       aroundM: m,
-      behindM: 8,
+      behindM: 12,
       maxDistM: trimMaxDistMeters,
       aheadM: trimAheadMeters,
     );
-    // Progress застыл / окно у старта пусто / геометрии разъехались —
-    // ищем pin по всей ленте (широкий допуск: free-режим + сглаживание).
-    final any = projectAnywhere(pin, maxDistM: trimAnywhereMaxMeters);
-    var pinM = near;
-    if (any != null && (pinM == null || any > pinM + 0.5)) {
-      pinM = any;
-    }
-    // Pin явно не у progress (стрелка уехала, progress застыл) — belим any.
-    if (pinM == null || pinM <= m + 0.5) {
-      final at = pointAt(m);
-      final gap = haversineM(pin.lat, pin.lon, at.lat, at.lon);
-      if (gap > 25) {
-        pinM = any ?? projectAnywhere(pin, maxDistM: trimAnywhereMaxMeters * 2);
-      }
-    }
+    var pinM = any;
+    if (near != null && (pinM == null || near > pinM)) pinM = near;
     if (pinM != null && pinM > m) m = pinM;
     return m;
   }
 
-  /// Ближайшая точка на всей ленте (fallback для Pac-Man, когда окно у старта пусто).
+  /// Closest point on the whole ribbon (MapKit PolylineIndex.closest).
   double? projectAnywhere(RibbonPoint p, {double maxDistM = 250}) {
     if (isEmpty) return null;
     var bestD = double.infinity;
@@ -467,10 +449,10 @@ class RouteRibbon {
   }
 
   /// Допуск бокового отклонения GPS/сглаживания при Pac-Man trim.
-  static const double trimMaxDistMeters = 160;
+  static const double trimMaxDistMeters = 220;
 
   /// Глобальный поиск pin, когда progress застыл у старта / free-режим.
-  static const double trimAnywhereMaxMeters = 450;
+  static const double trimAnywhereMaxMeters = 900;
 
   /// Окно поиска pin вперёд от progress. Большое: при free-режиме progress
   /// может застыть у старта, а стрелка уже на сотни метров впереди.
@@ -520,12 +502,12 @@ class RouteRibbon {
     return out;
   }
 
-  /// Остаток подложки от [progressM] одной линией.
+  /// Остаток подложки от [progressM] одной линией (старт на дороге).
   List<RibbonPoint> remainingLine(double progressM, {RibbonPoint? pin}) {
     if (isEmpty) return const [];
     final m = trimStartM(progressM, pin: pin);
     if (m >= length - headMinMeters) return const [];
-    return _withPin(slice(m, length), pin);
+    return slice(m, length);
   }
 
   ({double m, int seg, double distM}) _locateForward(

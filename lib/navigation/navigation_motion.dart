@@ -702,11 +702,37 @@ class NavigationMotion extends ChangeNotifier {
       courseDeg: _bearing,
     );
     _trimCell = (_displayM / trimCellMeters).floor();
-    // На ленте trim не отстаёт от визуала.
-    if (!_offRoute) {
-      _trimFloorM = math.max(_trimFloorM, _displayM);
+    // Как route.position в Я.Навигаторе: съеденные метры = проекция
+    // ВИЗУАЛЬНОЙ позы (со смещением) на ленту, не только _displayM.
+    // Иначе стрелка уезжает вперёд/вбок, а красный хвост остаётся.
+    _trimFloorM = math.max(_trimFloorM, _displayM);
+    final along = _closestProgressOnRoute(lat, lon, maxDistM: 800);
+    if (along != null && along > _trimFloorM) {
+      _trimFloorM = along;
     }
     notifyListeners();
+  }
+
+  /// Ближайший метр на геометрии motion (PolylineIndex.closest у MapKit).
+  double? _closestProgressOnRoute(
+    double lat,
+    double lon, {
+    double maxDistM = 400,
+  }) {
+    if (_route.length < 2 || _routeLen <= 0) return null;
+    var bestD = double.infinity;
+    var bestM = 0.0;
+    for (var i = 0; i < _route.length - 1; i++) {
+      final a = _route[i];
+      final b = _route[i + 1];
+      final hit = _project(lat, lon, a.lat, a.lon, b.lat, b.lon);
+      if (hit.distM < bestD) {
+        bestD = hit.distM;
+        bestM = _cum[i] + hit.t * (_cum[i + 1] - _cum[i]);
+      }
+    }
+    if (!bestD.isFinite || bestD > maxDistM) return null;
+    return bestM.clamp(0.0, _routeLen);
   }
 
   /// Тестовый шаг интерполяции без SchedulerBinding.

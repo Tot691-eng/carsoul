@@ -98,9 +98,9 @@ void main() {
       );
       final d = _colorDrawn(out);
       expect(d.headFirst, isNotNull);
-      // Голова начинается в стрелке (pin), не на старом progress.
-      expect(d.headFirst!.latitude, closeTo(pin.lat, 1e-7));
-      expect(d.headFirst!.longitude, closeTo(pin.lon, 1e-7));
+      // Голова на дороге у pin (Navigator cut), не на отстающем progress.
+      expect(d.headFirst!.latitude, closeTo(pin.lat, 1e-6));
+      expect(d.headFirst!.longitude, closeTo(pin.lon, 1e-6));
       // Нарисовано ≈ остаток впереди pin, без хвоста позади.
       expect(d.drawn, closeTo(ribbon.length - m, 1.5));
       expect(d.drawn, lessThan(ribbon.length - m + 2));

@@ -158,20 +158,16 @@ void main() {
         reason: 'GAP at progress=$progressM trim=$trim drawn=${d.drawn}',
       );
       if (pin != null) {
-        final chord = RouteRibbon.haversineM(
-          pin.lat,
-          pin.lon,
+        // Navigator-style: старт на геометрии у trim, не хорда в pin.
+        final onRoad = ribbon.pointAt(trim);
+        final roadGap = RouteRibbon.haversineM(
+          onRoad.lat,
+          onRoad.lon,
           d.headFirst!.latitude,
           d.headFirst!.longitude,
         );
-        // В допуске — голова в pin; дальше — старт на дороге (без хорды через поле).
-        if (chord <= RouteRibbon.maxPinChordMeters + 1) {
-          expect(d.headFirst!.latitude, closeTo(pin.lat, 1e-6));
-          expect(d.headFirst!.longitude, closeTo(pin.lon, 1e-6));
-        } else {
-          // Стрелка далеко в стороне: линия всё равно обрезана у trim, не у старта.
-          expect(trim, greaterThan(progressM - 1));
-        }
+        expect(roadGap, lessThan(1.5), reason: 'head must start on-road at trim');
+        expect(trim, greaterThanOrEqualTo(progressM - 0.5));
       }
     }
 
@@ -233,9 +229,10 @@ void main() {
         expect(len, lessThanOrEqualTo(prev + 0.01));
         prev = len;
         expect(line, isNotEmpty);
-        // Первая точка — pin (Pac-Man).
-        expect(rem.first.points.first.lat, closeTo(pin.lat, 1e-7));
-        expect(rem.first.points.first.lon, closeTo(pin.lon, 1e-7));
+        // Первая точка — на дороге у trim (как route.position у MapKit).
+        final onRoad = ribbon.pointAt(trim);
+        expect(rem.first.points.first.lat, closeTo(onRoad.lat, 1e-6));
+        expect(rem.first.points.first.lon, closeTo(onRoad.lon, 1e-6));
       }
     });
 

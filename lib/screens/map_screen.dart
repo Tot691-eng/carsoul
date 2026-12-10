@@ -4953,10 +4953,25 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _invalidateYandexMapObjectsCache();
     _scheduleNavRibbonSoftBlends();
     if (!_navMotion.isRunning) _navMotion.start();
-    final phone = PhoneFixSource.instance.fix;
-    // Сразу к текущему GPS на ленте (не плавный догон с превью-точки).
-    if (phone != null) {
+    // Свежий GPS: сброс фильтра + poll — иначе старт с устаревших координат.
+    PhoneFixSource.instance.setWanted(true);
+    PhoneFixSource.instance.setNavigationActive(true);
+    PhoneFixSource.instance.resetFilter();
+    unawaited(() async {
+      final fresh = await PhoneFixSource.instance.pollOnce(forResume: true);
+      if (!mounted || !_navRouteConfirmed) return;
+      final phone = fresh ?? PhoneFixSource.instance.fix;
+      if (phone == null) return;
       _navMotion.snapAfterGap(phone);
+      ActiveRouteSession.instance
+          .updateProgress(_navMotion.trimProgressMeters);
+      _reengageNavFollow(forceSnap: true);
+      _pumpNav();
+    }());
+    // Сразу snap по кэшу, если он есть — poll догонит точнее.
+    final cached = PhoneFixSource.instance.fix;
+    if (cached != null) {
+      _navMotion.snapAfterGap(cached);
       ActiveRouteSession.instance
           .updateProgress(_navMotion.trimProgressMeters);
     }
