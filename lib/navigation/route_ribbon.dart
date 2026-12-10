@@ -94,8 +94,15 @@ class RouteRibbon {
     final hit = _cached;
     if (hit != null && hit.signature == sig) return hit;
     final gKey = geometryKey(plan);
-    // Та же дорога, другие пробки — перекрашиваем на тех же points (без вспышки).
+    // Перекраска пробок — только при том же smoothIterations (иначе
+    // motion и лента разъедутся → pin-trim промахивается → хвост от А).
+    final hitIters = hit == null
+        ? null
+        : RegExp(r'\|(true|false)\|(\d+)\|').firstMatch(hit.signature);
+    final sameSmooth = hitIters != null &&
+        hitIters.group(2) == '$smoothIterations';
     final reuse = hit != null &&
+            sameSmooth &&
             hit.geomKey == gKey &&
             hit.points.length >= 2
         ? hit
@@ -367,6 +374,10 @@ class RouteRibbon {
   /// Метры вдоль ленты около [aroundM] для точки [p] (локальный поиск).
   /// [behindM] — насколько назад можно смотреть. На шпильке ближайшая
   /// точка часто лежит на уже пройденном плече; дальше окна не откатываемся.
+  ///
+  /// Важно: при промахе возвращаем `null`, а не [aroundM]. Иначе
+  /// [trimStartM] думает, что pin «нашёлся» у progress, не зовёт
+  /// [projectAnywhere] и оставляет весь красный хвост за стрелкой.
   double? projectNear(
     RibbonPoint p, {
     required double aroundM,
@@ -385,7 +396,9 @@ class RouteRibbon {
       maxDistM: maxDistM,
       aheadM: aheadM,
     );
-    if (!hit.m.isFinite) return null;
+    // _locateForward при промахе отдаёт estM=center — для границ цвета.
+    // Для pin это ложный успех: проверяем реальное боковое расстояние.
+    if (!hit.m.isFinite || hit.distM > maxDistM) return null;
     if (hit.m < center - back - 0.5) return null;
     return hit.m.clamp(0.0, length);
   }
@@ -397,19 +410,67 @@ class RouteRibbon {
   double trimStartM(double progressM, {RibbonPoint? pin}) {
     var m = progressM.isFinite ? progressM.clamp(0.0, length) : 0.0;
     if (pin == null || !pin.lat.isFinite || !pin.lon.isFinite) return m;
-    final pinM = projectNear(
+    final near = projectNear(
       pin,
       aroundM: m,
       behindM: 8,
       maxDistM: trimMaxDistMeters,
       aheadM: trimAheadMeters,
     );
+    // Progress застыл / окно у старта пусто / геометрии разъехались —
+    // ищем pin по всей ленте (широкий допуск: free-режим + сглаживание).
+    final any = projectAnywhere(pin, maxDistM: trimAnywhereMaxMeters);
+    var pinM = near;
+    if (any != null && (pinM == null || any > pinM + 0.5)) {
+      pinM = any;
+    }
+    // Pin явно не у progress (стрелка уехала, progress застыл) — belим any.
+    if (pinM == null || pinM <= m + 0.5) {
+      final at = pointAt(m);
+      final gap = haversineM(pin.lat, pin.lon, at.lat, at.lon);
+      if (gap > 25) {
+        pinM = any ?? projectAnywhere(pin, maxDistM: trimAnywhereMaxMeters * 2);
+      }
+    }
     if (pinM != null && pinM > m) m = pinM;
     return m;
   }
 
+  /// Ближайшая точка на всей ленте (fallback для Pac-Man, когда окно у старта пусто).
+  double? projectAnywhere(RibbonPoint p, {double maxDistM = 250}) {
+    if (isEmpty) return null;
+    var bestD = double.infinity;
+    var bestM = 0.0;
+    for (var i = 0; i < points.length - 1; i++) {
+      final a = points[i];
+      final b = points[i + 1];
+      final cosLat = math.cos(a.lat * math.pi / 180.0).clamp(0.2, 1.0);
+      final bx = (b.lon - a.lon) * cosLat;
+      final by = b.lat - a.lat;
+      final px = (p.lon - a.lon) * cosLat;
+      final py = p.lat - a.lat;
+      final denom = bx * bx + by * by;
+      var t = denom <= 1e-18 ? 0.0 : ((px * bx + py * by) / denom);
+      if (t < 0) t = 0;
+      if (t > 1) t = 1;
+      final qx = t * bx;
+      final qy = t * by;
+      final dist = math.sqrt((px - qx) * (px - qx) + (py - qy) * (py - qy)) *
+          111320.0;
+      if (dist < bestD) {
+        bestD = dist;
+        bestM = cum[i] + t * (cum[i + 1] - cum[i]);
+      }
+    }
+    if (!bestD.isFinite || bestD > maxDistM) return null;
+    return bestM.clamp(0.0, length);
+  }
+
   /// Допуск бокового отклонения GPS/сглаживания при Pac-Man trim.
-  static const double trimMaxDistMeters = 120;
+  static const double trimMaxDistMeters = 160;
+
+  /// Глобальный поиск pin, когда progress застыл у старта / free-режим.
+  static const double trimAnywhereMaxMeters = 450;
 
   /// Окно поиска pin вперёд от progress. Большое: при free-режиме progress
   /// может застыть у старта, а стрелка уже на сотни метров впереди.
@@ -424,7 +485,8 @@ class RouteRibbon {
     if (!pin.lat.isFinite || !pin.lon.isFinite) return pts;
     final first = pts.first;
     final chord = haversineM(pin.lat, pin.lon, first.lat, first.lon);
-    // Вне допуска — прямая через поле вместо пересчёта. Не рисуем.
+    // Вне допуска: не подменяем первую точку (хорда через поле / назад к А).
+    // Вершины «позади» pin уже должны быть отрезаны trimStartM.
     if (chord > maxPinChordMeters) return pts;
     final out = List<RibbonPoint>.of(pts);
     out[0] = pin;
@@ -466,7 +528,7 @@ class RouteRibbon {
     return _withPin(slice(m, length), pin);
   }
 
-  ({double m, int seg}) _locateForward(
+  ({double m, int seg, double distM}) _locateForward(
     RibbonPoint p,
     int fromSeg,
     double estM, {
@@ -499,9 +561,11 @@ class RouteRibbon {
         bestSeg = i;
       }
     }
-    // Далеко от линии — сглаживание увело геометрию; берём долю длины.
-    if (bestD > maxDistM) return (m: estM, seg: fromSeg);
-    return (m: bestM, seg: bestSeg);
+    // Далеко от линии — для границ цвета берём estM; distM = факт промаха.
+    if (bestD > maxDistM) {
+      return (m: estM, seg: fromSeg, distM: bestD);
+    }
+    return (m: bestM, seg: bestSeg, distM: bestD);
   }
 
   /// Ступени смешения цвета вокруг стыка; окно не длиннее 45% соседей.

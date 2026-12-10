@@ -582,6 +582,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   void _invalidateYandexMapObjectsCache() {
     _yandexMapObjectsCache = null;
     _yandexMapObjectsCacheKey = null;
+    // Иначе кадры ведения (_yxStaticCheck=false) держат старый слой с «А»
+    // и полной превью-лентой после «Поехали».
+    _yxStaticLayer = null;
+    _yxStaticSent = null;
   }
 
   Widget _buildCarMarkerWidget() {
@@ -2302,6 +2306,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   void _appendRouteOriginYandexObject(List<ym.MapObject> objects) {
+    // После «Поехали» точку А не показываем — как в Яндекс.Навигаторе.
+    if (_navRouteConfirmed) return;
     final pending = _routeFromPending;
     final task = _navTask;
     double? lat;
@@ -3509,7 +3515,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
       _trackerFix = tracker;
       _navChromeReady = true;
-      if (restoredFrom != null) {
+      // Pending origin только до «Поехали» — иначе А залипает на карте.
+      if (restoredFrom != null &&
+          !(restoredSession && session.confirmed)) {
         _routeFromPending = restoredFrom;
         _invalidateYandexMapObjectsCache();
       }
@@ -3637,6 +3645,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (_navRouteActive) {
       final display = _navMotion.displayFix;
       if (display != null) return display;
+      // Во время подтверждённого ведения не падаем на сырой GPS —
+      // иначе стрелка уезжает, а лента остаётся от А (хвост).
+      if (_navRouteConfirmed) return null;
       // Только телефон — трекер/car не подменяют стрелку.
       return _positionChoice.guidance ?? _positionChoice.phone;
     }
@@ -4841,6 +4852,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _navAwaitingPhoneJoin = false;
       _navRouteArmedIndex = null;
       _navRouteArmedAt = null;
+      _routeFromPending = null;
       _navCameraDetached = false;
       _mapCameraDetached = false;
       _manualCameraPose = false;
@@ -4849,6 +4861,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _follow3d = true;
       _follow3dEpoch++;
     });
+    unawaited(() async {
+      final prefs = await SharedPreferences.getInstance();
+      await RouteFromPendingStore.clear(prefs);
+    }());
     _navFollowResumeTimer?.cancel();
     final confirmed = _navTask;
     if (confirmed != null) {

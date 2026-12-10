@@ -596,7 +596,12 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     final progress = motion.hasPose ? motion.trimProgressMeters : 0.0;
     // Линия начинается в иконке. Хорда через поле режется maxPinChordMeters.
     final pin = fix == null ? null : (lat: fix.lat, lon: fix.lon);
-    final ribbonPreview = RouteRibbon.forPlan(plan);
+    // Тот же smoothIterations:1, что у Yandex/motion — иначе pin-trim врёт.
+    final ribbonPreview = RouteRibbon.forPlan(
+      plan,
+      softBlends: false,
+      smoothIterations: 1,
+    );
     final m = ribbonPreview.isEmpty
         ? progress
         : ribbonPreview.trimStartM(progress, pin: pin);
@@ -611,7 +616,11 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
         final applyPin = _pendingRibbonPin;
         _pendingRibbonM = null;
         _pendingRibbonPin = null;
-        final ribbon = RouteRibbon.forPlan(plan);
+        final ribbon = RouteRibbon.forPlan(
+          plan,
+          softBlends: false,
+          smoothIterations: 1,
+        );
         if (!identical(ribbon, _ribbonDrawn)) {
           // Та же геометрия/подпись — не чистим слой (без белой вспышки).
           if (_ribbonDrawn != null &&

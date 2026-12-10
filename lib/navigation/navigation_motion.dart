@@ -102,7 +102,7 @@ class NavigationMotion extends ChangeNotifier {
   double get routeLengthMeters => _routeLen;
   int get trimCell => _trimCell;
   int get routeTrimCell =>
-      _routeLen <= 0 ? -1 : (_displayM / routeTrimCellMeters).floor();
+      _routeLen <= 0 ? -1 : (trimProgressMeters / routeTrimCellMeters).floor();
   bool get isRunning => _running;
 
   /// Доля пути 0..1 по сырой геометрии motion (для clip сглаженной ленты).
@@ -362,8 +362,10 @@ class NavigationMotion extends ChangeNotifier {
       _accel = 0;
       _dispSpeed = 0;
       // Trim-пол для ленты (не двигаем _displayM — иначе рывок стрелки).
+      // Даже при большом боковом уходе: иначе progress у старта, а стрелка
+      // уже впереди → красный хвост на весь пройденный путь.
       if (match.distM.isFinite &&
-          match.distM <= 170 &&
+          match.distM <= 450 &&
           match.progressM.isFinite) {
         _trimFloorM = math.max(_trimFloorM, match.progressM);
       }
@@ -371,7 +373,7 @@ class NavigationMotion extends ChangeNotifier {
       if (!_hasPose) {
         // Первая поза вне ленты: стрелка на телефоне; ленту режем по trimFloor.
         if (match.distM.isFinite &&
-            match.distM <= 170 &&
+            match.distM <= 450 &&
             match.progressM.isFinite &&
             match.progressM > 1) {
           _trimFloorM = math.max(_trimFloorM, match.progressM);
@@ -593,23 +595,24 @@ class NavigationMotion extends ChangeNotifier {
       }
       _predM = math.min(_predM + _predV * dt, _routeLen);
       final err = _predM - _displayM;
-      if (err > 22) {
-        // Сильное отставание (поворот / GPS) — сразу к прогнозу, без «хвоста».
+      if (err > 35) {
+        // Только огромный разрыв (туннель/фон) — сразу к прогнозу.
+        // Раньше порог 22 давал рывки стрелки на обычных поворотах.
         _displayM = _predM;
         _dispSpeed = _predV;
         changed = true;
       } else {
-        // Быстрее подтягиваем визуал к прогнозу — лента и стрелка вместе.
-        var want = _predV + err / 0.18;
-        final cap = _predV * 2.6 + 12;
+        // Мягкий догон: лента и стрелка едут вместе без скачков.
+        var want = _predV + err / 0.22;
+        final cap = _predV * 2.2 + 10;
         if (want > cap) want = cap;
         if (want < 0) want = 0;
         if (_predV < 0.3 && err.abs() < 0.3) want = 0;
-        final aMax = (12.0 + err.abs() * 3.0) * dt;
-        _dispSpeed += (want - _dispSpeed).clamp(-aMax * 1.8, aMax);
+        final aMax = (9.0 + err.abs() * 2.2) * dt;
+        _dispSpeed += (want - _dispSpeed).clamp(-aMax * 1.6, aMax);
         if (want == 0 && _dispSpeed < 0.03) _dispSpeed = 0;
         if (_dispSpeed > 0 || err > 0.05) {
-          final catchUp = err > 0 ? err * (1 - math.exp(-dt / 0.12)) : 0.0;
+          final catchUp = err > 0 ? err * (1 - math.exp(-dt / 0.16)) : 0.0;
           final next = math.min(
             _displayM + math.max(_dispSpeed * dt, catchUp),
             _routeLen,

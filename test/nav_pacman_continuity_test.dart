@@ -140,6 +140,8 @@ void main() {
   test('fast ribbon then full softBlends keeps the same geomKey/points', () {
     final plan = _longPlan();
     RouteRibbon.resetCache();
+    // Как в map_screen: softBlends догоняет при том же smoothIterations:1.
+    // Разные iters раньше «переиспользовали» чужие points → pin-trim врал.
     final fast = RouteRibbon.forPlan(
       plan,
       softBlends: false,
@@ -148,11 +150,28 @@ void main() {
     final full = RouteRibbon.forPlan(
       plan,
       softBlends: true,
-      smoothIterations: 2,
+      smoothIterations: 1,
     );
     expect(full.geomKey, fast.geomKey);
     expect(identical(full.points, fast.points), isTrue);
     expect(full.length, closeTo(fast.length, 1e-9));
+  });
+
+  test('different smoothIterations do not reuse points', () {
+    final plan = _longPlan();
+    RouteRibbon.resetCache();
+    final a = RouteRibbon.forPlan(
+      plan,
+      softBlends: false,
+      smoothIterations: 1,
+    );
+    final b = RouteRibbon.forPlan(
+      plan,
+      softBlends: false,
+      smoothIterations: 2,
+    );
+    expect(a.geomKey, b.geomKey);
+    expect(identical(a.points, b.points), isFalse);
   });
 
   test('trimStartM advances past lagging progress even with lateral GPS offset', () {
@@ -196,5 +215,72 @@ void main() {
     final behind = ribbon.pointAt(m - 25);
     final trim = ribbon.trimStartM(m, pin: behind);
     expect(trim, closeTo(m, 1.0));
+  });
+
+  test('trimStartM: progress frozen at start + pin ahead → eats full tail', () {
+    final ribbon = RouteRibbon.build(
+      _longPlan(),
+      softBlends: false,
+      smoothIterations: 1,
+    );
+    final m = ribbon.length * 0.45;
+    final pin = ribbon.pointAt(m);
+    // Раньше projectNear при промахе возвращал progress=0 → хвост от А.
+    final trim = ribbon.trimStartM(0, pin: pin);
+    expect(trim, greaterThan(m - 5));
+    expect(trim, lessThan(m + 20));
+
+    final layer = YandexRibbonLayer();
+    final out = <ym.MapObject>[];
+    layer.appendTo(
+      out,
+      ribbon,
+      0,
+      colorWidth: 6.5,
+      casingWidth: 9,
+      pinLat: pin.lat,
+      pinLon: pin.lon,
+    );
+    final d = _colorDrawn(out);
+    expect(d.drawn, lessThan(ribbon.length * 0.6));
+    expect(d.headFirst, isNotNull);
+    final headGap = RouteRibbon.haversineM(
+      d.headFirst!.latitude,
+      d.headFirst!.longitude,
+      pin.lat,
+      pin.lon,
+    );
+    expect(headGap, lessThan(3.0));
+  });
+
+  test('projectNear miss (far lateral) falls through to projectAnywhere', () {
+    final ribbon = RouteRibbon.build(
+      _longPlan(),
+      softBlends: false,
+      smoothIterations: 1,
+    );
+    final m = ribbon.length * 0.5;
+    final onRoad = ribbon.pointAt(m);
+    const metersPerLon = 111320.0 * 0.56;
+    // Дальше trimMaxDistMeters — локальный поиск обязан вернуть null.
+    final pin = (lat: onRoad.lat, lon: onRoad.lon + 220 / metersPerLon);
+    expect(
+      ribbon.projectNear(
+        pin,
+        aroundM: 0,
+        behindM: 8,
+        maxDistM: RouteRibbon.trimMaxDistMeters,
+        aheadM: RouteRibbon.trimAheadMeters,
+      ),
+      isNull,
+    );
+    final any = ribbon.projectAnywhere(
+      pin,
+      maxDistM: RouteRibbon.trimAnywhereMaxMeters,
+    );
+    expect(any, isNotNull);
+    expect(any!, greaterThan(m - 30));
+    final trim = ribbon.trimStartM(0, pin: pin);
+    expect(trim, greaterThan(m - 30));
   });
 }

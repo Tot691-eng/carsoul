@@ -28,6 +28,7 @@ class YandexRibbonLayer {
   int _casingBodyFrom = -1;
   FastCollection? _colorBody;
   int _colorBodyFrom = -1;
+  double _lastTrimM = -1;
 
   void reset() {
     _ribbon = null;
@@ -37,6 +38,7 @@ class YandexRibbonLayer {
     _casingBodyFrom = -1;
     _colorBody = null;
     _colorBodyFrom = -1;
+    _lastTrimM = -1;
   }
 
   /// Добавляет в [out] остаток ленты от [progressM] (метры вдоль [ribbon]).
@@ -83,6 +85,17 @@ class YandexRibbonLayer {
     // Pac-Man: режем от проекции стрелки (широкий snap), не от отстающего
     // progress — иначе на перекрёстке/off-route остаётся красный хвост.
     final m = ribbon.trimStartM(progressM, pin: pin);
+    // Большой скачок trim (snap после фона) — сбрасываем кэш body,
+    // иначе MapKit держит старые куски позади стрелки.
+    if (_lastTrimM >= 0 && (m - _lastTrimM).abs() > 40) {
+      _casingBody = null;
+      _casingBodyFrom = -1;
+      _colorBody = null;
+      _colorBodyFrom = -1;
+      _casing.clear();
+      _color.clear();
+    }
+    _lastTrimM = m;
     _append(out, ribbon, m, casing: true, pin: pin);
     _append(out, ribbon, m, casing: false, pin: pin);
   }

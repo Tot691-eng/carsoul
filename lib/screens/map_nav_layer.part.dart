@@ -81,14 +81,16 @@ extension _MapScreenNavLayer on _MapScreenState {
     }
   }
 
-  /// Стрелка вместо аватара — только 3D-ведение по маршруту на Яндексе.
-  /// Выход из 3D или конец маршрута плавно возвращает иконку машины.
+  /// Стрелка вместо аватара при ведении на Яндексе (2D и 3D).
+  /// Выход из ведения плавно возвращает иконку машины.
   void _syncNavArrowMode([MapProviderSettings? settings]) {
     if (!mounted) return;
     final s = settings ?? _mapSettingsNow;
+    final onYandex = s.mapProvider == AppConstants.mapProviderYandex;
     _markerMorph.setArrow(
-      _usesYandex3d(s) &&
+      onYandex &&
           _navRouteActive &&
+          _navRouteConfirmed &&
           _navMotion.hasPose &&
           _navArrowIcon != null &&
           !_yandexReplayMarkerShown,
@@ -103,13 +105,18 @@ extension _MapScreenNavLayer on _MapScreenState {
     final out = <ym.MapObject>[];
 
     final ribbon = _navRibbon();
-    if (ribbon != null && !ribbon.isEmpty) {
+    // Во время ведения без позы не рисуем полный маршрут от А —
+    // иначе «хвост» на весь экран, пока GPS ещё не пришёл.
+    final canTrim = _navMotion.hasPose && _navMotion.displayFix != null;
+    if (ribbon != null &&
+        !ribbon.isEmpty &&
+        (!_navRouteConfirmed || canTrim)) {
       final fix = _navMotion.displayFix;
       _yxRibbonLayer.appendTo(
         out,
         ribbon,
         // trimProgressMeters не отстаёт в free/off-route (progressMeters может).
-        _navMotion.hasPose ? _navMotion.trimProgressMeters : 0,
+        canTrim ? _navMotion.trimProgressMeters : 0,
         colorWidth: _MapScreenState._kNavRouteSelectedWidth,
         casingWidth: _MapScreenState._kNavRouteSelectedWidth +
             _MapScreenState._kNavRouteCasingExtra,
@@ -812,7 +819,9 @@ extension _MapScreenNavLayer on _MapScreenState {
     }
     final ribbon = _navRibbon();
     if (ribbon == null || ribbon.isEmpty) return out;
-    final m = _navMotion.hasPose ? _navMotion.trimProgressMeters : 0.0;
+    final canTrim = _navMotion.hasPose && _navMotion.displayFix != null;
+    if (_navRouteConfirmed && !canTrim) return out;
+    final m = canTrim ? _navMotion.trimProgressMeters : 0.0;
     final fix = _navMotion.displayFix;
     final pin = fix == null ? null : (lat: fix.lat, lon: fix.lon);
     final casing = ribbon.remainingLine(m, pin: pin);
