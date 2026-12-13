@@ -40,4 +40,12 @@ void main() {
     expect(_nameLooksLikeHome('домой Каскады'), isTrue);
     expect(_nameLooksLikeHome('работа'), isFalse);
   });
+
+  test('дом Бутова is a route request, not a music artist', () {
+    expect(NavigationVoice.looksLikePersonalPlaceQuery('дом Бутова'), isTrue);
+    expect(NavigationVoice.looksLikeRouteRequest('дом Бутова'), isTrue);
+    final d = NavigationVoice.destination('дом Бутова');
+    expect(d, isNotNull);
+    expect(d!.destination.toLowerCase(), contains('бутов'));
+  });
 }

@@ -37,6 +37,9 @@ class NavigationVoice {
       );
     }
     final bare = ChatIntent.norm(text);
+    if (looksLikePersonalPlaceQuery(bare)) {
+      return NavDestination(destination: text.trim(), mode: NavAskMode.route);
+    }
     if (looksLikeBarePlaceQuery(bare)) {
       return NavDestination(destination: text.trim(), mode: NavAskMode.find);
     }
@@ -121,6 +124,30 @@ class NavigationVoice {
     }
     // Голый адрес без глагола: «улица Шереметьевская», «Огородный проезд».
     if (looksLikeBarePlaceQuery(t)) return true;
+    // Ярлык из «Мои места»: «дом Бутова», «домой Каскады».
+    if (looksLikePersonalPlaceQuery(t)) return true;
+    return false;
+  }
+
+  /// Сохранённое место: «дом …», «домой …», «работа …» — не музыка и не чат.
+  static bool looksLikePersonalPlaceQuery(String text) {
+    final t = ChatIntent.norm(text);
+    if (t.length < 3 || t.length > 90) return false;
+    if (_has(t, ['музык', 'песн', 'трек', 'альбом', 'плейлист'])) {
+      return false;
+    }
+    // «дом Бутова», «домой Южное», «дома Каскады».
+    if (RegExp(
+      r'^(?:домой|дом|дома|дому)\s+\S',
+    ).hasMatch(t)) {
+      return true;
+    }
+    // «работа Центр», «на работу Бутово».
+    if (RegExp(
+      r'^(?:на\s+работу|работу|работа|работы|офис)\s+\S',
+    ).hasMatch(t)) {
+      return true;
+    }
     return false;
   }
 
@@ -130,6 +157,7 @@ class NavigationVoice {
     if (t.length < 5 || t.length > 90) return false;
     final words = t.split(' ').where((e) => e.isNotEmpty).toList();
     if (words.isEmpty || words.length > 10) return false;
+    if (looksLikePersonalPlaceQuery(t)) return true;
     if (_has(t, [
       'музык',
       'песн',

@@ -8978,13 +8978,15 @@ class _MainScreenState extends State<MainScreen>
     if (await _tryHandleHubVoiceDialog(text)) return true;
 
     final mediaProbe = NowPlayingMediaService.instance;
+    // Не считать «есть трек в MediaSession» музыкальным контекстом:
+    // иначе любая фраза («дом Бутова») уходит в поиск артиста при выключенной музыке.
     final inMusicCtx = mediaProbe.lastVoiceQuery != null ||
         MusicPlayerUi.instance.visible ||
-        mediaProbe.snapshot.playing ||
-        mediaProbe.snapshot.hasTrack;
+        mediaProbe.snapshot.playing;
 
-    // Навигация / адрес важнее любого музыкального follow-up.
-    if (NavigationVoice.looksLikeRouteRequest(text) ||
+    // Место / адрес / маршрут — никогда не музыка.
+    if (MusicVoiceParse.looksLikePlaceNotMusic(text) ||
+        NavigationVoice.looksLikeRouteRequest(text) ||
         NavigationVoice.cancels(text)) {
       mediaProbe.clearVoiceQuery();
       VoiceDialogContext.instance.clear();

@@ -111,6 +111,10 @@ class VoiceActionRouter {
     if (MusicVoiceParse.looksLikeGeneralConversation(text)) {
       return null;
     }
+    // «дом Бутова» / адрес — навигация, не артист.
+    if (MusicVoiceParse.looksLikePlaceNotMusic(text)) {
+      return null;
+    }
     if (MusicVoiceParse.isOpinionNotPlay(text)) {
       return const VoiceAction(VoiceActionKind.none);
     }

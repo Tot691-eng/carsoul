@@ -53,8 +53,13 @@ void main() {
         VoiceActionRouter.resolve('включи лакримоза').kind,
         VoiceActionKind.musicPlayQuery,
       );
+      // Голое имя без «включи / а теперь» — не музыка (иначе «дом Бутова» → трек).
       expect(
-        VoiceActionRouter.resolveMusicFollowUp('металлика')?.kind,
+        VoiceActionRouter.resolveMusicFollowUp('металлика'),
+        isNull,
+      );
+      expect(
+        VoiceActionRouter.resolveMusicFollowUp('а теперь металлика')?.kind,
         VoiceActionKind.musicPlayQuery,
       );
     });

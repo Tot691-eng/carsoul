@@ -238,10 +238,44 @@ class MusicVoiceParse {
     return null;
   }
 
+  /// Ярлык места / адрес — никогда не follow-up артиста («дом Бутова»).
+  static bool looksLikePlaceNotMusic(String text) {
+    final t = _norm(text);
+    if (t.isEmpty) return false;
+    if (NavigationVoice.looksLikePersonalPlaceQuery(text) ||
+        NavigationVoice.looksLikePersonalPlaceQuery(t)) {
+      return true;
+    }
+    if (NavigationVoice.looksLikeBarePlaceQuery(text) ||
+        NavigationVoice.looksLikeBarePlaceQuery(t)) {
+      return true;
+    }
+    if (NavigationVoice.looksLikeRouteRequest(text)) return true;
+    // «дом …» даже если NavigationVoice ещё не знает ярлык.
+    if (RegExp(r'^(?:домой|дом|дома|дому|работа|работу|офис)\s+\S')
+        .hasMatch(t)) {
+      return true;
+    }
+    return false;
+  }
+
+  /// «а теперь X» / «другую группу» — смена трека; голое «Metallica» — нет.
+  /// Без вызова parseFollowUp / isMusicSwitchWithoutQuery (иначе цикл).
+  static bool hasMusicContinuationMarker(String text) {
+    final t = _norm(stripAddressAndPolite(VoiceText.coreText(text)));
+    if (t.isEmpty) return false;
+    if (hasPlayImperativePublic(text)) return true;
+    return RegExp(
+      r'^(?:а\s+теперь|а\s+ещё|теперь|тогда|лучше|вместо\s+этого|'
+      r'другую|другой)',
+    ).hasMatch(t);
+  }
+
   /// «открой / покажи …» / навигация / POI — не музыка.
   static bool looksLikeNonMusicCommand(String text) {
     final t = _norm(text);
     if (t.isEmpty) return false;
+    if (looksLikePlaceNotMusic(text)) return true;
     if (NavigationVoice.looksLikeRouteRequest(text)) return true;
     if (t.contains('осаго') ||
         t.contains('каско') ||
@@ -280,11 +314,15 @@ class MusicVoiceParse {
     return openish && !musicVerb;
   }
 
-  /// Follow-up в музыкальном контексте: «а теперь Metallica», «Metallica».
+  /// Follow-up в музыкальном контексте: «а теперь Metallica».
+  /// Голое имя без маркера смены — не музыка (иначе «дом Бутова» → трек).
   static MusicVoiceQuery? parseFollowUp(String text) {
     // «привет, а теперь Metallica» — обращение в запрос не попадает.
     final t = stripAddressAndPolite(VoiceText.coreText(text));
     if (t.isEmpty || t.length > 80) return null;
+    if (looksLikePlaceNotMusic(t) || looksLikePlaceNotMusic(text)) {
+      return null;
+    }
     if (_isCarOrAppCommand(t)) return null;
     if (looksLikeChatNotMusic(t) || looksLikeChatNotMusic(text)) return null;
     if (looksLikeGeneralConversation(t) || looksLikeGeneralConversation(text)) {
@@ -293,6 +331,10 @@ class MusicVoiceParse {
     if (isOpinionNotPlay(t)) return null;
     if (preferredSourceHint(t) != null) return null;
     if (looksLikeNonMusicCommand(t)) return null;
+    // Без «включи / а теперь / другую» не ищем артиста по голому слову.
+    if (!hasMusicContinuationMarker(text) && !hasMusicContinuationMarker(t)) {
+      return null;
+    }
     // Разговорные предложения не ищем как артиста.
     if (_looksLikeSentenceNotQuery(t)) return null;
     // Убрать связки продолжения.
