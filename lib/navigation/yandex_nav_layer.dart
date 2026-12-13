@@ -10,6 +10,11 @@ import 'yandex_fast_objects.dart';
 ///
 /// На кадр меняется только «голова» (от стрелки до конца текущего куска);
 /// целые куски впереди лежат в неизменном вложенном слое и не пересылаются.
+///
+/// Важно для анти-мигания:
+/// - id линий body стабильны (не зависят от trim) — MapKit не пересоздаёт всё;
+/// - body не сбрасываем на каждом скачке trim вперёд;
+/// - перекраска пробок не трогает белую рубашку (casing).
 class YandexRibbonLayer {
   static const String casingHeadId = 'nav_route_case_head';
   static const String colorHeadId = 'nav_route_selected_head';
@@ -18,6 +23,10 @@ class YandexRibbonLayer {
 
   static const double casingZ = 40;
   static const double colorZ = 50;
+
+  /// Сброс body только при откате или огромном snap (фон), не каждые ~40 м.
+  static const double rewindClearMeters = 25;
+  static const double snapClearMeters = 280;
 
   RouteRibbon? _ribbon;
   double _colorWidth = 0;
@@ -28,6 +37,8 @@ class YandexRibbonLayer {
   int _casingBodyFrom = -1;
   FastCollection? _colorBody;
   int _colorBodyFrom = -1;
+  final Map<int, FastPolyline> _casingMerged = {};
+  final Map<int, FastPolyline> _colorMerged = {};
   double _lastTrimM = -1;
 
   void reset() {
@@ -38,11 +49,13 @@ class YandexRibbonLayer {
     _casingBodyFrom = -1;
     _colorBody = null;
     _colorBodyFrom = -1;
+    _casingMerged.clear();
+    _colorMerged.clear();
     _lastTrimM = -1;
   }
 
   /// Добавляет в [out] остаток ленты от [progressM] (метры вдоль [ribbon]).
-  /// [pinLat]/[pinLon] — поза стрелки: голова ленты начинается в ней же.
+  /// [pinLat]/[pinLon] — поза стрелки для Pac-Man trim.
   void appendTo(
     List<ym.MapObject> out,
     RouteRibbon ribbon,
@@ -53,8 +66,6 @@ class YandexRibbonLayer {
     double? pinLon,
   }) {
     if (ribbon.isEmpty) return;
-    // Сброс только при смене геометрии/ширины. Смена одних цветов пробок
-    // обновляет куски без полного reset — иначе кадр белой «рубашки».
     final sameGeom = _ribbon != null &&
         (_ribbon!.geomKey == ribbon.geomKey ||
             identical(ribbon.points, _ribbon!.points)) &&
@@ -67,12 +78,10 @@ class YandexRibbonLayer {
       _colorWidth = colorWidth;
       _casingWidth = casingWidth;
     } else if (!identical(ribbon, _ribbon)) {
-      // Только пробки: те же points, новые цвета — без белой вспышки.
+      // Только пробки / softBlends: points те же.
+      // Рубашку не трогаем — иначе кадр белых кусков без цвета.
       _ribbon = ribbon;
-      _casing.clear();
       _color.clear();
-      _casingBody = null;
-      _casingBodyFrom = -1;
       _colorBody = null;
       _colorBodyFrom = -1;
     }
@@ -82,22 +91,33 @@ class YandexRibbonLayer {
             pinLon.isFinite)
         ? (lat: pinLat, lon: pinLon)
         : null;
-    // Pac-Man: режем от проекции стрелки (широкий snap), не от отстающего
-    // progress — иначе на перекрёстке/off-route остаётся красный хвост.
-    final m = ribbon.trimStartM(progressM, pin: pin);
-    // Большой скачок trim (snap после фона) — сбрасываем кэш body,
-    // иначе MapKit держит старые куски позади стрелки.
-    if (_lastTrimM >= 0 && (m - _lastTrimM).abs() > 40) {
-      _casingBody = null;
-      _casingBodyFrom = -1;
-      _colorBody = null;
-      _colorBodyFrom = -1;
-      _casing.clear();
-      _color.clear();
+    var m = ribbon.trimStartM(progressM, pin: pin);
+    // Монотонный trim: мелкий откат GPS не возвращает хвост на кадр.
+    if (_lastTrimM >= 0 && m < _lastTrimM) {
+      if (_lastTrimM - m < rewindClearMeters) {
+        m = _lastTrimM;
+      } else {
+        // Реальный откат (перестроение / разворот) — пересоберём body.
+        _clearBodies();
+      }
+    } else if (_lastTrimM >= 0 && m - _lastTrimM > snapClearMeters) {
+      // Огромный snap после фона — иначе MapKit держит куски позади.
+      _clearBodies();
     }
     _lastTrimM = m;
     _append(out, ribbon, m, casing: true, pin: pin);
     _append(out, ribbon, m, casing: false, pin: pin);
+  }
+
+  void _clearBodies() {
+    _casingBody = null;
+    _casingBodyFrom = -1;
+    _colorBody = null;
+    _colorBodyFrom = -1;
+    _casingMerged.clear();
+    _colorMerged.clear();
+    _casing.clear();
+    _color.clear();
   }
 
   void _append(
@@ -129,7 +149,6 @@ class YandexRibbonLayer {
           _colorBody = body;
           _colorBodyFrom = from;
         }
-        // Съеденные куски больше не понадобятся.
         (casing ? _casing : _color).removeWhere((i, _) => i < from);
       }
       out.add(body);
@@ -137,7 +156,27 @@ class YandexRibbonLayer {
 
     final head = chunks[first];
     final pts = ribbon.headPoints(head, m, pin: pin);
-    if (pts.length < 2) return;
+    if (pts.length < 2) {
+      // На стыке кусков head может быть пуст на кадр — дотянем от trim
+      // до следующего куска, иначе «дырка» / мигание.
+      if (from < chunks.length) {
+        final bridge = ribbon.slice(
+          m,
+          (chunks[from].startM + 2).clamp(m, ribbon.length),
+        );
+        if (bridge.length >= 2) {
+          out.add(
+            _line(
+              casing ? casingHeadId : colorHeadId,
+              bridge,
+              head.color,
+              casing: casing,
+            ),
+          );
+        }
+      }
+      return;
+    }
     out.add(
       _line(
         casing ? casingHeadId : colorHeadId,
@@ -148,60 +187,57 @@ class YandexRibbonLayer {
     );
   }
 
-  /// Соседние куски одного цвета → одна линия (без белых швов casing).
+  /// Соседние куски одного цвета → одна линия.
+  /// Id стабильны по index первого куска серии — не содержат trim/`from`,
+  /// иначе MapKit на каждом съеденном куске пересоздаёт всё тело.
+  /// Неизменные серии переиспользуем по ссылке — diff MapKit пустой.
   List<FastPolyline> _mergedBodyLines(
     List<RouteRibbonChunk> chunks,
     int from, {
     required bool casing,
   }) {
+    final cache = casing ? _casingMerged : _colorMerged;
+    final next = <int, FastPolyline>{};
     final out = <FastPolyline>[];
     var i = from;
-    var mergeIdx = 0;
     while (i < chunks.length) {
       final color = chunks[i].color;
+      final runStart = chunks[i].index;
       final pts = <RibbonPoint>[...chunks[i].points];
       var j = i + 1;
       while (j < chunks.length && chunks[j].color == color) {
-        final next = chunks[j].points;
-        if (next.isEmpty) {
+        final nextPts = chunks[j].points;
+        if (nextPts.isEmpty) {
           j++;
           continue;
         }
-        // Общая вершина стыка — не дублируем.
         final skip = pts.isNotEmpty &&
-                next.isNotEmpty &&
-                (pts.last.lat - next.first.lat).abs() < 1e-9 &&
-                (pts.last.lon - next.first.lon).abs() < 1e-9
+                nextPts.isNotEmpty &&
+                (pts.last.lat - nextPts.first.lat).abs() < 1e-9 &&
+                (pts.last.lon - nextPts.first.lon).abs() < 1e-9
             ? 1
             : 0;
-        pts.addAll(next.skip(skip));
+        pts.addAll(nextPts.skip(skip));
         j++;
       }
       if (pts.length >= 2) {
-        out.add(
-          _line(
-            '${casing ? 'nav_route_case_m' : 'nav_route_selected_m'}'
-            '_${from}_$mergeIdx',
-            pts,
-            color,
-            casing: casing,
-          ),
+        final fresh = _line(
+          '${casing ? 'nav_route_case_m' : 'nav_route_selected_m'}_$runStart',
+          pts,
+          color,
+          casing: casing,
         );
-        mergeIdx++;
+        final kept = cache[runStart];
+        final use = (kept != null && kept == fresh) ? kept : fresh;
+        next[runStart] = use;
+        out.add(use);
       }
       i = j;
     }
+    cache
+      ..clear()
+      ..addAll(next);
     return out;
-  }
-
-  FastPolyline _chunkLine(RouteRibbonChunk c, {required bool casing}) {
-    final cache = casing ? _casing : _color;
-    return cache[c.index] ??= _line(
-      '${casing ? 'nav_route_case' : 'nav_route_selected'}_${c.index}',
-      c.points,
-      c.color,
-      casing: casing,
-    );
   }
 
   FastPolyline _line(

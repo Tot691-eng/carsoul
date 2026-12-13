@@ -3717,33 +3717,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     unawaited(_ensureNavArrowIcon());
     _syncNavArrowMode();
     _pumpNav();
-    if (_navRouteConfirmed) _scheduleNavRibbonSoftBlends();
+    // softBlends mid-drive больше не подмешиваем: смена colorChunks
+    // снимает цветной слой на кадр → белые куски casing мигают.
   }
 
-  /// softBlends после старта ведения — не на превью (иначе UI встаёт).
-  /// Только перекраска пробок на тех же points (smoothIterations: 1),
-  /// иначе геометрия разъедется с motion и Pac-Man оставит хвост.
+  /// Раньше: softBlends через 320 мс после старта. Отключено —
+  /// MapKit успевает показать одну рубашку без цвета (белые вспышки).
   void _scheduleNavRibbonSoftBlends() {
-    final geomKey = _navRibbonCache?.geomKey;
-    if (geomKey == null || geomKey.isEmpty) return;
-    Future<void>.delayed(const Duration(milliseconds: 320), () {
-      if (!mounted || !_navRouteActive || !_navRouteConfirmed) return;
-      final plan = _navTask?.selectedRoute;
-      if (plan == null) return;
-      if (RouteRibbon.geometryKey(plan) != geomKey) return;
-      final full = RouteRibbon.forPlan(
-        plan,
-        softBlends: true,
-        smoothIterations: 1,
-      );
-      if (!mounted || !_navRouteActive) return;
-      if (_navRibbonCache?.geomKey != full.geomKey) return;
-      // Длина должна совпасть с motion — иначе pin-trim промахивается.
-      if ((full.length - _navMotion.routeLengthMeters).abs() > 2.0) return;
-      _navRibbonCache = full;
-      _navRibbonPlan = plan;
-      _pumpNav();
-    });
+    // no-op: лента ведения остаётся softBlends:false (жёсткие стыки пробок).
   }
 
   void _refreshNavRemainingStats() {

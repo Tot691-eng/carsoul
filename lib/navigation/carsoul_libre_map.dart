@@ -635,13 +635,21 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
             continue;
           }
         }
-        if (!force && (applyM - _lastRibbonProgressM).abs() < 0.01) continue;
+        // Монотонный trim: мелкий откат GPS не возвращает хвост и не
+        // триггерит clear+redraw (белая вспышка).
+        var eatM = applyM;
+        if (_lastRibbonProgressM >= 0 &&
+            eatM < _lastRibbonProgressM &&
+            _lastRibbonProgressM - eatM < 25) {
+          eatM = _lastRibbonProgressM;
+        }
+        if (!force && (eatM - _lastRibbonProgressM).abs() < 0.01) continue;
         final ok = await _eatRibbon(
               c,
               ribbon,
               ribbon.casingChunks,
               _ribbonCasing,
-              applyM,
+              eatM,
               pin: applyPin,
             ) &&
             await _eatRibbon(
@@ -649,14 +657,15 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
               ribbon,
               ribbon.colorChunks,
               _ribbonColor,
-              applyM,
+              eatM,
               pin: applyPin,
             );
         if (ok) {
-          _lastRibbonProgressM = applyM;
+          _lastRibbonProgressM = eatM;
         } else {
+          // Куска головы уже нет (откат дальше монотонного окна) — redraw.
           await _clearNavRibbon();
-          _pendingRibbonM = applyM;
+          _pendingRibbonM = eatM;
           _pendingRibbonPin = applyPin;
         }
       }

@@ -221,8 +221,7 @@ void main() {
             (m) => m['id'] == YandexRibbonLayer.colorBodyId,
           );
       // Кусок, ставший головой, уходит из тела: его остаток рисует голова.
-      // Body merge → id вида nav_route_selected_m_<from>_<mergeIdx>;
-      // при смене from тело может пересобраться (remove+add), длина та же.
+      // Id стабильны: nav_route_selected_m_<runStartIndex> (без trim/from).
       final removed = _ids((body['mapObjects'] as Map)['toRemove']);
       expect(removed, isNotEmpty);
       expect(
@@ -258,6 +257,79 @@ void main() {
               (c as ym.PolylineMapObject).strokeColor,
       };
       expect(colors.length, greaterThanOrEqualTo(3));
+    });
+
+    test('forward trim jumps do not wipe body (no white-flash rebuild)', () {
+      final ribbon = RouteRibbon.build(_plan());
+      final layer = YandexRibbonLayer();
+      final a = frame(layer, ribbon, 10);
+      final bodyA = a.whereType<FastCollection>().where(
+            (o) => o.mapId.value == YandexRibbonLayer.colorBodyId,
+          );
+      expect(bodyA, isNotEmpty);
+      final bodyInst = bodyA.first;
+      final childIds = [
+        for (final c in bodyInst.mapObjects) c.mapId.value,
+      ];
+      // Раньше |Δtrim|>40 сбрасывал body → MapKit remove+add → белая вспышка.
+      final b = frame(layer, ribbon, 55);
+      final bodyB = b
+          .whereType<FastCollection>()
+          .firstWhere((o) => o.mapId.value == YandexRibbonLayer.colorBodyId);
+      expect(identical(bodyInst, bodyB), isTrue,
+          reason: 'same chunk window → same FastCollection instance');
+      expect(
+        [for (final c in bodyB.mapObjects) c.mapId.value],
+        childIds,
+      );
+      // Id не содержат trim/from — иначе каждый съеденный кусок
+      // переименовывал бы все дочерние линии.
+      expect(childIds.every((id) => !id.contains('_m_10_')), isTrue);
+      expect(
+        childIds.every((id) => id.startsWith('nav_route_selected_m_')),
+        isTrue,
+      );
+    });
+
+    test('softBlends swap keeps casing body (no white flash)', () {
+      final hard = RouteRibbon.build(_plan(), softBlends: false);
+      final soft = RouteRibbon.build(_plan(), softBlends: true);
+      expect(hard.geomKey, soft.geomKey);
+      final layer = YandexRibbonLayer();
+      final a = frame(layer, hard, 80);
+      final casingA = a
+          .whereType<FastCollection>()
+          .firstWhere((o) => o.mapId.value == YandexRibbonLayer.casingBodyId);
+      final b = frame(layer, soft, 80);
+      final casingB = b
+          .whereType<FastCollection>()
+          .firstWhere((o) => o.mapId.value == YandexRibbonLayer.casingBodyId);
+      expect(identical(casingA, casingB), isTrue);
+      // Цвет мог пересобраться — рубашка остаётся, белых кусков нет.
+      expect(
+        b.any((o) =>
+            o is ym.PolylineMapObject &&
+            o.mapId.value == YandexRibbonLayer.colorHeadId),
+        isTrue,
+      );
+    });
+
+    test('small trim rewind is ignored (no brief rear tail)', () {
+      final ribbon = RouteRibbon.build(_plan());
+      final layer = YandexRibbonLayer();
+      final ahead = frame(layer, ribbon, 200);
+      final startAhead =
+          _head(ahead, YandexRibbonLayer.colorHeadId).polyline.points.first;
+      // GPS откатил progress на 8 м — раньше голова уезжала назад на кадр.
+      final back = frame(layer, ribbon, 192);
+      final startBack =
+          _head(back, YandexRibbonLayer.colorHeadId).polyline.points.first;
+      expect(startBack.latitude, startAhead.latitude);
+      expect(startBack.longitude, startAhead.longitude);
+      expect(
+        _drawnLength(back, casing: false),
+        closeTo(_drawnLength(ahead, casing: false), 0.05),
+      );
     });
   });
 
