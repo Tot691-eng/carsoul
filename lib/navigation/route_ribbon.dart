@@ -352,7 +352,7 @@ class RouteRibbon {
   static const double headMinMeters = 0.02;
 
   /// Остаток куска от [progressM]/pin до конца куска (или до [toM]).
-  /// Как в Навигаторе: старт на геометрии маршрута, без хорды через поле.
+  /// Первая точка = стрелка ([pin]), если она рядом с проекцией на ленте.
   List<RibbonPoint> headPoints(
     RouteRibbonChunk chunk,
     double progressM, {
@@ -364,7 +364,8 @@ class RouteRibbon {
     final start = math.max(from, chunk.startM);
     if (end <= start + headMinMeters) return const [];
     final full = start <= chunk.startM + 1e-4 && end >= chunk.endM - 1e-4;
-    return full ? List<RibbonPoint>.of(chunk.points) : slice(start, end);
+    final pts = full ? List<RibbonPoint>.of(chunk.points) : slice(start, end);
+    return lockStartToArrow(pts, pin, cutM: from);
   }
 
   /// Метры вдоль ленты около [aroundM] для точки [p] (локальный поиск).
@@ -399,27 +400,16 @@ class RouteRibbon {
     return hit.m.clamp(0.0, length);
   }
 
-  /// Cut meter like MapKit DrivingRoute.position: closest pin on geometry.
+  /// Cut meter: remaining ribbon starts at the arrow's projection on geometry.
   ///
-  /// Сначала closest по всей ленте (как PolylineIndex.closest), затем
-  /// локальный near. На прямой (МКАД) near вокруг отстающего progress
-  /// часто попадает в точку позади стрелки (боком < 220 м) — её нельзя
-  /// брать раньше closest, иначе зелёный хвост за стрелкой.
+  /// Только closest по всей ленте (как PolylineIndex.closest). Локальный
+  /// [projectNear] на прямой даёт точку позади стрелки — его здесь нет.
+  /// Назад от [progressM] не откатываемся (шпилька за машиной).
   double trimStartM(double progressM, {RibbonPoint? pin}) {
     var m = progressM.isFinite ? progressM.clamp(0.0, length) : 0.0;
     if (pin == null || !pin.lat.isFinite || !pin.lon.isFinite) return m;
-    // Navigator-style: closest on whole geometry first (PolylineIndex.closest).
     final any = projectAnywhere(pin, maxDistM: trimAnywhereMaxMeters);
-    final near = projectNear(
-      pin,
-      aroundM: m,
-      behindM: 12,
-      maxDistM: trimMaxDistMeters,
-      aheadM: trimAheadMeters,
-    );
-    var pinM = any;
-    if (near != null && (pinM == null || near > pinM)) pinM = near;
-    if (pinM != null && pinM > m) m = pinM;
+    if (any != null && any > m) return any;
     return m;
   }
 
@@ -467,14 +457,21 @@ class RouteRibbon {
   /// оставляем геометрию по дороге до пересчёта маршрута.
   static const double maxPinChordMeters = 40;
 
-  static List<RibbonPoint> _withPin(List<RibbonPoint> pts, RibbonPoint? pin) {
+  /// Первая вершина остатка = стрелка. Без расхождения «стрелка посреди трека».
+  /// Не тянем линию назад к pin позади cut (шпилька). Дальняя хорда запрещена.
+  List<RibbonPoint> lockStartToArrow(
+    List<RibbonPoint> pts,
+    RibbonPoint? pin, {
+    required double cutM,
+  }) {
     if (pin == null || pts.isEmpty) return pts;
     if (!pin.lat.isFinite || !pin.lon.isFinite) return pts;
+    final pinM = projectAnywhere(pin, maxDistM: trimAnywhereMaxMeters);
+    if (pinM != null && pinM < cutM - 1.0) return pts;
     final first = pts.first;
     final chord = haversineM(pin.lat, pin.lon, first.lat, first.lon);
-    // Вне допуска: не подменяем первую точку (хорда через поле / назад к А).
-    // Вершины «позади» pin уже должны быть отрезаны trimStartM.
     if (chord > maxPinChordMeters) return pts;
+    if (chord < 0.05) return pts;
     final out = List<RibbonPoint>.of(pts);
     out[0] = pin;
     if (out.length < 2 && pts.length >= 2) {
@@ -507,12 +504,12 @@ class RouteRibbon {
     return out;
   }
 
-  /// Остаток подложки от [progressM] одной линией (старт на дороге).
+  /// Остаток подложки от [progressM] одной линией. Старт = стрелка.
   List<RibbonPoint> remainingLine(double progressM, {RibbonPoint? pin}) {
     if (isEmpty) return const [];
     final m = trimStartM(progressM, pin: pin);
     if (m >= length - headMinMeters) return const [];
-    return slice(m, length);
+    return lockStartToArrow(slice(m, length), pin, cutM: m);
   }
 
   ({double m, int seg, double distM}) _locateForward(

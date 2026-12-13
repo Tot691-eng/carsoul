@@ -158,15 +158,39 @@ void main() {
         reason: 'GAP at progress=$progressM trim=$trim drawn=${d.drawn}',
       );
       if (pin != null) {
-        // Navigator-style: старт на геометрии у trim, не хорда в pin.
         final onRoad = ribbon.pointAt(trim);
-        final roadGap = RouteRibbon.haversineM(
+        final pinToRoad = RouteRibbon.haversineM(
+          pin.lat,
+          pin.lon,
+          onRoad.lat,
+          onRoad.lon,
+        );
+        final headToPin = RouteRibbon.haversineM(
+          pin.lat,
+          pin.lon,
+          d.headFirst!.latitude,
+          d.headFirst!.longitude,
+        );
+        final headToRoad = RouteRibbon.haversineM(
           onRoad.lat,
           onRoad.lon,
           d.headFirst!.latitude,
           d.headFirst!.longitude,
         );
-        expect(roadGap, lessThan(1.5), reason: 'head must start on-road at trim');
+        final pinM = ribbon.projectAnywhere(
+          pin,
+          maxDistM: RouteRibbon.trimAnywhereMaxMeters,
+        );
+        if (pinM != null &&
+            pinM >= trim - 1.0 &&
+            pinToRoad <= RouteRibbon.maxPinChordMeters) {
+          // Жёсткая связь: старт ленты = стрелка (не позади cut).
+          expect(headToPin, lessThan(1.5),
+              reason: 'head must start at the arrow');
+        } else {
+          expect(headToRoad, lessThan(1.5),
+              reason: 'pin behind/far: head stays on-road at trim');
+        }
         expect(trim, greaterThanOrEqualTo(progressM - 0.5));
       }
     }
@@ -229,10 +253,9 @@ void main() {
         expect(len, lessThanOrEqualTo(prev + 0.01));
         prev = len;
         expect(line, isNotEmpty);
-        // Первая точка — на дороге у trim (как route.position у MapKit).
-        final onRoad = ribbon.pointAt(trim);
-        expect(rem.first.points.first.lat, closeTo(onRoad.lat, 1e-6));
-        expect(rem.first.points.first.lon, closeTo(onRoad.lon, 1e-6));
+        // Первая точка — стрелка, если она на/у trim.
+        expect(rem.first.points.first.lat, closeTo(pin.lat, 1e-6));
+        expect(rem.first.points.first.lon, closeTo(pin.lon, 1e-6));
       }
     });
 

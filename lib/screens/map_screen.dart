@@ -4979,7 +4979,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _navCameraDetached = false;
       _mapCameraDetached = false;
       _manualCameraPose = false;
-      _navDialogExpanded = true;
+      // Сворачиваем карточку — карта и фокус на стрелке, как в навигаторе.
+      _navDialogExpanded = false;
       _navArrived = false;
       _navArrivalAnnounced = false;
       // Heading-up сразу: иначе north-up и стрелка «едет вниз».
@@ -5029,8 +5030,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       ActiveRouteSession.instance
           .updateProgress(_navMotion.trimProgressMeters);
     }
-    // Один hard heading-up snap — без второго forceSnap в focus (гонка).
+    // Heading-up на стрелку сразу после кадра (панель уже свёрнута).
     _reengageNavFollow(forceSnap: true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_navRouteConfirmed) return;
+      _hardSnapYandexNavCamera();
+    });
     final selected = _navTask?.selectedRoute;
     if (selected != null) {
       unawaited(_speakNav(

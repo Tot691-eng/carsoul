@@ -155,7 +155,11 @@ class YandexRibbonLayer {
     }
 
     final head = chunks[first];
-    final pts = ribbon.headPoints(head, m, pin: pin);
+    final pts = ribbon.lockStartToArrow(
+      ribbon.headPoints(head, m, pin: pin),
+      pin,
+      cutM: m,
+    );
     if (pts.length < 2) {
       // На стыке кусков head может быть пуст на кадр — дотянем от trim
       // до следующего куска, иначе «дырка» / мигание.

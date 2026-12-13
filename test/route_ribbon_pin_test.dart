@@ -23,11 +23,10 @@ void main() {
     final pin = (lat: onRoad.lat, lon: onRoad.lon + 0.00012);
     final rem = ribbon.remaining(m, pin: pin);
     expect(rem, isNotEmpty);
-    // Старт на дороге у проекции pin (не хорда через поле к смещённому GPS).
+    // Старт ленты = стрелка (жёсткая связь), пока хорда в допуске.
+    expect(rem.first.points.first.lat, closeTo(pin.lat, 1e-8));
+    expect(rem.first.points.first.lon, closeTo(pin.lon, 1e-8));
     final trim = ribbon.trimStartM(m, pin: pin);
-    final cut = ribbon.pointAt(trim);
-    expect(rem.first.points.first.lat, closeTo(cut.lat, 1e-6));
-    expect(rem.first.points.first.lon, closeTo(cut.lon, 1e-6));
     expect(trim, closeTo(m, 15));
   });
 
@@ -79,8 +78,8 @@ void main() {
     expect(rem, isNotEmpty);
     final trim = ribbon.trimStartM(behind, pin: pin);
     expect(trim, closeTo(ahead, 2));
-    final onRoad = ribbon.pointAt(trim);
-    expect(rem.first.points.first.lat, closeTo(onRoad.lat, 1e-6));
+    expect(rem.first.points.first.lat, closeTo(pin.lat, 1e-8));
+    expect(rem.first.points.first.lon, closeTo(pin.lon, 1e-8));
     final second = rem.first.points[1];
     final secondM = ribbon.projectNear(second, aroundM: ahead);
     expect(secondM, isNotNull);
