@@ -95,6 +95,8 @@ class PhoneFixSource extends ChangeNotifier {
   ///
   /// [forResume]: не отдаём древний [_own] при ошибке/плохой точности —
   /// вызывающий делает hard-snap только по актуальному GPS.
+  /// Сначала lastKnown (быстро), затем один getCurrentPosition с коротким
+  /// таймаутом — без bestForNavigation, чтобы UI не ждал 6+ секунд.
   Future<GeoFix?> pollOnce({bool forResume = false}) async {
     if (forResume) _filter.reset();
     try {
@@ -103,37 +105,33 @@ class PhoneFixSource extends ChangeNotifier {
           perm == LocationPermission.deniedForever) {
         return forResume ? null : _own;
       }
+      if (forResume) {
+        final last = await Geolocator.getLastKnownPosition()
+            .timeout(const Duration(milliseconds: 350), onTimeout: () => null);
+        final quick = _fixFromPosition(last, accLimit: 150);
+        if (quick != null) {
+          final smooth = _filter.filter(quick) ?? quick;
+          _own = smooth;
+          notifyListeners();
+          // Параллельно не ждём best — resume уже получил точку.
+          unawaited(_refreshCurrentInBackground());
+          return smooth;
+        }
+      }
       final pos = await Geolocator.getCurrentPosition(
-        locationSettings: _navigationActive
-            ? const LocationSettings(
-                accuracy: LocationAccuracy.bestForNavigation,
-                distanceFilter: 0,
-              )
-            : const LocationSettings(
-                accuracy: LocationAccuracy.high,
-                distanceFilter: 0,
-              ),
-      ).timeout(Duration(seconds: forResume ? 6 : 4));
+        locationSettings: LocationSettings(
+          // Resume: high быстрее bestForNavigation и достаточно для snap.
+          accuracy: (!forResume && _navigationActive)
+              ? LocationAccuracy.bestForNavigation
+              : LocationAccuracy.high,
+          distanceFilter: 0,
+        ),
+      ).timeout(Duration(seconds: forResume ? 3 : 4));
       final accLimit = forResume ? 120.0 : 80.0;
-      if (pos.accuracy > accLimit) {
+      final fix = _fixFromPosition(pos, accLimit: accLimit);
+      if (fix == null) {
         return forResume ? null : _own;
       }
-      final speed =
-          (pos.speed.isFinite && pos.speed >= 0) ? pos.speed : null;
-      final heading = pos.heading;
-      final course =
-          (heading.isFinite && heading >= 0 && (speed ?? 0) >= 1.2)
-              ? heading
-              : null;
-      final fix = GeoFix(
-        lat: pos.latitude,
-        lon: pos.longitude,
-        at: pos.timestamp.toUtc(),
-        source: PositionSourceKind.phone,
-        accuracyM: pos.accuracy,
-        speedMps: speed,
-        courseDeg: course,
-      );
       // После длинной паузы фильтр мог отвергнуть скачок — берём сырой фикс.
       final smooth = _filter.filter(fix) ?? fix;
       _own = smooth;
@@ -142,6 +140,42 @@ class PhoneFixSource extends ChangeNotifier {
     } catch (_) {
       return forResume ? null : _own;
     }
+  }
+
+  GeoFix? _fixFromPosition(Position? pos, {required double accLimit}) {
+    if (pos == null) return null;
+    if (!pos.accuracy.isFinite || pos.accuracy > accLimit) return null;
+    final speed = (pos.speed.isFinite && pos.speed >= 0) ? pos.speed : null;
+    final heading = pos.heading;
+    final course = (heading.isFinite && heading >= 0 && (speed ?? 0) >= 1.2)
+        ? heading
+        : null;
+    return GeoFix(
+      lat: pos.latitude,
+      lon: pos.longitude,
+      at: pos.timestamp.toUtc(),
+      source: PositionSourceKind.phone,
+      accuracyM: pos.accuracy,
+      speedMps: speed,
+      courseDeg: course,
+    );
+  }
+
+  /// Дожимаем точность после быстрого lastKnown — без блокировки resume.
+  Future<void> _refreshCurrentInBackground() async {
+    try {
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          distanceFilter: 0,
+        ),
+      ).timeout(const Duration(seconds: 4));
+      final fix = _fixFromPosition(pos, accLimit: 120);
+      if (fix == null) return;
+      final smooth = _filter.filter(fix) ?? fix;
+      _own = smooth;
+      notifyListeners();
+    } catch (_) {}
   }
 
   void _onRecorder() {

@@ -28,6 +28,7 @@ extension _MapScreenNavLayer on _MapScreenState {
       return cached;
     }
     // Быстрая лента; softBlends догоняет через _scheduleNavRibbonSoftBlends.
+    // Не зовём forPlan на каждом кадре paint, если кэш уже есть по fingerprint.
     final hard = RouteRibbon.forPlan(
       sel,
       softBlends: false,
@@ -44,9 +45,11 @@ extension _MapScreenNavLayer on _MapScreenState {
     final sameGeomKey = prevSig != null &&
         ribbon.signature.startsWith(nextSig) &&
         prevSig.startsWith(nextSig);
+    final needSoft = !keepSoft &&
+        (cached == null || !cached.signature.contains('|true|'));
     _navRibbonCache = ribbon;
     _navRibbonPlan = sel;
-    if (!keepSoft) _scheduleNavRibbonSoftBlends();
+    if (needSoft) _scheduleNavRibbonSoftBlends();
     // Геометрия сменилась мимо sync: motion обязан ехать по этой же линии.
     // Resume — trimProgressMeters (Pac-Man), иначе setRoute откатывает ленту к 0.
     if (geomChanged &&

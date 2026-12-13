@@ -412,6 +412,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   /// Свободный обзор после pan: слишком короткий интервал ощущается как
   /// «карта не двигается, только зум» — follow мгновенно возвращает центр.
   static const Duration _kNavFollowResumeAfter = Duration(seconds: 10);
+  /// Один resume за раз (lifecycle + вкладка карты не дублируют poll/snap).
+  Future<void>? _resumeNavInFlight;
+  /// Отмена устаревшего softBlends после смены маршрута.
+  int _navSoftBlendGen = 0;
   final TextEditingController _mapComposerController = TextEditingController();
   final FocusNode _mapComposerFocus = FocusNode();
   /// «Маршрут отсюда»: ждём точку/адрес назначения.
@@ -1221,16 +1225,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      // Сначала ведение — не ждём аватар/иконки (иначе карта «висит»).
+      if (mounted && _navRouteActive && _navRouteConfirmed) {
+        unawaited(_resumeNavAfterBackground());
+      }
       unawaited(() async {
-        if (TelemetryPollGate.mapTabActive) {
-          await _loadUserProfileForMap();
-          await _loadCarAvatarPath();
-          if (mounted) await _prepareMapkitIcons();
-        }
-        // После фона сразу к текущему GPS телефона и heading-up follow.
-        if (mounted && _navRouteActive && _navRouteConfirmed) {
-          await _resumeNavAfterBackground();
-        }
+        if (!TelemetryPollGate.mapTabActive) return;
+        await _loadUserProfileForMap();
+        await _loadCarAvatarPath();
+        if (mounted) await _prepareMapkitIcons();
       }());
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
@@ -1251,23 +1254,45 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   /// Свёрнули приложение и вернулись: сразу к актуальному GPS на маршруте,
   /// trim всего пройденного, продолжение ведения (как в Навигаторе).
+  ///
+  /// Не блокируем UI опросом GPS: мгновенный snap по кэшу + один poll в фоне.
   Future<void> _resumeNavAfterBackground() async {
+    if (!mounted || !_navRouteActive || !_navRouteConfirmed) return;
+    final inFlight = _resumeNavInFlight;
+    if (inFlight != null) {
+      await inFlight;
+      return;
+    }
+    final done = Completer<void>();
+    _resumeNavInFlight = done.future;
+    try {
+      await _resumeNavAfterBackgroundBody();
+    } finally {
+      done.complete();
+      if (identical(_resumeNavInFlight, done.future)) {
+        _resumeNavInFlight = null;
+      }
+    }
+  }
+
+  Future<void> _resumeNavAfterBackgroundBody() async {
     if (!mounted || !_navRouteActive || !_navRouteConfirmed) return;
     PhoneFixSource.instance.setWanted(true);
     PhoneFixSource.instance.setNavigationActive(true);
     if (!_navMotion.isRunning) _navMotion.start();
 
-    GeoFix? phone;
-    for (var attempt = 0; attempt < 3 && phone == null; attempt++) {
-      phone = await PhoneFixSource.instance.pollOnce(forResume: true);
-      if (!mounted) return;
-      if (phone == null && attempt < 2) {
-        await Future<void>.delayed(Duration(milliseconds: 250 * (attempt + 1)));
-      }
+    // Мгновенно: поток GPS в фоне уже мог обновить кэш.
+    final cached = PhoneFixSource.instance.fix;
+    if (cached != null) {
+      _navMotion.snapAfterGap(cached);
+      ActiveRouteSession.instance
+          .updateProgress(_navMotion.trimProgressMeters);
     }
-    if (!mounted) return;
-    // Свежий замер важнее кэша; кэш — только если GPS молчит.
-    phone ??= PhoneFixSource.instance.fix;
+    _reengageNavFollow(forceSnap: true);
+
+    // Один свежий замер в фоне — без 3×6 с блокировки UI/жестов.
+    final phone = await PhoneFixSource.instance.pollOnce(forResume: true);
+    if (!mounted || !_navRouteActive || !_navRouteConfirmed) return;
     if (phone != null) {
       _navMotion.snapAfterGap(phone);
       ActiveRouteSession.instance
@@ -1276,9 +1301,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         final prefs = await SharedPreferences.getInstance();
         await ActiveRouteSession.instance.persist(prefs);
       }());
+      _reengageNavFollow(forceSnap: true);
     }
-    // Heading-up сразу к новой позе.
-    _reengageNavFollow(forceSnap: true);
   }
 
   /// Снова включить heading-up follow (после жеста / фона / подтверждения).
@@ -3388,7 +3412,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _carLocationAutoRefreshTimer = null;
       _mapMileageCatchupTimer?.cancel();
       _mapMileageCatchupTimer = null;
-      if (_navRouteActive) {
+      // Подтверждённое ведение не останавливаем: поза/trim живут в фоне вкладки,
+      // иначе при возврате — холодный старт и долгий поиск места.
+      if (_navRouteActive && !_navRouteConfirmed) {
         _navMotion.stop();
       }
       unawaited(NowPlayingMediaService.instance.setPollIntervalMs(2000));
@@ -3399,7 +3425,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _startCarLocationAutoRefresh();
       unawaited(_syncMediaPollInterval());
       if (_navRouteActive) {
-        _navMotion.start();
+        if (!_navMotion.isRunning) _navMotion.start();
         // Вернулись на вкладку карты в движении — сразу к текущей точке.
         if (_navRouteConfirmed) {
           unawaited(_resumeNavAfterBackground());
@@ -3732,13 +3758,25 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   /// После быстрого кадра — softBlends (градиент пробок на стыках цветов).
   /// Casing в YandexRibbonLayer при той же geomKey не сбрасывается.
+  /// Считаем после yield и с меньшим числом ступеней на длинных маршрутах,
+  /// чтобы UI/жесты не залипали после reopen и перестроения.
   void _scheduleNavRibbonSoftBlends() {
     final geomKey = _navRibbonCache?.geomKey;
     final plan = _navRibbonPlan ?? _navTask?.selectedRoute;
+    final cached = _navRibbonCache;
     if (geomKey == null || geomKey.isEmpty || plan == null) return;
+    if (cached != null && cached.signature.contains('|true|')) return;
     final fp = RouteTrafficColors.fingerprint(plan);
-    Future<void>.delayed(const Duration(milliseconds: 280), () {
-      if (!mounted || !_navRouteActive) return;
+    final routeLen = cached?.length ?? 0;
+    final delayMs = routeLen > 40000 ? 520 : (routeLen > 15000 ? 360 : 220);
+    final blendSteps = routeLen > 50000 ? 4 : (routeLen > 20000 ? 6 : 8);
+    final gen = ++_navSoftBlendGen;
+    unawaited(() async {
+      await Future<void>.delayed(Duration(milliseconds: delayMs));
+      if (!mounted || gen != _navSoftBlendGen || !_navRouteActive) return;
+      // Отдаём кадр UI/жестам перед тяжёлым lerp пробок.
+      await Future<void>.delayed(Duration.zero);
+      if (!mounted || gen != _navSoftBlendGen || !_navRouteActive) return;
       final sel = _navTask?.selectedRoute;
       if (sel == null || sel.geometry.length < 2) return;
       if (RouteTrafficColors.fingerprint(sel) != fp) return;
@@ -3749,12 +3787,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         sel,
         softBlends: true,
         smoothIterations: 1,
+        blendSteps: blendSteps,
       );
-      if (!mounted || full.isEmpty || full.geomKey != geomKey) return;
+      if (!mounted ||
+          gen != _navSoftBlendGen ||
+          full.isEmpty ||
+          full.geomKey != geomKey) {
+        return;
+      }
       _navRibbonCache = full;
       _navRibbonPlan = sel;
       _pumpNav();
-    });
+    }());
   }
 
   void _refreshNavRemainingStats() {
@@ -4236,9 +4280,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       originLon: from.lon,
     );
     if (!mounted) return;
+    // Пока ждём ответ — старый маршрут на карте; не гоняем MapKit wipe.
     setState(() {
       _navTask = building;
-      _invalidateYandexMapObjectsCache();
+      if (keepRoutes.isEmpty) _invalidateYandexMapObjectsCache();
     });
     try {
       final response = await _routing().fetchRoute(
