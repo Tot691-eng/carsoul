@@ -10,6 +10,7 @@ import '../utils/service_component_matcher.dart';
 import 'app_context_service.dart';
 import 'car_engagement_policy.dart';
 import 'car_personality_voice.dart';
+import 'service_due_notices.dart';
 import 'service_interval_store.dart';
 import 'service_wear_calculator.dart';
 
@@ -23,6 +24,20 @@ class CarEngagementMessage {
   final String? actionLabel2;
   final String? actionType2;
   final String? actionUrl2;
+  final String? actionLabel3;
+  final String? actionType3;
+  final String? actionUrl3;
+
+  /// Метаданные ленты (см. `FeedTopic` / `FeedType`). Необязательны:
+  /// без них тема определяется по содержанию.
+  final String? topic;
+  final String? feedType;
+  final int? priority;
+  /// Сколько пост актуален в ленте.
+  final Duration? ttl;
+  final String? source;
+  final String? eventKey;
+  final String? deepLink;
 
   const CarEngagementMessage({
     required this.text,
@@ -33,7 +48,50 @@ class CarEngagementMessage {
     this.actionLabel2,
     this.actionType2,
     this.actionUrl2,
+    this.actionLabel3,
+    this.actionType3,
+    this.actionUrl3,
+    this.topic,
+    this.feedType,
+    this.priority,
+    this.ttl,
+    this.source,
+    this.eventKey,
+    this.deepLink,
   });
+
+  /// То же сообщение с рубрикой ленты (существующие сервисы не переписываем).
+  CarEngagementMessage tagged({
+    String? text,
+    String? topic,
+    String? feedType,
+    int? priority,
+    Duration? ttl,
+    String? source,
+    String? eventKey,
+    String? deepLink,
+  }) {
+    return CarEngagementMessage(
+      text: text ?? this.text,
+      emotion: emotion,
+      actionLabel: actionLabel,
+      actionType: actionType,
+      actionUrl: actionUrl,
+      actionLabel2: actionLabel2,
+      actionType2: actionType2,
+      actionUrl2: actionUrl2,
+      actionLabel3: actionLabel3,
+      actionType3: actionType3,
+      actionUrl3: actionUrl3,
+      topic: topic ?? this.topic,
+      feedType: feedType ?? this.feedType,
+      priority: priority ?? this.priority,
+      ttl: ttl ?? this.ttl,
+      source: source ?? this.source,
+      eventKey: eventKey ?? this.eventKey,
+      deepLink: deepLink ?? this.deepLink,
+    );
+  }
 }
 
 /// Уведомления по износу (80% / 90%+) и ненавязчивый smalltalk.
@@ -100,7 +158,7 @@ class CarLifeEngagementService {
   ) async {
     await prefs.remove(_kWear80(carId, componentId));
     await prefs.remove(_kWear90Step(carId, componentId));
-    await prefs.remove('car_${carId}_proactive_service_notice_${componentId}_date');
+    await ServiceDueNotices.clearNotifiedOverdue(prefs, carId, componentId);
   }
 
   static int? _currentWear90ThresholdPercent(double p) {

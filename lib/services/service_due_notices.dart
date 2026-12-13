@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/car.dart';
+import '../models/chat_message.dart';
 import '../utils/constants.dart';
 import '../utils/service_component_matcher.dart';
 import 'app_context_service.dart';
@@ -59,6 +60,114 @@ class ServiceDueNotices {
   ServiceDueNotices._();
 
   static String lineKey(int carId) => 'car_${carId}_service_alert_line';
+
+  /// Последний перепробег (км), о котором уже написали в чат по компоненту.
+  static String notifiedOverdueKmKey(int carId, String componentId) =>
+      'car_${carId}_proactive_service_notice_${componentId}_overdue_km';
+
+  /// Ключ события ленты/чата: одно «пора менять X» — один пост.
+  static String eventKeyFor(String componentId) =>
+      'service_overdue:$componentId';
+
+  /// Повтор с обновлённым км только если перепробег вырос на столько.
+  static const int escalateEveryOverdueKm = 2000;
+
+  /// Нужно ли слать новое предупреждение (не каждый день с новым числом).
+  static bool shouldNotifyOverdue(
+    SharedPreferences prefs, {
+    required int carId,
+    required String componentId,
+    required int overdueKm,
+  }) {
+    final key = notifiedOverdueKmKey(carId, componentId);
+    final last = prefs.getInt(key);
+    if (last == null) {
+      // Старый gate был «1 раз в день» (date) — уже писали в чат с разными км.
+      // Не спамим снова, пока перепробег не вырастет на escalateEveryOverdueKm
+      // от текущего (после mark при первом заходе после обновления).
+      final legacy = prefs.getString(
+        'car_${carId}_proactive_service_notice_${componentId}_date',
+      );
+      if (legacy != null && legacy.isNotEmpty) {
+        return false;
+      }
+      return true;
+    }
+    if (overdueKm <= 0) {
+      // Срок по дням без км — одно напоминание до замены.
+      return false;
+    }
+    return overdueKm >= last + escalateEveryOverdueKm;
+  }
+
+  static Future<void> markNotifiedOverdue(
+    SharedPreferences prefs, {
+    required int carId,
+    required String componentId,
+    required int overdueKm,
+  }) async {
+    await prefs.setInt(
+      notifiedOverdueKmKey(carId, componentId),
+      overdueKm < 0 ? 0 : overdueKm,
+    );
+    // Старый дневной ключ больше не используем как единственный gate.
+    await prefs.setString(
+      'car_${carId}_proactive_service_notice_${componentId}_date',
+      'pinned',
+    );
+  }
+
+  static Future<void> clearNotifiedOverdue(
+    SharedPreferences prefs,
+    int carId,
+    String componentId,
+  ) async {
+    await prefs.remove(notifiedOverdueKmKey(carId, componentId));
+    await prefs.remove(
+      'car_${carId}_proactive_service_notice_${componentId}_date',
+    );
+  }
+
+  /// Текст «пора менять / перепробег» в чате (для схлопывания дублей).
+  static bool looksLikeOverdueReminder(String text) {
+    final t = text.toLowerCase().replaceAll('ё', 'е');
+    if (t.contains('перепробег')) return true;
+    if (t.contains('уже просрочен')) return true;
+    if (RegExp(r'пора\s+менять').hasMatch(t)) return true;
+    if (t.contains('срок вышел') && t.contains('менять')) return true;
+    return false;
+  }
+
+  /// Компонент overdue-реплики: eventKey или эвристика по тексту.
+  static String? overdueComponentId(ChatMessage m) {
+    if (m.isUserMessage) return null;
+    final ek = (m.eventKey ?? '').trim();
+    if (ek.startsWith('service_overdue:')) {
+      final id = ek.substring('service_overdue:'.length).trim();
+      if (id.isNotEmpty) return id;
+    }
+    if (!looksLikeOverdueReminder(m.text)) return null;
+    final ids = ServiceComponentMatcher.matchComponentIds(m.text);
+    if (ids.isEmpty) return null;
+    // «масло» без АКПП → oil; matcher уже учитывает порядок.
+    return ids.first;
+  }
+
+  /// В истории оставляем только последнее предупреждение по каждому узлу.
+  static List<ChatMessage> collapseOverdueReminders(List<ChatMessage> messages) {
+    final seen = <String>{};
+    final kept = <ChatMessage>[];
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final m = messages[i];
+      final id = overdueComponentId(m);
+      if (id != null) {
+        if (seen.contains(id)) continue;
+        seen.add(id);
+      }
+      kept.add(m);
+    }
+    return kept.reversed.toList(growable: true);
+  }
 
   static bool _timeBased(String id) {
     return id == 'brake_fluid' ||

@@ -3005,7 +3005,9 @@ class _MainScreenState extends State<MainScreen>
       if (stored == null || stored.isEmpty || !mounted) return;
       if (_messages.isEmpty) {
         setState(() {
-          _messages.addAll(stored);
+          _messages.addAll(
+            ServiceDueNotices.collapseOverdueReminders(stored),
+          );
         });
         _scrollToBottom();
         return;
@@ -3023,7 +3025,15 @@ class _MainScreenState extends State<MainScreen>
       }
       if (missing.isEmpty || !mounted) return;
       missing.sort((a, b) => a.timestamp.compareTo(b.timestamp));
-      setState(() => _messages.addAll(missing));
+      final merged = ServiceDueNotices.collapseOverdueReminders([
+        ..._messages,
+        ...missing,
+      ]);
+      setState(() {
+        _messages
+          ..clear()
+          ..addAll(merged);
+      });
       _scrollToBottom();
     } catch (_) {}
   }
@@ -3066,11 +3076,15 @@ class _MainScreenState extends State<MainScreen>
       final list = await ChatPersistenceService.loadForCar(prefs, _car.id, userEmail: email);
       if (list == null || list.isEmpty) return false;
       if (!mounted) return false;
+      final cleaned = ServiceDueNotices.collapseOverdueReminders(list);
       setState(() {
         _messages
           ..clear()
-          ..addAll(list);
+          ..addAll(cleaned);
       });
+      if (cleaned.length != list.length) {
+        _schedulePersistChat();
+      }
       _scheduleScrollChatToEnd();
       return true;
     } catch (_) {
@@ -3185,32 +3199,66 @@ class _MainScreenState extends State<MainScreen>
     if (notices.isEmpty) return;
     if (!CarEngagementPolicy.allowServiceWarnings(prefs)) return;
     if (CarRoutineEngagementService.inNightQuietHours(prefs, _car.id)) return;
-    final today = DateTime.now();
-    final todayKey = '${today.year}-${today.month}-${today.day}';
-    // Не более 1 уведомления на компонент в день.
-    bool alreadySentTodayFor(String componentId) {
-      final k = 'car_${_car.id}_proactive_service_notice_${componentId}_date';
-      return prefs.getString(k) == todayKey;
-    }
-    Future<void> markSentTodayFor(String componentId) async {
-      final k = 'car_${_car.id}_proactive_service_notice_${componentId}_date';
-      await prefs.setString(k, todayKey);
-    }
 
     ServiceDueNotice? pick;
     for (final notice in notices) {
-      if (alreadySentTodayFor(notice.componentId)) continue;
       // Не дублируем масло/ТО, если уже ушла wear-реплика по тому же узлу.
-      final wear80 = prefs.getBool('car_${_car.id}_wear80_done_${notice.componentId}');
-      final wear90 = prefs.getInt('car_${_car.id}_wear90_last_${notice.componentId}');
+      final wear80 =
+          prefs.getBool('car_${_car.id}_wear80_done_${notice.componentId}');
+      final wear90 =
+          prefs.getInt('car_${_car.id}_wear90_last_${notice.componentId}');
       if (wear80 == true || (wear90 != null && wear90 > 0)) {
-        await markSentTodayFor(notice.componentId);
+        await ServiceDueNotices.markNotifiedOverdue(
+          prefs,
+          carId: _car.id,
+          componentId: notice.componentId,
+          overdueKm: notice.overdueKm,
+        );
+        continue;
+      }
+      if (!ServiceDueNotices.shouldNotifyOverdue(
+        prefs,
+        carId: _car.id,
+        componentId: notice.componentId,
+        overdueKm: notice.overdueKm,
+      )) {
+        // Миграция со старого daily-gate: закрепить текущий перепробег.
+        final hasKm = prefs.getInt(
+              ServiceDueNotices.notifiedOverdueKmKey(
+                _car.id,
+                notice.componentId,
+              ),
+            ) ==
+            null;
+        if (hasKm) {
+          await ServiceDueNotices.markNotifiedOverdue(
+            prefs,
+            carId: _car.id,
+            componentId: notice.componentId,
+            overdueKm: notice.overdueKm,
+          );
+        }
         continue;
       }
       pick = notice;
       break;
     }
     if (pick == null || !mounted) return;
+
+    final eventKey = ServiceDueNotices.eventKeyFor(pick.componentId);
+    // Одно событие — один пост: убираем старые «перепробег N км» по этому узлу.
+    if (_messages.any((m) => m.eventKey == eventKey) ||
+        _messages.any(
+          (m) => ServiceDueNotices.overdueComponentId(m) == pick!.componentId,
+        )) {
+      setState(() {
+        _messages.removeWhere(
+          (m) =>
+              m.eventKey == eventKey ||
+              ServiceDueNotices.overdueComponentId(m) == pick!.componentId,
+        );
+      });
+    }
 
     final extra = notices.length > 1 ? ' Ещё ${notices.length - 1}.' : '';
     final body = '${pick.spoken}$extra';
@@ -3221,7 +3269,18 @@ class _MainScreenState extends State<MainScreen>
         emotion: ChatMessageEmotion.warning,
         actionLabel: 'Открыть сервис',
         actionType: 'open_service',
+        topic: FeedTopic.needs,
+        feedType: FeedType.reminder,
+        source: 'service',
+        eventKey: eventKey,
+        deepLink: 'service',
       ),
+    );
+    await ServiceDueNotices.markNotifiedOverdue(
+      prefs,
+      carId: _car.id,
+      componentId: pick.componentId,
+      overdueKm: pick.overdueKm,
     );
     await CarEngagementPolicy.markCasualGap(prefs, _car.id);
     final carLabel = _car.nickname.trim().isNotEmpty
@@ -3238,7 +3297,6 @@ class _MainScreenState extends State<MainScreen>
       topic: 'service',
       chatBody: svcMirrorChat ? body : '',
     );
-    await markSentTodayFor(pick.componentId);
   }
 
   Future<void> _initTts() async {
@@ -6345,7 +6403,7 @@ class _MainScreenState extends State<MainScreen>
       CommandDelivery.isUrgentRemoteCommand(command);
 
   /// Пока экран открыт, ждём ответ прибора и обновляем тот же пузырь.
-  /// Для запуска: не дольше [CommandDelivery.onlineWait], затем предложение SMS.
+  /// Запуск ждёт [CommandDelivery.engineAckWait], затем SMS сам.
   Future<void> _watchCommandAck({
     required String messageId,
     required int commandId,
@@ -6357,9 +6415,12 @@ class _MainScreenState extends State<MainScreen>
     final api = Provider.of<AuthProvider>(context, listen: false).apiService;
     var announcedSent = false;
     final startedAt = DateTime.now();
+    final limit = _isEngineStartRemoteCommand(remoteCommand)
+        ? CommandDelivery.engineAckWait
+        : CommandDelivery.onlineWait;
     try {
       for (var i = 0; i < 120; i++) {
-        if (DateTime.now().difference(startedAt) >= CommandDelivery.onlineWait) {
+        if (DateTime.now().difference(startedAt) >= limit) {
           break;
         }
         // Первые ~1 мин — чаще (live TCP), дальше реже до лимита 5 мин.
@@ -6411,7 +6472,13 @@ class _MainScreenState extends State<MainScreen>
       final offerSms = phone.isNotEmpty &&
           cmd.isNotEmpty &&
           _isUrgentRemoteCommand(cmd);
-      if (offerSms) {
+      if (offerSms && _isEngineStartRemoteCommand(cmd)) {
+        await _sendUrgentCommandViaSms(
+          cmd,
+          commandId: commandId,
+          prompt: CommandDelivery.engineSmsAfterSilentTcp(),
+        );
+      } else if (offerSms) {
         final offer = CommandDelivery.smsOfferAfterWait(action: action);
         setState(() {
           _messages.add(ChatMessage.ai(
@@ -6478,15 +6545,15 @@ class _MainScreenState extends State<MainScreen>
       final res = await api.sendTelemetryCommand(_car.id, command);
       final sentViaGateway = res['sent_via_gateway'] == true;
       final queued = res['queued'] == true && !sentViaGateway;
+      // «sent» — байты ушли в сокет, это ещё не ответ блока.
+      // Иначе чат пишет «дошла», и запуск молча ждёт, если прошивка пакет не взяла.
       final reachedDevice = res['device_ack'] == true ||
           res['delivered'] == true ||
-          (res['delivered_live'] is num && (res['delivered_live'] as num) > 0) ||
-          (res['status']?.toString() == 'sent');
+          res['status']?.toString() == 'responded';
+      // «На связи» на главной — свежая точка, не факт, что сокет принял команду.
+      // Если байты не ушли, SMS сразу, не ждём следующий пинг трекера.
       final preferSms = res['prefer_sms'] == true ||
-          (_isUrgentRemoteCommand(command) &&
-              res['device_online'] == false &&
-              queued &&
-              !reachedDevice);
+          (_isUrgentRemoteCommand(command) && queued && !reachedDevice);
       unawaited(_noteEngineCommandSent(command));
       if (preferSms) {
         final sms = await _sendUrgentCommandViaSms(
@@ -7546,7 +7613,11 @@ class _MainScreenState extends State<MainScreen>
 
   /// Экстренный канал: блок в deep sleep без live TCP — SMS сразу, без ожидания 30 мин.
   Future<({bool ok, bool queued, bool reachedDevice, bool viaSms, int? commandId})?>
-      _sendUrgentCommandViaSms(String command, {int? commandId}) async {
+      _sendUrgentCommandViaSms(
+    String command, {
+    int? commandId,
+    String? prompt,
+  }) async {
     final phone = _car.phoneNumber.trim();
     if (phone.isEmpty) {
       if (mounted) {
@@ -7569,7 +7640,7 @@ class _MainScreenState extends State<MainScreen>
     if (mounted) {
       setState(() {
         _messages.add(ChatMessage.ai(
-          CommandDelivery.urgentSmsPrompt(action: action),
+          prompt ?? CommandDelivery.urgentSmsPrompt(action: action),
           emotion: ChatMessageEmotion.warning,
         ));
       });
