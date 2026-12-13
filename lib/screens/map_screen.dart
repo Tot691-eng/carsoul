@@ -3682,12 +3682,20 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
     RouteTrafficColors.resetProgress();
     // Быстрый первый кадр (без softBlends) — длинный маршрут иначе подвешивает UI.
-    // Полная лента с blend догоняет следующим microtask; points те же (geomKey).
-    final ribbon = RouteRibbon.forPlan(
+    // Полная лента с blend догоняет через _scheduleNavRibbonSoftBlends;
+    // geomKey/points те же → YandexRibbonLayer сохраняет casing (без белых вспышек).
+    final hard = RouteRibbon.forPlan(
       sel,
       softBlends: false,
       smoothIterations: 1,
     );
+    final prev = _navRibbonCache;
+    // Не затираем уже готовую soft-ленту той же геометрии (иначе стыки снова жёсткие).
+    final keepSoft = prev != null &&
+        !prev.isEmpty &&
+        prev.geomKey == hard.geomKey &&
+        prev.signature.contains('|true|');
+    final ribbon = keepSoft ? prev : hard;
     _navRibbonCache = ribbon;
     _navRibbonPlan = sel;
     final session = ActiveRouteSession.instance;
@@ -3719,14 +3727,34 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     unawaited(_ensureNavArrowIcon());
     _syncNavArrowMode();
     _pumpNav();
-    // softBlends mid-drive больше не подмешиваем: смена colorChunks
-    // снимает цветной слой на кадр → белые куски casing мигают.
+    if (!keepSoft) _scheduleNavRibbonSoftBlends();
   }
 
-  /// Раньше: softBlends через 320 мс после старта. Отключено —
-  /// MapKit успевает показать одну рубашку без цвета (белые вспышки).
+  /// После быстрого кадра — softBlends (градиент пробок на стыках цветов).
+  /// Casing в YandexRibbonLayer при той же geomKey не сбрасывается.
   void _scheduleNavRibbonSoftBlends() {
-    // no-op: лента ведения остаётся softBlends:false (жёсткие стыки пробок).
+    final geomKey = _navRibbonCache?.geomKey;
+    final plan = _navRibbonPlan ?? _navTask?.selectedRoute;
+    if (geomKey == null || geomKey.isEmpty || plan == null) return;
+    final fp = RouteTrafficColors.fingerprint(plan);
+    Future<void>.delayed(const Duration(milliseconds: 280), () {
+      if (!mounted || !_navRouteActive) return;
+      final sel = _navTask?.selectedRoute;
+      if (sel == null || sel.geometry.length < 2) return;
+      if (RouteTrafficColors.fingerprint(sel) != fp) return;
+      final current = _navRibbonCache;
+      if (current == null || current.geomKey != geomKey) return;
+      if (current.signature.contains('|true|')) return;
+      final full = RouteRibbon.forPlan(
+        sel,
+        softBlends: true,
+        smoothIterations: 1,
+      );
+      if (!mounted || full.isEmpty || full.geomKey != geomKey) return;
+      _navRibbonCache = full;
+      _navRibbonPlan = sel;
+      _pumpNav();
+    });
   }
 
   void _refreshNavRemainingStats() {
@@ -10853,10 +10881,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       );
     } else if (guide != null) {
       final guidePt = latlng.LatLng(guide.lat, guide.lon);
+      // На маршруте с позой — стрелка, не аватар «птички» (как на Яндексе).
+      final showNavArrow = _navRouteActive && _navMotion.hasPose;
       markers.add(
         Marker(
           key: ValueKey(
-            colocated
+            colocated && !showNavArrow
                 ? 'car_location_${widget.car.id}'
                 : 'nav_owner_guide_${widget.car.id}',
           ),
@@ -10869,9 +10899,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             onTap: colocated
                 ? () => _onCarMarkerTap(point: guidePt, carId: widget.car.id)
                 : null,
-            child: colocated
-                ? _buildFlutterMapCarMarkerChild(layout)
-                : Transform.rotate(
+            child: showNavArrow
+                ? Transform.rotate(
                     // Стрелка смотрит по курсу движения.
                     angle: _navMotion.bearingDeg * math.pi / 180.0,
                     child: Icon(
@@ -10879,7 +10908,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       color: Theme.of(context).colorScheme.primary,
                       size: 36,
                     ),
-                  ),
+                  )
+                : _buildFlutterMapCarMarkerChild(layout),
           ),
         ),
       );

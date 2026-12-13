@@ -599,7 +599,7 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     // Тот же smoothIterations:1, что у Yandex/motion — иначе pin-trim врёт.
     final ribbonPreview = RouteRibbon.forPlan(
       plan,
-      softBlends: false,
+      softBlends: true,
       smoothIterations: 1,
     );
     final m = ribbonPreview.isEmpty
@@ -618,7 +618,7 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
         _pendingRibbonPin = null;
         final ribbon = RouteRibbon.forPlan(
           plan,
-          softBlends: false,
+          softBlends: true,
           smoothIterations: 1,
         );
         if (!identical(ribbon, _ribbonDrawn)) {

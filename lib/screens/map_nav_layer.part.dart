@@ -27,13 +27,17 @@ extension _MapScreenNavLayer on _MapScreenState {
       _navRibbonPlan = sel;
       return cached;
     }
-    // На кадре ведения — только быстрая лента. softBlends поднимает
-    // _syncNavMotionFromTask отдельным microtask, иначе UI встаёт.
-    final ribbon = RouteRibbon.forPlan(
+    // Быстрая лента; softBlends догоняет через _scheduleNavRibbonSoftBlends.
+    final hard = RouteRibbon.forPlan(
       sel,
       softBlends: false,
       smoothIterations: 1,
     );
+    final keepSoft = cached != null &&
+        !cached.isEmpty &&
+        cached.geomKey == hard.geomKey &&
+        cached.signature.contains('|true|');
+    final ribbon = keepSoft ? cached : hard;
     final prevSig = cached?.signature;
     final geomChanged =
         cached == null || (ribbon.length - (cached.length)).abs() > 2.0;
@@ -42,6 +46,7 @@ extension _MapScreenNavLayer on _MapScreenState {
         prevSig.startsWith(nextSig);
     _navRibbonCache = ribbon;
     _navRibbonPlan = sel;
+    if (!keepSoft) _scheduleNavRibbonSoftBlends();
     // Геометрия сменилась мимо sync: motion обязан ехать по этой же линии.
     // Resume — trimProgressMeters (Pac-Man), иначе setRoute откатывает ленту к 0.
     if (geomChanged &&
@@ -81,8 +86,9 @@ extension _MapScreenNavLayer on _MapScreenState {
     }
   }
 
-  /// Стрелка вместо аватара при ведении на Яндексе (2D и 3D).
-  /// Выход из ведения плавно возвращает иконку машины.
+  /// Стрелка вместо аватара на маршруте (Яндекс, 2D и 3D).
+  /// Уже на превью с позой GPS — не ждём «Поехали», иначе остаётся птичка.
+  /// Выход с маршрута плавно возвращает иконку машины.
   void _syncNavArrowMode([MapProviderSettings? settings]) {
     if (!mounted) return;
     final s = settings ?? _mapSettingsNow;
@@ -90,7 +96,6 @@ extension _MapScreenNavLayer on _MapScreenState {
     _markerMorph.setArrow(
       onYandex &&
           _navRouteActive &&
-          _navRouteConfirmed &&
           _navMotion.hasPose &&
           _navArrowIcon != null &&
           !_yandexReplayMarkerShown,
