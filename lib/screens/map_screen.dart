@@ -409,7 +409,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool _mapCameraDetached = false;
   /// После жеста на маршруте — снова heading-up (как в Я.Навигаторе).
   Timer? _navFollowResumeTimer;
-  static const Duration _kNavFollowResumeAfter = Duration(milliseconds: 450);
+  /// Свободный обзор после pan: слишком короткий интервал ощущается как
+  /// «карта не двигается, только зум» — follow мгновенно возвращает центр.
+  static const Duration _kNavFollowResumeAfter = Duration(seconds: 10);
   final TextEditingController _mapComposerController = TextEditingController();
   final FocusNode _mapComposerFocus = FocusNode();
   /// «Маршрут отсюда»: ждём точку/адрес назначения.

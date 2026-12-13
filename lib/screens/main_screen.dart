@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -418,6 +419,9 @@ class _MainScreenState extends State<MainScreen>
   double _mapDragTo = 0;
   AnimationController? _mapSwipeSettle;
   final GlobalKey _edgeSwipeKey = GlobalKey();
+  /// Палец, начавший жест с кромки — трекаем глобально, без full-screen overlay
+  /// (иначе pan карты блокируется, а зум ещё проходит).
+  int? _edgeSwipePointer;
   /// После первого открытия чата в этой сессии показываем last message, не greeting.
   bool _hubUsedChatInSession = false;
   double? _hubSpeedKmh;
@@ -3882,6 +3886,7 @@ class _MainScreenState extends State<MainScreen>
 
   @override
   void dispose() {
+    _clearEdgeSwipePointerRoute();
     _mapSwipeSettle?.dispose();
     CarPushNotificationService.onNavigateTab = null;
     SosClient.onFriendSosReceived = null;
@@ -8207,8 +8212,63 @@ class _MainScreenState extends State<MainScreen>
     setState(() => _mapDragPx = _mapDragFrom + (_mapDragTo - _mapDragFrom) * t);
   }
 
+  void _clearEdgeSwipePointerRoute() {
+    final id = _edgeSwipePointer;
+    if (id == null) return;
+    GestureBinding.instance.pointerRouter.removeRoute(id, _onEdgeSwipePointer);
+    _edgeSwipePointer = null;
+  }
+
+  void _onEdgeSwipePointer(PointerEvent e) {
+    if (_edgeSwipePointer != null && e.pointer != _edgeSwipePointer) return;
+    if (e is PointerMoveEvent) {
+      _handleEdgeSwipeMove(e.delta.dx, e.delta.dy);
+      return;
+    }
+    if (e is PointerUpEvent || e is PointerCancelEvent) {
+      _clearEdgeSwipePointerRoute();
+      _releaseMapSwipe();
+    }
+  }
+
+  void _handleEdgeSwipeMove(double dx, double dy) {
+    if (!_edgeSwipeArmed && !_mapSwipeLive) return;
+    if (!mounted) return;
+    if (!_edgeSwipeArmed) return;
+    _edgeSwipeDx += dx;
+    _edgeSwipeDy += dy;
+    // Вертикальный / диагональный жест — отдаём карте (pan/zoom), не свайпу вкладки.
+    if (_edgeSwipeDy.abs() > 14 &&
+        _edgeSwipeDy.abs() >= _edgeSwipeDx.abs() * 0.85) {
+      _edgeSwipeArmed = false;
+      _clearEdgeSwipePointerRoute();
+      if (_mapSwipeLive) {
+        setState(() {
+          _mapSwipeLive = false;
+          _mapDragPx = 0;
+        });
+      }
+      return;
+    }
+    // Жёстче порог: случайный pan у края не уводит во вкладку.
+    if (!_mapSwipeLive && _edgeSwipeDx.abs() < 36) return;
+    if (!_mapSwipeLive && _edgeSwipeDx.abs() < _edgeSwipeDy.abs() * 1.6) {
+      return;
+    }
+    final width = MediaQuery.sizeOf(context).width;
+    final onHomeHub = _currentIndex == 0;
+    final next = onHomeHub
+        ? _edgeSwipeDx.clamp(-width, 0.0)
+        : _edgeSwipeDx.clamp(0.0, width);
+    setState(() {
+      _mapSwipeLive = true;
+      _mapDragPx = next;
+    });
+  }
+
   void _releaseMapSwipe() {
     if (!mounted) return;
+    _clearEdgeSwipePointerRoute();
     if (!_edgeSwipeArmed && !_mapSwipeLive) {
       _edgeSwipeDx = 0;
       _edgeSwipeDy = 0;
@@ -8224,7 +8284,14 @@ class _MainScreenState extends State<MainScreen>
     _edgeSwipeDx = 0;
     _edgeSwipeDy = 0;
     final ctrl = _mapSwipeSettle;
-    if (ctrl == null) return;
+    if (ctrl == null) {
+      // Не оставляем full-screen swipe-режим навсегда.
+      setState(() {
+        _mapDragPx = 0;
+        _mapSwipeLive = false;
+      });
+      return;
+    }
     final epoch = ++_mapSwipeEpoch;
     ctrl.removeListener(_onMapSwipeTick);
     ctrl.addListener(_onMapSwipeTick);
@@ -10472,15 +10539,12 @@ class _MainScreenState extends State<MainScreen>
               right: onHomeHub ? 0 : null,
               top: 0,
               bottom: 0,
-              // Пока жест живой — растягиваем трекер на ширину экрана.
-              width: _mapSwipeLive
-                  ? MediaQuery.sizeOf(context).width
-                  : 28,
+              // Узкая кромка всегда: палец трекаем через pointerRouter,
+              // без растягивания на весь экран (оно убивало pan карты).
+              width: 28,
               child: Listener(
-                behavior: _mapSwipeLive
-                    ? HitTestBehavior.translucent
-                    : HitTestBehavior.opaque,
-                onPointerDown: (_) {
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: (e) {
                   if (_chatOpen ||
                       (_currentIndex != 0 && _currentIndex != 1)) {
                     _edgeSwipeArmed = false;
@@ -10489,33 +10553,16 @@ class _MainScreenState extends State<MainScreen>
                   _mapSwipeEpoch++;
                   _mapSwipeSettle?.stop();
                   _mapSwipeSettle?.removeListener(_onMapSwipeTick);
+                  _clearEdgeSwipePointerRoute();
                   _edgeSwipeDx = 0;
                   _edgeSwipeDy = 0;
                   _edgeSwipeArmed = true;
+                  _edgeSwipePointer = e.pointer;
+                  GestureBinding.instance.pointerRouter.addRoute(
+                    e.pointer,
+                    _onEdgeSwipePointer,
+                  );
                 },
-                onPointerMove: (e) {
-                  if (!_edgeSwipeArmed) return;
-                  _edgeSwipeDx += e.delta.dx;
-                  _edgeSwipeDy += e.delta.dy;
-                  // Вертикальный жест — отдаём карте (zoom/pan), не свайпу экрана.
-                  if (_edgeSwipeDy.abs() > 16 &&
-                      _edgeSwipeDy.abs() > _edgeSwipeDx.abs()) {
-                    _edgeSwipeArmed = false;
-                    return;
-                  }
-                  // Не перехватываем мелкое дрожание у края.
-                  if (!_mapSwipeLive && _edgeSwipeDx.abs() < 22) return;
-                  final width = MediaQuery.sizeOf(context).width;
-                  final next = onHomeHub
-                      ? _edgeSwipeDx.clamp(-width, 0.0)
-                      : _edgeSwipeDx.clamp(0.0, width);
-                  setState(() {
-                    _mapSwipeLive = true;
-                    _mapDragPx = next;
-                  });
-                },
-                onPointerUp: (_) => _releaseMapSwipe(),
-                onPointerCancel: (_) => _releaseMapSwipe(),
               ),
             ),
         ],

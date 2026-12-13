@@ -420,6 +420,11 @@ extension _MapScreenNavLayer on _MapScreenState {
 
   void _onMapPointerDown(PointerDownEvent e) {
     _mapPointers++;
+    // На каждый жест заново откладываем возврат follow — иначе через
+    // долю секунды камера «прилипает» и pan кажется сломанным.
+    if (_navRouteActive && _navRouteConfirmed) {
+      _scheduleNavFollowResume();
+    }
     if (_mapPointers == 1) {
       _mapPointerStart = e.position;
     } else {
@@ -439,11 +444,16 @@ extension _MapScreenNavLayer on _MapScreenState {
   }
 
   void _onMapPointerEnd(PointerEvent e) {
-    if (_mapPointers > 0) _mapPointers--;
+    if (_mapPointers > 0) {
+      _mapPointers--;
+    } else {
+      _mapPointers = 0;
+    }
     if (_mapPointers > 0) return;
     _mapPointerStart = null;
     if (_navRouteActive && _navRouteConfirmed) {
       // После pan/zoom снова heading-up — иначе стрелка «едет вниз».
+      // Интервал длинный (_kNavFollowResumeAfter): иначе pan «умирает».
       _scheduleNavFollowResume();
     } else if (_yandexNavFollowActive) {
       _navCam.blendFromLast(seconds: 0.3);
