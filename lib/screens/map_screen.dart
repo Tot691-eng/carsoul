@@ -3412,9 +3412,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _carLocationAutoRefreshTimer = null;
       _mapMileageCatchupTimer?.cancel();
       _mapMileageCatchupTimer = null;
-      // Подтверждённое ведение не останавливаем: поза/trim живут в фоне вкладки,
-      // иначе при возврате — холодный старт и долгий поиск места.
-      if (_navRouteActive && !_navRouteConfirmed) {
+      if (_navRouteActive) {
         _navMotion.stop();
       }
       unawaited(NowPlayingMediaService.instance.setPollIntervalMs(2000));

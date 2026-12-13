@@ -40,9 +40,6 @@ class YandexRibbonLayer {
   final Map<int, FastPolyline> _casingMerged = {};
   final Map<int, FastPolyline> _colorMerged = {};
   double _lastTrimM = -1;
-  double _lastProgressIn = -1;
-  double? _lastPinLat;
-  double? _lastPinLon;
 
   void reset() {
     _ribbon = null;
@@ -55,9 +52,6 @@ class YandexRibbonLayer {
     _casingMerged.clear();
     _colorMerged.clear();
     _lastTrimM = -1;
-    _lastProgressIn = -1;
-    _lastPinLat = null;
-    _lastPinLon = null;
   }
 
   /// Добавляет в [out] остаток ленты от [progressM] (метры вдоль [ribbon]).
@@ -97,15 +91,7 @@ class YandexRibbonLayer {
             pinLon.isFinite)
         ? (lat: pinLat, lon: pinLon)
         : null;
-    // Тот же progress+pin — не гоняем projectAnywhere снова на кадр.
-    final sameInput = _lastTrimM >= 0 &&
-        (progressM - _lastProgressIn).abs() < 0.05 &&
-        ((_lastPinLat == null && pin == null) ||
-            (_lastPinLat != null &&
-                pin != null &&
-                (_lastPinLat! - pin.lat).abs() < 1e-8 &&
-                (_lastPinLon! - pin.lon).abs() < 1e-8));
-    var m = sameInput ? _lastTrimM : ribbon.trimStartM(progressM, pin: pin);
+    var m = ribbon.trimStartM(progressM, pin: pin);
     // Монотонный trim: мелкий откат GPS не возвращает хвост на кадр.
     if (_lastTrimM >= 0 && m < _lastTrimM) {
       if (_lastTrimM - m < rewindClearMeters) {
@@ -119,9 +105,6 @@ class YandexRibbonLayer {
       _clearBodies();
     }
     _lastTrimM = m;
-    _lastProgressIn = progressM;
-    _lastPinLat = pin?.lat;
-    _lastPinLon = pin?.lon;
     _append(out, ribbon, m, casing: true, pin: pin);
     _append(out, ribbon, m, casing: false, pin: pin);
   }

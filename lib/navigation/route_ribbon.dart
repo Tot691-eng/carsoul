@@ -401,12 +401,15 @@ class RouteRibbon {
 
   /// Cut meter like MapKit DrivingRoute.position: closest pin on geometry.
   ///
-  /// Сначала локальный поиск вперёд от progress (дешёвый), полный обход
-  /// геометрии — только при промахе (off-route / progress застыл далеко).
-  /// Pac-Man: trim только вперёд, хвост за стрелкой не возвращается.
+  /// Сначала closest по всей ленте (как PolylineIndex.closest), затем
+  /// локальный near. На прямой (МКАД) near вокруг отстающего progress
+  /// часто попадает в точку позади стрелки (боком < 220 м) — её нельзя
+  /// брать раньше closest, иначе зелёный хвост за стрелкой.
   double trimStartM(double progressM, {RibbonPoint? pin}) {
     var m = progressM.isFinite ? progressM.clamp(0.0, length) : 0.0;
     if (pin == null || !pin.lat.isFinite || !pin.lon.isFinite) return m;
+    // Navigator-style: closest on whole geometry first (PolylineIndex.closest).
+    final any = projectAnywhere(pin, maxDistM: trimAnywhereMaxMeters);
     final near = projectNear(
       pin,
       aroundM: m,
@@ -414,39 +417,15 @@ class RouteRibbon {
       maxDistM: trimMaxDistMeters,
       aheadM: trimAheadMeters,
     );
-    if (near != null && near > m) return near;
-    // projectNear промахнулся (боком / progress=0 далеко от pin) —
-    // как PolylineIndex.closest; сначала окно от progress, потом вся лента.
-    final any = projectAnywhere(
-      pin,
-      maxDistM: trimAnywhereMaxMeters,
-      aroundM: m,
-    );
-    if (any != null && any > m) return any;
+    var pinM = any;
+    if (near != null && (pinM == null || near > pinM)) pinM = near;
+    if (pinM != null && pinM > m) m = pinM;
     return m;
   }
 
   /// Closest point on the whole ribbon (MapKit PolylineIndex.closest).
-  ///
-  /// [aroundM]: сначала узкое окно (быстрее на длинных маршрутах), затем
-  /// полный обход только если в окне нет попадания.
-  double? projectAnywhere(
-    RibbonPoint p, {
-    double maxDistM = 250,
-    double? aroundM,
-  }) {
+  double? projectAnywhere(RibbonPoint p, {double maxDistM = 250}) {
     if (isEmpty) return null;
-    if (aroundM != null && aroundM.isFinite) {
-      final center = aroundM.clamp(0.0, length);
-      final window = projectNear(
-        p,
-        aroundM: center,
-        behindM: 80,
-        maxDistM: maxDistM,
-        aheadM: math.min(trimAheadMeters, math.max(400.0, length * 0.15)),
-      );
-      if (window != null) return window;
-    }
     var bestD = double.infinity;
     var bestM = 0.0;
     for (var i = 0; i < points.length - 1; i++) {

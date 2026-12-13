@@ -174,6 +174,39 @@ void main() {
     expect(identical(a.points, b.points), isFalse);
   });
 
+  test('straight road: lagging progress trims to closest pin, not near-progress', () {
+    // Как на МКАД: стрелка на дороге, progress на 80–120 м позади.
+    // projectNear вокруг progress может вернуть точку позади pin
+    // (вся прямая в пределах 220 м) — closest обязан выиграть.
+    final ribbon = RouteRibbon.build(
+      _longPlan(),
+      softBlends: false,
+      smoothIterations: 1,
+    );
+    final m = ribbon.length * 0.18; // ещё северная прямая
+    final pin = ribbon.pointAt(m);
+    final trim = ribbon.trimStartM(m - 90, pin: pin);
+    expect(trim, closeTo(m, 4),
+        reason: 'ribbon must start at the arrow, not 90 m behind');
+
+    final layer = YandexRibbonLayer();
+    final out = <ym.MapObject>[];
+    layer.appendTo(
+      out,
+      ribbon,
+      m - 90,
+      colorWidth: 6.5,
+      casingWidth: 9,
+      pinLat: pin.lat,
+      pinLon: pin.lon,
+    );
+    final d = _colorDrawn(out);
+    expect(d.headFirst, isNotNull);
+    expect(d.headFirst!.latitude, closeTo(pin.lat, 1e-5));
+    expect(d.headFirst!.longitude, closeTo(pin.lon, 1e-5));
+    expect(d.drawn, closeTo(ribbon.length - m, 4));
+  });
+
   test('trimStartM advances past lagging progress even with lateral GPS offset', () {
     final ribbon = RouteRibbon.build(
       _longPlan(),
