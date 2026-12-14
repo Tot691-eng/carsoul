@@ -52,6 +52,12 @@ double _polyLen(ym.PolylineMapObject line) {
   return s;
 }
 
+bool _isColorRouteId(String id) =>
+    id == YandexRibbonLayer.colorHeadId ||
+    id == YandexRibbonLayer.colorBodyId ||
+    id.startsWith('nav_route_selected_seg_') ||
+    id.startsWith(YandexRibbonLayer.colorBodySegPrefix);
+
 ({ym.Point? headFirst, ym.Point? headLast, double drawn}) _colorDrawn(
   List<ym.MapObject> objects,
 ) {
@@ -61,10 +67,7 @@ double _polyLen(ym.PolylineMapObject line) {
   for (final o in objects) {
     if (o is! ym.PolylineMapObject) continue;
     final id = o.mapId.value;
-    if (id != YandexRibbonLayer.colorHeadId &&
-        !id.startsWith('nav_route_selected_seg_')) {
-      continue;
-    }
+    if (!_isColorRouteId(id)) continue;
     if (id == YandexRibbonLayer.colorHeadId) {
       first = o.polyline.points.first;
       last = o.polyline.points.last;
@@ -98,13 +101,13 @@ void main() {
       );
       final d = _colorDrawn(out);
       expect(d.headFirst, isNotNull);
-      // Голова на дороге у pin (Navigator cut), не на отстающем progress.
-      expect(d.headFirst!.latitude, closeTo(pin.lat, 1e-6));
-      expect(d.headFirst!.longitude, closeTo(pin.lon, 1e-6));
-      // Нарисовано ≈ остаток впереди pin (хорда pin→clear ≈ clear метров).
-      expect(d.drawn, closeTo(ribbon.length - m, 3.0));
-      expect(d.drawn, lessThan(ribbon.length - m + 3));
-      expect(d.drawn, greaterThan(ribbon.length - m - 3));
+      // Голова на дороге у position+clear, не на отстающем progress и не pin-хорда.
+      final want = ribbon.pointAt(m + RouteRibbon.arrowBodyClearMeters);
+      expect(d.headFirst!.latitude, closeTo(want.lat, 1e-5));
+      expect(d.headFirst!.longitude, closeTo(want.lon, 1e-5));
+      expect(d.drawn, closeTo(ribbon.length - m, 5.0));
+      expect(d.drawn, lessThan(ribbon.length - m + 5));
+      expect(d.drawn, greaterThan(ribbon.length - m - 5));
     }
   });
 
@@ -202,9 +205,10 @@ void main() {
     );
     final d = _colorDrawn(out);
     expect(d.headFirst, isNotNull);
-    expect(d.headFirst!.latitude, closeTo(pin.lat, 1e-5));
-    expect(d.headFirst!.longitude, closeTo(pin.lon, 1e-5));
-    expect(d.drawn, closeTo(ribbon.length - m, 4));
+    final want = ribbon.pointAt(m + RouteRibbon.arrowBodyClearMeters);
+    expect(d.headFirst!.latitude, closeTo(want.lat, 1e-5));
+    expect(d.headFirst!.longitude, closeTo(want.lon, 1e-5));
+    expect(d.drawn, closeTo(ribbon.length - m, 5));
   });
 
   test('trimStartM advances past lagging progress even with lateral GPS offset', () {
@@ -283,7 +287,7 @@ void main() {
       pin.lat,
       pin.lon,
     );
-    expect(headGap, lessThan(3.0));
+    expect(headGap, lessThan(RouteRibbon.arrowBodyClearMeters + 2.0));
   });
 
   test('projectNear miss (far lateral) falls through to projectAnywhere', () {

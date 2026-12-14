@@ -402,23 +402,60 @@ class RouteRibbon {
 
   /// Cut meter: remaining ribbon starts at the arrow's projection on geometry.
   ///
-  /// Только closest по всей ленте (как PolylineIndex.closest). Локальный
-  /// [projectNear] на прямой даёт точку позади стрелки — его здесь нет.
-  /// Назад от [progressM] не откатываемся (шпилька за машиной).
-  double trimStartM(double progressM, {RibbonPoint? pin}) {
+  /// Как MapKit PolylineIndex.closest / DrivingRoute.position: только вперёд
+  /// от [progressM]. [hintM] ускоряет поиск окном вокруг последнего cut.
+  double trimStartM(double progressM, {RibbonPoint? pin, double? hintM}) {
     var m = progressM.isFinite ? progressM.clamp(0.0, length) : 0.0;
     if (pin == null || !pin.lat.isFinite || !pin.lon.isFinite) return m;
-    final any = projectAnywhere(pin, maxDistM: trimAnywhereMaxMeters);
+    final any = projectAnywhere(
+      pin,
+      maxDistM: trimAnywhereMaxMeters,
+      hintM: hintM ?? m,
+    );
     if (any != null && any > m) return any;
     return m;
   }
 
-  /// Closest point on the whole ribbon (MapKit PolylineIndex.closest).
-  double? projectAnywhere(RibbonPoint p, {double maxDistM = 250}) {
+  /// Closest point on the ribbon (MapKit PolylineIndex.closest).
+  /// С [hintM] сначала узкое окно — полный проход только при промахе.
+  ///
+  /// Важно: в окне порог бокового отклонения жёсткий (~80 м). Иначе при
+  /// прыжке pin далеко вперёд «ближайшая» точка на краю окна (сотни метров
+  /// вдоль ленты) считается успехом и полный closest не вызывается — cut
+  /// застывает позади стрелки (хвост на скрине).
+  double? projectAnywhere(
+    RibbonPoint p, {
+    double maxDistM = 250,
+    double? hintM,
+    double windowM = 450,
+  }) {
     if (isEmpty) return null;
+    if (hintM != null && hintM.isFinite) {
+      final from = (hintM - windowM).clamp(0.0, length);
+      final to = (hintM + windowM).clamp(0.0, length);
+      final local = _projectRange(
+        p,
+        fromM: from,
+        toM: to,
+        maxDistM: math.min(maxDistM, 80),
+      );
+      if (local != null) return local;
+    }
+    return _projectRange(p, fromM: 0, toM: length, maxDistM: maxDistM);
+  }
+
+  double? _projectRange(
+    RibbonPoint p, {
+    required double fromM,
+    required double toM,
+    required double maxDistM,
+  }) {
+    if (points.length < 2 || toM <= fromM) return null;
+    final i0 = segmentAt(fromM);
+    final i1 = segmentAt(toM);
     var bestD = double.infinity;
-    var bestM = 0.0;
-    for (var i = 0; i < points.length - 1; i++) {
+    var bestM = fromM;
+    for (var i = i0; i <= i1 && i < points.length - 1; i++) {
       final a = points[i];
       final b = points[i + 1];
       final cosLat = math.cos(a.lat * math.pi / 180.0).clamp(0.2, 1.0);
@@ -434,9 +471,11 @@ class RouteRibbon {
       final qy = t * by;
       final dist = math.sqrt((px - qx) * (px - qx) + (py - qy) * (py - qy)) *
           111320.0;
+      final m = cum[i] + t * (cum[i + 1] - cum[i]);
+      if (m < fromM - 0.5 || m > toM + 0.5) continue;
       if (dist < bestD) {
         bestD = dist;
-        bestM = cum[i] + t * (cum[i + 1] - cum[i]);
+        bestM = m;
       }
     }
     if (!bestD.isFinite || bestD > maxDistM) return null;
@@ -457,85 +496,64 @@ class RouteRibbon {
   /// оставляем геометрию по дороге до пересчёта маршрута.
   static const double maxPinChordMeters = 40;
 
-  /// Сколько метров дороги спрятать под корпусом стрелки после pin.
-  /// Иначе round-cap MapKit и тело стрелки оставляют видимый «хвост» сзади.
-  static const double arrowBodyClearMeters = 4.0;
+  /// Чуть вперёд от position: round-cap MapKit прячется под носом стрелки.
+  /// Без длинного clear — иначе «дыра» перед стрелкой; хвост лечится head-слоем.
+  static const double arrowBodyClearMeters = 1.25;
 
-  /// Остаток строго от стрелки: первая вершина = [pin], дальше только
-  /// геометрия ВПЕРЁД от проекции pin (+ [arrowBodyClearMeters]).
-  ///
-  /// Раньше делали `pts[0] = pin`, оставляя `pts[1]` от отстающего cut —
-  /// получался отрезок pin→назад и красный хвост за стрелкой на скрине.
-  ///
-  /// [toM] — конец куска (для цветных сегментов); по умолчанию до финиша.
+  /// Как DrivingRoute.position: остаток строго по дороге от cut.
+  /// Первая вершина = pointAt(attach), без хорды pin→дорога (она давала
+  /// хвост/зигзаг при отстающем progress).
   List<RibbonPoint> lockStartToArrow(
     List<RibbonPoint> pts,
     RibbonPoint? pin, {
     required double cutM,
     double? toM,
+    double? hintM,
   }) {
-    if (pin == null || !pin.lat.isFinite || !pin.lon.isFinite) {
-      return pts;
+    final endM = (toM ?? length).clamp(0.0, length);
+    var attachM = cutM.clamp(0.0, length);
+    if (pin != null && pin.lat.isFinite && pin.lon.isFinite) {
+      final pinM = projectAnywhere(
+        pin,
+        maxDistM: trimAnywhereMaxMeters,
+        hintM: hintM ?? cutM,
+      );
+      if (pinM != null) {
+        // Шпилька: pin позади cut — не откатываемся.
+        if (pinM < cutM - 1.0) {
+          if (attachM >= endM - headMinMeters) return const [];
+          return slice(attachM, endM);
+        }
+        attachM = math.max(attachM, pinM);
+      }
     }
-    final pinM = projectAnywhere(pin, maxDistM: trimAnywhereMaxMeters);
-    if (pinM == null) return pts;
-    // Стрелка позади cut (шпилька) — не тянем ленту назад к pin.
-    if (pinM < cutM - 1.0) return pts;
-
-    final attachM = math.max(cutM, pinM);
     final geomM =
         (attachM + arrowBodyClearMeters).clamp(0.0, length);
-    final endM = (toM ?? length).clamp(0.0, length);
     if (geomM >= endM - headMinMeters) return const [];
-
-    final ahead = slice(geomM, endM);
-    if (ahead.isEmpty) return const [];
-
-    final chord = haversineM(
-      pin.lat,
-      pin.lon,
-      ahead.first.lat,
-      ahead.first.lon,
-    );
-    if (chord > maxPinChordMeters) {
-      // Длинная хорда с поля — только дорога от проекции, без pin.
-      return slice(attachM, endM);
-    }
-    if (chord < 0.05) return ahead;
-    return [pin, ...ahead];
+    return slice(geomM, endM);
   }
 
-  /// Остаток ленты от [progressM]: первая точка = поза стрелки.
-  /// Соседние куски одного цвета склеены (для движков без чанков).
-  List<({List<RibbonPoint> points, Color color})> remaining(
-    double progressM, {
-    RibbonPoint? pin,
-  }) {
-    if (isEmpty) return const [];
-    final m = trimStartM(progressM, pin: pin);
+  /// Цветные куски на интервале [[fromM], [toM]] — только дорога, без pin.
+  List<({List<RibbonPoint> points, Color color})> colorRange(
+    double fromM,
+    double toM,
+  ) {
+    if (isEmpty || colorChunks.isEmpty) return const [];
+    final a0 = fromM.clamp(0.0, length);
+    final b0 = toM.clamp(a0, length);
+    if (b0 <= a0 + headMinMeters) return const [];
     final out = <({List<RibbonPoint> points, Color color})>[];
-    final first = firstChunkAt(colorChunks, m);
-    var attached = false;
+    final first = firstChunkAt(colorChunks, a0);
     for (var i = first; i < colorChunks.length; i++) {
       final c = colorChunks[i];
-      List<RibbonPoint> pts;
-      if (!attached) {
-        // Первый непустой кусок: только вперёд от pin, без pts[0]=pin хака.
-        pts = lockStartToArrow(
-          slice(math.max(m, c.startM), c.endM),
-          pin,
-          cutM: m,
-          toM: c.endM,
-        );
-        if (pts.length < 2) continue;
-        attached = true;
-      } else {
-        pts = c.points;
-        if (pts.length < 2) continue;
-      }
+      if (c.startM >= b0 - headMinMeters) break;
+      final a = math.max(a0, c.startM);
+      final b = math.min(b0, c.endM);
+      if (b <= a + headMinMeters) continue;
+      final pts = slice(a, b);
+      if (pts.length < 2) continue;
       if (out.isNotEmpty && out.last.color == c.color) {
-        final merged = out.last.points;
-        merged.addAll(pts.skip(1));
+        out.last.points.addAll(pts.skip(1));
       } else {
         out.add((points: List.of(pts), color: c.color));
       }
@@ -543,12 +561,23 @@ class RouteRibbon {
     return out;
   }
 
-  /// Остаток подложки от [progressM] одной линией. Старт = стрелка.
+  /// Остаток ленты от [progressM] (Navigator: [position .. end]).
+  List<({List<RibbonPoint> points, Color color})> remaining(
+    double progressM, {
+    RibbonPoint? pin,
+  }) {
+    if (isEmpty) return const [];
+    final m = trimStartM(progressM, pin: pin);
+    final geomM = (m + arrowBodyClearMeters).clamp(0.0, length);
+    return colorRange(geomM, length);
+  }
+
+  /// Остаток подложки от [progressM] одной линией.
   List<RibbonPoint> remainingLine(double progressM, {RibbonPoint? pin}) {
     if (isEmpty) return const [];
     final m = trimStartM(progressM, pin: pin);
     if (m >= length - headMinMeters) return const [];
-    return lockStartToArrow(slice(m, length), pin, cutM: m);
+    return lockStartToArrow(const [], pin, cutM: m);
   }
 
   ({double m, int seg, double distM}) _locateForward(
