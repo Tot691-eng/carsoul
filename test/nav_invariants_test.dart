@@ -71,19 +71,16 @@ double _polyLen(ym.PolylineMapObject line) {
   return s;
 }
 
-bool _isColorRouteId(String id) =>
-    id == YandexRibbonLayer.colorHeadId ||
-    id == YandexRibbonLayer.colorBodyId ||
-    id.startsWith('nav_route_selected_seg_') ||
-    id.startsWith(YandexRibbonLayer.colorBodySegPrefix);
-
 ({ym.Point? headFirst, double drawn}) _colorDrawn(List<ym.MapObject> objects) {
   ym.Point? first;
   var s = 0.0;
   for (final o in objects) {
     if (o is! ym.PolylineMapObject) continue;
     final id = o.mapId.value;
-    if (!_isColorRouteId(id)) continue;
+    if (id != YandexRibbonLayer.colorHeadId &&
+        !id.startsWith('nav_route_selected_seg_')) {
+      continue;
+    }
     if (id == YandexRibbonLayer.colorHeadId) {
       first = o.polyline.points.first;
     }
@@ -154,14 +151,26 @@ void main() {
         lessThan(want + RouteRibbon.maxPinChordMeters + 2.0),
         reason: 'TAIL at progress=$progressM trim=$trim drawn=${d.drawn}',
       );
-      // Без пробела впереди: почти весь остаток на месте (clear под стрелкой).
+      // Без пробела впереди: почти весь остаток на месте.
       expect(
         d.drawn,
-        greaterThan(want - RouteRibbon.arrowBodyClearMeters - 2.0),
+        greaterThan(want - 4.0),
         reason: 'GAP at progress=$progressM trim=$trim drawn=${d.drawn}',
       );
       if (pin != null) {
         final onRoad = ribbon.pointAt(trim);
+        final pinToRoad = RouteRibbon.haversineM(
+          pin.lat,
+          pin.lon,
+          onRoad.lat,
+          onRoad.lon,
+        );
+        final headToPin = RouteRibbon.haversineM(
+          pin.lat,
+          pin.lon,
+          d.headFirst!.latitude,
+          d.headFirst!.longitude,
+        );
         final headToRoad = RouteRibbon.haversineM(
           onRoad.lat,
           onRoad.lon,
@@ -172,23 +181,14 @@ void main() {
           pin,
           maxDistM: RouteRibbon.trimAnywhereMaxMeters,
         );
-        if (pinM != null && pinM >= trim - 1.0) {
-          // Navigator: старт на дороге у position+clear — не позади вдоль ленты.
-          expect(
-            headToRoad,
-            lessThan(RouteRibbon.arrowBodyClearMeters + 2.5),
-            reason: 'head must sit on-road at/just ahead of trim',
-          );
-          // При боковом GPS headToPin ≈ lateral; важен метр вдоль ленты.
-          final headM = ribbon.projectAnywhere(
-            (lat: d.headFirst!.latitude, lon: d.headFirst!.longitude),
-            maxDistM: RouteRibbon.trimAnywhereMaxMeters,
-          );
-          expect(headM, isNotNull);
-          expect(headM!, greaterThanOrEqualTo(trim - 0.5),
-              reason: 'head must not sit behind trim along the route');
+        if (pinM != null &&
+            pinM >= trim - 1.0 &&
+            pinToRoad <= RouteRibbon.maxPinChordMeters) {
+          // Жёсткая связь: старт ленты = стрелка (не позади cut).
+          expect(headToPin, lessThan(1.5),
+              reason: 'head must start at the arrow');
         } else {
-          expect(headToRoad, lessThan(2.5),
+          expect(headToRoad, lessThan(1.5),
               reason: 'pin behind/far: head stays on-road at trim');
         }
         expect(trim, greaterThanOrEqualTo(progressM - 0.5));
@@ -253,10 +253,9 @@ void main() {
         expect(len, lessThanOrEqualTo(prev + 0.01));
         prev = len;
         expect(line, isNotEmpty);
-        // Первая точка — дорога у position+clear (Navigator cut).
-        final want = ribbon.pointAt(trim + RouteRibbon.arrowBodyClearMeters);
-        expect(rem.first.points.first.lat, closeTo(want.lat, 1e-5));
-        expect(rem.first.points.first.lon, closeTo(want.lon, 1e-5));
+        // Первая точка — стрелка, если она на/у trim.
+        expect(rem.first.points.first.lat, closeTo(pin.lat, 1e-6));
+        expect(rem.first.points.first.lon, closeTo(pin.lon, 1e-6));
       }
     });
 

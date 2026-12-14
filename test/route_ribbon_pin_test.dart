@@ -23,12 +23,11 @@ void main() {
     final pin = (lat: onRoad.lat, lon: onRoad.lon + 0.00012);
     final rem = ribbon.remaining(m, pin: pin);
     expect(rem, isNotEmpty);
+    // Старт ленты = стрелка (жёсткая связь), пока хорда в допуске.
+    expect(rem.first.points.first.lat, closeTo(pin.lat, 1e-8));
+    expect(rem.first.points.first.lon, closeTo(pin.lon, 1e-8));
     final trim = ribbon.trimStartM(m, pin: pin);
     expect(trim, closeTo(m, 15));
-    // Старт на дороге у position+clear (без хорды pin→дорога).
-    final want = ribbon.pointAt(trim + RouteRibbon.arrowBodyClearMeters);
-    expect(rem.first.points.first.lat, closeTo(want.lat, 1e-5));
-    expect(rem.first.points.first.lon, closeTo(want.lon, 1e-5));
   });
 
   test('far pin does not draw straight chord across map', () {
@@ -79,16 +78,12 @@ void main() {
     expect(rem, isNotEmpty);
     final trim = ribbon.trimStartM(behind, pin: pin);
     expect(trim, closeTo(ahead, 2));
-    final want = ribbon.pointAt(ahead + RouteRibbon.arrowBodyClearMeters);
-    expect(rem.first.points.first.lat, closeTo(want.lat, 1e-5));
-    expect(rem.first.points.first.lon, closeTo(want.lon, 1e-5));
+    expect(rem.first.points.first.lat, closeTo(pin.lat, 1e-8));
+    expect(rem.first.points.first.lon, closeTo(pin.lon, 1e-8));
     final second = rem.first.points[1];
-    final secondM = ribbon.projectNear(
-      second,
-      aroundM: ahead + RouteRibbon.arrowBodyClearMeters,
-    );
+    final secondM = ribbon.projectNear(second, aroundM: ahead);
     expect(secondM, isNotNull);
-    expect(secondM!, greaterThanOrEqualTo(ahead - 1));
+    expect(secondM!, greaterThanOrEqualTo(ahead - 2));
   });
 
   test('projection does not snap onto the road already passed', () {

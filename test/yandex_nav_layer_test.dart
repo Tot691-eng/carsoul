@@ -71,23 +71,17 @@ double _lineLength(ym.PolylineMapObject line) {
   return s;
 }
 
-bool _isColorRouteId(String id) =>
-    id == YandexRibbonLayer.colorHeadId ||
-    id == YandexRibbonLayer.colorBodyId ||
-    id.startsWith('nav_route_selected_seg_') ||
-    id.startsWith(YandexRibbonLayer.colorBodySegPrefix);
-
-bool _isCasingRouteId(String id) =>
-    id == YandexRibbonLayer.casingHeadId ||
-    id == YandexRibbonLayer.casingBodyId;
-
-/// Суммарная длина нарисованной ленты (голова + тело).
+/// Суммарная длина нарисованной ленты одного вида (голова + сегменты).
 double _drawnLength(List<ym.MapObject> objects, {required bool casing}) {
+  final headId = casing
+      ? YandexRibbonLayer.casingHeadId
+      : YandexRibbonLayer.colorHeadId;
+  final segPrefix = casing ? 'nav_route_case_seg_' : 'nav_route_selected_seg_';
   var s = 0.0;
   for (final o in objects) {
     if (o is! ym.PolylineMapObject) continue;
     final id = o.mapId.value;
-    if (casing ? _isCasingRouteId(id) : _isColorRouteId(id)) {
+    if (id == headId || id.startsWith(segPrefix)) {
       s += _lineLength(o);
     }
   }
@@ -171,21 +165,20 @@ void main() {
       final ribbon = RouteRibbon.build(_plan());
       final layer = YandexRibbonLayer();
       var prev = double.infinity;
-      final clear = RouteRibbon.arrowBodyClearMeters;
-      for (var m = 0.0; m < ribbon.length - clear - 2; m += 7.3) {
+      for (var m = 0.0; m < ribbon.length; m += 7.3) {
         final objects = frame(layer, ribbon, m);
-        final pose = ribbon.pointAt(m + clear);
+        final pose = ribbon.pointAt(m);
         for (final id in [
           YandexRibbonLayer.casingHeadId,
           YandexRibbonLayer.colorHeadId,
         ]) {
           final first = _head(objects, id).polyline.points.first;
-          expect(first.latitude, closeTo(pose.lat, 1e-6), reason: '$id @ $m');
-          expect(first.longitude, closeTo(pose.lon, 1e-6), reason: '$id @ $m');
+          expect(first.latitude, closeTo(pose.lat, 1e-9), reason: '$id @ $m');
+          expect(first.longitude, closeTo(pose.lon, 1e-9), reason: '$id @ $m');
         }
-        final left = ribbon.length - m - clear;
-        expect(_drawnLength(objects, casing: false), closeTo(left, 1.5));
-        expect(_drawnLength(objects, casing: true), closeTo(left, 1.5));
+        final left = ribbon.length - m;
+        expect(_drawnLength(objects, casing: false), closeTo(left, 0.05));
+        expect(_drawnLength(objects, casing: true), closeTo(left, 0.05));
         expect(left, lessThan(prev));
         prev = left;
       }
@@ -211,18 +204,15 @@ void main() {
       final layer = YandexRibbonLayer();
       final second = ribbon.colorChunks[1];
       final after = frame(layer, ribbon, second.startM + 1);
-      final clear = RouteRibbon.arrowBodyClearMeters;
-      expect(
-        _drawnLength(after, casing: false),
-        closeTo(ribbon.length - second.startM - 1 - clear, 1.5),
-      );
+      expect(_drawnLength(after, casing: false),
+          closeTo(ribbon.length - second.startM - 1, 0.05));
       final head = _head(after, YandexRibbonLayer.colorHeadId)
           .polyline
           .points
           .first;
-      final cut = ribbon.pointAt(second.startM + 1 + clear);
-      expect(head.latitude, closeTo(cut.lat, 1e-6));
-      expect(head.longitude, closeTo(cut.lon, 1e-6));
+      final cut = ribbon.pointAt(second.startM + 1);
+      expect(head.latitude, closeTo(cut.lat, 1e-8));
+      expect(head.longitude, closeTo(cut.lon, 1e-8));
     });
 
     test('nothing is drawn at the destination and a new route resets', () {
@@ -231,10 +221,7 @@ void main() {
       expect(frame(layer, ribbon, ribbon.length), isEmpty);
       final other = RouteRibbon.build(_plan());
       final again = frame(layer, other, 0);
-      expect(
-        _drawnLength(again, casing: false),
-        closeTo(other.length - RouteRibbon.arrowBodyClearMeters, 1.5),
-      );
+      expect(_drawnLength(again, casing: false), closeTo(other.length, 0.05));
     });
 
     test('traffic colours survive trimming', () {
@@ -266,19 +253,10 @@ void main() {
         pinLat: pin.lat,
         pinLon: pin.lon,
       );
-      final pts = _head(out, YandexRibbonLayer.colorHeadId).polyline.points;
-      // Navigator cut: старт на дороге у position (+ clear), не хорда к pin.
-      final want = ribbon.pointAt(m + RouteRibbon.arrowBodyClearMeters);
-      expect(pts.first.latitude, closeTo(want.lat, 1e-6));
-      expect(pts.first.longitude, closeTo(want.lon, 1e-6));
-      expect(pts.length, greaterThanOrEqualTo(2));
-      final firstM = ribbon.projectAnywhere(
-        (lat: pts.first.latitude, lon: pts.first.longitude),
-        maxDistM: RouteRibbon.trimAnywhereMaxMeters,
-      );
-      expect(firstM, isNotNull);
-      expect(firstM!, greaterThanOrEqualTo(m - 0.2));
-      expect(_drawnLength(out, casing: false), closeTo(ribbon.length - m, 4.0));
+      final head = _head(out, YandexRibbonLayer.colorHeadId).polyline.points.first;
+      expect(head.latitude, closeTo(pin.lat, 1e-8));
+      expect(head.longitude, closeTo(pin.lon, 1e-8));
+      expect(_drawnLength(out, casing: false), closeTo(ribbon.length - m, 1.5));
     });
 
     test('softBlends swap keeps casing head without a blank frame', () {

@@ -10,11 +10,9 @@ class NavArrowPainter {
   static const double logicalWidth = 56;
   static const double logicalHeight = 68;
 
-  /// Точка позы = кончик стрелки (как в Я.Навигаторе).
-  /// Раньше якорь был в середине тела (0.52): round-cap линии и геометрия
-  /// cut торчали из-за плоского основания — «хвост» на скрине.
+  /// Точка позы машины внутри картинки (доли ширины/высоты).
   static const double anchorX = 0.5;
-  static const double anchorY = 0.10;
+  static const double anchorY = 0.52;
 
   // Фирменный красный #B30000: светлая грань выше, теневая ниже него.
   static const ui.Color _lightTop = ui.Color(0xFFFF6257);
