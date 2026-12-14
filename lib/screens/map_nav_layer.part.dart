@@ -137,7 +137,8 @@ extension _MapScreenNavLayer on _MapScreenState {
     }
 
     final rec = PhoneRouteRecorder.instance;
-    if (rec.recording && rec.pointCount >= 1) {
+    // Во время ведения запись не рисуем: красный хвост путается с маршрутом.
+    if (!_navRouteConfirmed && rec.recording && rec.pointCount >= 1) {
       _yxRecordLayer.appendTo(
         out,
         session: rec.startedAt,

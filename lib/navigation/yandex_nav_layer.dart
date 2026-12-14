@@ -3,59 +3,44 @@ import 'dart:ui' show Color;
 import 'package:yandex_mapkit/yandex_mapkit.dart' as ym;
 
 import '../models/geo_point.dart';
-import 'route_ribbon.dart' show RibbonPoint, RouteRibbon, RouteRibbonChunk;
+import 'route_ribbon.dart' show RibbonPoint, RouteRibbon;
+import 'route_traffic_colors.dart';
 import 'yandex_fast_objects.dart';
 
 /// Остаток ленты маршрута для Yandex MapKit.
 ///
-/// На кадр меняется только «голова» (от стрелки до конца текущего куска);
-/// целые куски впереди лежат в неизменном вложенном слое и не пересылаются.
-///
-/// Важно для анти-мигания:
-/// - id линий body стабильны (не зависят от trim) — MapKit не пересоздаёт всё;
-/// - body не сбрасываем на каждом скачке trim вперёд;
-/// - перекраска пробок не трогает белую рубашку (casing).
+/// Жёсткое правило: первая вершина цветной/белой линии = стрелка.
+/// Без nested body-кэша: MapKit иначе оставлял съеденные куски позади
+/// стрелки. Каждый кадр — только остаток от cut; пропавшие id уходят из дерева.
 class YandexRibbonLayer {
   static const String casingHeadId = 'nav_route_case_head';
   static const String colorHeadId = 'nav_route_selected_head';
+  static const String colorSegPrefix = 'nav_route_selected_seg_';
+  /// Совместимость со старыми тестами/логами (body больше не используется).
   static const String casingBodyId = 'nav_route_case_body';
   static const String colorBodyId = 'nav_route_selected_body';
 
   static const double casingZ = 40;
   static const double colorZ = 50;
 
-  /// Сброс body только при откате или огромном snap (фон), не каждые ~40 м.
   static const double rewindClearMeters = 25;
   static const double snapClearMeters = 280;
 
   RouteRibbon? _ribbon;
   double _colorWidth = 0;
   double _casingWidth = 0;
-  final Map<int, FastPolyline> _casing = {};
-  final Map<int, FastPolyline> _color = {};
-  FastCollection? _casingBody;
-  int _casingBodyFrom = -1;
-  FastCollection? _colorBody;
-  int _colorBodyFrom = -1;
-  final Map<int, FastPolyline> _casingMerged = {};
-  final Map<int, FastPolyline> _colorMerged = {};
   double _lastTrimM = -1;
+  final Map<String, FastPolyline> _lines = {};
 
   void reset() {
     _ribbon = null;
-    _casing.clear();
-    _color.clear();
-    _casingBody = null;
-    _casingBodyFrom = -1;
-    _colorBody = null;
-    _colorBodyFrom = -1;
-    _casingMerged.clear();
-    _colorMerged.clear();
+    _colorWidth = 0;
+    _casingWidth = 0;
     _lastTrimM = -1;
+    _lines.clear();
   }
 
-  /// Добавляет в [out] остаток ленты от [progressM] (метры вдоль [ribbon]).
-  /// [pinLat]/[pinLon] — поза стрелки для Pac-Man trim.
+  /// Добавляет в [out] остаток ленты от стрелки ([pinLat]/[pinLon]).
   void appendTo(
     List<ym.MapObject> out,
     RouteRibbon ribbon,
@@ -77,180 +62,104 @@ class YandexRibbonLayer {
       _ribbon = ribbon;
       _colorWidth = colorWidth;
       _casingWidth = casingWidth;
-    } else if (!identical(ribbon, _ribbon)) {
-      // Только пробки / softBlends: points те же.
-      // Рубашку не трогаем — иначе кадр белых кусков без цвета.
+    } else {
       _ribbon = ribbon;
-      _color.clear();
-      _colorBody = null;
-      _colorBodyFrom = -1;
     }
+
     final pin = (pinLat != null &&
             pinLon != null &&
             pinLat.isFinite &&
             pinLon.isFinite)
         ? (lat: pinLat, lon: pinLon)
         : null;
+
+    // Cut = проекция стрелки; progress — пол. Монотонно вперёд.
     var m = ribbon.trimStartM(progressM, pin: pin);
-    // Монотонный trim: мелкий откат GPS не возвращает хвост на кадр.
     if (_lastTrimM >= 0 && m < _lastTrimM) {
       if (_lastTrimM - m < rewindClearMeters) {
         m = _lastTrimM;
       } else {
-        // Реальный откат (перестроение / разворот) — пересоберём body.
-        _clearBodies();
+        _lines.clear();
       }
     } else if (_lastTrimM >= 0 && m - _lastTrimM > snapClearMeters) {
-      // Огромный snap после фона — иначе MapKit держит куски позади.
-      _clearBodies();
+      _lines.clear();
     }
     _lastTrimM = m;
-    _append(out, ribbon, m, casing: true, pin: pin);
-    _append(out, ribbon, m, casing: false, pin: pin);
-  }
 
-  void _clearBodies() {
-    _casingBody = null;
-    _casingBodyFrom = -1;
-    _colorBody = null;
-    _colorBodyFrom = -1;
-    _casingMerged.clear();
-    _colorMerged.clear();
-    _casing.clear();
-    _color.clear();
-  }
-
-  void _append(
-    List<ym.MapObject> out,
-    RouteRibbon ribbon,
-    double m, {
-    required bool casing,
-    RibbonPoint? pin,
-  }) {
-    final chunks = casing ? ribbon.casingChunks : ribbon.colorChunks;
-    final first = RouteRibbon.firstChunkAt(chunks, m);
-    if (first >= chunks.length) return;
-
-    final from = first + 1;
-    if (from < chunks.length) {
-      var body = casing ? _casingBody : _colorBody;
-      if (body == null || (casing ? _casingBodyFrom : _colorBodyFrom) != from) {
-        // Склеиваем соседние куски одного цвета — иначе белые «волосы»
-        // на стыках сотен коротких polyline в MapKit.
-        body = FastCollection(
-          mapId: ym.MapObjectId(casing ? casingBodyId : colorBodyId),
-          zIndex: casing ? casingZ : colorZ,
-          mapObjects: _mergedBodyLines(chunks, from, casing: casing),
-        );
-        if (casing) {
-          _casingBody = body;
-          _casingBodyFrom = from;
-        } else {
-          _colorBody = body;
-          _colorBodyFrom = from;
-        }
-        (casing ? _casing : _color).removeWhere((i, _) => i < from);
-      }
-      out.add(body);
+    if (m >= ribbon.length - RouteRibbon.headMinMeters) {
+      _lines.clear();
+      return;
     }
 
-    final head = chunks[first];
-    final pts = ribbon.lockStartToArrow(
-      ribbon.headPoints(head, m, pin: pin),
+    final live = <String>{};
+
+    // Рубашка: одна линия от стрелки до конца.
+    final casePts = ribbon.lockStartToArrow(
+      ribbon.slice(m, ribbon.length),
       pin,
       cutM: m,
     );
-    if (pts.length < 2) {
-      // На стыке кусков head может быть пуст на кадр — дотянем от trim
-      // до следующего куска, иначе «дырка» / мигание.
-      if (from < chunks.length) {
-        final bridge = ribbon.slice(
-          m,
-          (chunks[from].startM + 2).clamp(m, ribbon.length),
-        );
-        if (bridge.length >= 2) {
-          out.add(
-            _line(
-              casing ? casingHeadId : colorHeadId,
-              bridge,
-              head.color,
-              casing: casing,
-            ),
-          );
-        }
-      }
-      return;
+    if (casePts.length >= 2) {
+      out.add(
+        _reuseLine(
+          casingHeadId,
+          casePts,
+          RouteTrafficColors.casing,
+          casing: true,
+          live: live,
+        ),
+      );
     }
-    out.add(
-      _line(
-        casing ? casingHeadId : colorHeadId,
-        pts,
-        head.color,
-        casing: casing,
-      ),
-    );
-  }
 
-  /// Соседние куски одного цвета → одна линия.
-  /// Id стабильны по index первого куска серии — не содержат trim/`from`,
-  /// иначе MapKit на каждом съеденном куске пересоздаёт всё тело.
-  /// Неизменные серии переиспользуем по ссылке — diff MapKit пустой.
-  List<FastPolyline> _mergedBodyLines(
-    List<RouteRibbonChunk> chunks,
-    int from, {
-    required bool casing,
-  }) {
-    final cache = casing ? _casingMerged : _colorMerged;
-    final next = <int, FastPolyline>{};
-    final out = <FastPolyline>[];
-    var i = from;
-    while (i < chunks.length) {
-      final color = chunks[i].color;
-      final runStart = chunks[i].index;
-      final pts = <RibbonPoint>[...chunks[i].points];
-      var j = i + 1;
-      while (j < chunks.length && chunks[j].color == color) {
-        final nextPts = chunks[j].points;
-        if (nextPts.isEmpty) {
-          j++;
-          continue;
-        }
-        final skip = pts.isNotEmpty &&
-                nextPts.isNotEmpty &&
-                (pts.last.lat - nextPts.first.lat).abs() < 1e-9 &&
-                (pts.last.lon - nextPts.first.lon).abs() < 1e-9
-            ? 1
-            : 0;
-        pts.addAll(nextPts.skip(skip));
-        j++;
-      }
+    // Цветные сегменты остатка; [0] начинается точно в стрелке.
+    final segs = ribbon.remaining(m, pin: pin);
+    if (segs.isEmpty) {
+      final pts = ribbon.lockStartToArrow(
+        ribbon.slice(m, ribbon.length),
+        pin,
+        cutM: m,
+      );
       if (pts.length >= 2) {
-        final fresh = _line(
-          '${casing ? 'nav_route_case_m' : 'nav_route_selected_m'}_$runStart',
-          pts,
-          color,
-          casing: casing,
+        out.add(
+          _reuseLine(
+            colorHeadId,
+            pts,
+            RouteTrafficColors.severe,
+            casing: false,
+            live: live,
+          ),
         );
-        final kept = cache[runStart];
-        final use = (kept != null && kept == fresh) ? kept : fresh;
-        next[runStart] = use;
-        out.add(use);
       }
-      i = j;
+    } else {
+      for (var i = 0; i < segs.length; i++) {
+        final seg = segs[i];
+        if (seg.points.length < 2) continue;
+        final id = i == 0 ? colorHeadId : '$colorSegPrefix$i';
+        out.add(
+          _reuseLine(
+            id,
+            seg.points,
+            seg.color,
+            casing: false,
+            live: live,
+          ),
+        );
+      }
     }
-    cache
-      ..clear()
-      ..addAll(next);
-    return out;
+
+    // Id, которых нет в этом кадре, больше не в дереве MapKit — хвост уходит.
+    _lines.removeWhere((id, _) => !live.contains(id));
   }
 
-  FastPolyline _line(
+  FastPolyline _reuseLine(
     String id,
     List<RibbonPoint> pts,
     Color color, {
     required bool casing,
+    required Set<String> live,
   }) {
-    return FastPolyline(
+    live.add(id);
+    final fresh = FastPolyline(
       mapId: ym.MapObjectId(id),
       polyline: ym.Polyline(
         points: [
@@ -262,10 +171,13 @@ class YandexRibbonLayer {
       outlineColor: const Color(0x00FFFFFF),
       outlineWidth: 0,
       zIndex: casing ? casingZ : colorZ,
-      // Геометрия уже сглажена; скругление плагина сдвинуло бы линию от стрелки.
       turnRadius: 0,
       isInnerOutlineEnabled: false,
     );
+    final kept = _lines[id];
+    if (kept != null && kept == fresh) return kept;
+    _lines[id] = fresh;
+    return fresh;
   }
 }
 

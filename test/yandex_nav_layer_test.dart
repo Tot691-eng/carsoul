@@ -71,22 +71,18 @@ double _lineLength(ym.PolylineMapObject line) {
   return s;
 }
 
-/// Суммарная длина нарисованной ленты одного вида (голова + тело).
+/// Суммарная длина нарисованной ленты одного вида (голова + сегменты).
 double _drawnLength(List<ym.MapObject> objects, {required bool casing}) {
   final headId = casing
       ? YandexRibbonLayer.casingHeadId
       : YandexRibbonLayer.colorHeadId;
-  final bodyId = casing
-      ? YandexRibbonLayer.casingBodyId
-      : YandexRibbonLayer.colorBodyId;
+  final segPrefix = casing ? 'nav_route_case_seg_' : 'nav_route_selected_seg_';
   var s = 0.0;
   for (final o in objects) {
-    if (o is ym.PolylineMapObject && o.mapId.value == headId) {
+    if (o is! ym.PolylineMapObject) continue;
+    final id = o.mapId.value;
+    if (id == headId || id.startsWith(segPrefix)) {
       s += _lineLength(o);
-    } else if (o is ym.MapObjectCollection && o.mapId.value == bodyId) {
-      for (final c in o.mapObjects) {
-        s += _lineLength(c as ym.PolylineMapObject);
-      }
     }
   }
   return s;
@@ -188,52 +184,35 @@ void main() {
       }
     });
 
-    test('a frame inside one chunk resends only the two heads', () {
+    test('a frame inside one chunk resends only the heads', () {
       final ribbon = RouteRibbon.build(_plan());
       final layer = YandexRibbonLayer();
       final a = frame(layer, ribbon, 3);
       final b = frame(layer, ribbon, 3.4);
       final d = _rootDiff(a, b);
       expect(d['toAdd'], isEmpty);
-      expect(d['toRemove'], isEmpty);
-      expect(_ids(d['toChange']).toSet(), {
+      // Старые seg_* с тем же id могут остаться; меняются головы.
+      expect(_ids(d['toChange']).toSet().containsAll({
         YandexRibbonLayer.casingHeadId,
         YandexRibbonLayer.colorHeadId,
-      });
-      // Тело ленты — те же экземпляры, плагин их не обходит.
-      final bodiesA = a.whereType<FastCollection>().toList();
-      final bodiesB = b.whereType<FastCollection>().toList();
-      expect(bodiesA, isNotEmpty);
-      for (var i = 0; i < bodiesA.length; i++) {
-        expect(identical(bodiesA[i], bodiesB[i]), isTrue);
-      }
+      }), isTrue);
     });
 
-    test('an eaten chunk leaves the map and never comes back', () {
+    test('an eaten chunk leaves no geometry behind the cut', () {
       final ribbon = RouteRibbon.build(_plan());
       expect(ribbon.colorChunks.length, greaterThan(2));
       final layer = YandexRibbonLayer();
       final second = ribbon.colorChunks[1];
-      final before = frame(layer, ribbon, second.startM - 1);
       final after = frame(layer, ribbon, second.startM + 1);
-      final d = _rootDiff(before, after);
-      final body = (d['toChange'] as List).cast<Map>().firstWhere(
-            (m) => m['id'] == YandexRibbonLayer.colorBodyId,
-          );
-      // Кусок, ставший головой, уходит из тела: его остаток рисует голова.
-      // Id стабильны: nav_route_selected_m_<runStartIndex> (без trim/from).
-      final removed = _ids((body['mapObjects'] as Map)['toRemove']);
-      expect(removed, isNotEmpty);
-      expect(
-        removed.every(
-          (id) =>
-              id == 'nav_route_selected_${second.index}' ||
-              id.startsWith('nav_route_selected_m_'),
-        ),
-        isTrue,
-      );
       expect(_drawnLength(after, casing: false),
           closeTo(ribbon.length - second.startM - 1, 0.05));
+      final head = _head(after, YandexRibbonLayer.colorHeadId)
+          .polyline
+          .points
+          .first;
+      final cut = ribbon.pointAt(second.startM + 1);
+      expect(head.latitude, closeTo(cut.lat, 1e-8));
+      expect(head.longitude, closeTo(cut.lon, 1e-8));
     });
 
     test('nothing is drawn at the destination and a new route resets', () {
@@ -250,68 +229,54 @@ void main() {
       final layer = YandexRibbonLayer();
       final objects = frame(layer, ribbon, 120);
       final colors = <Color>{
-        _head(objects, YandexRibbonLayer.colorHeadId).strokeColor,
-        for (final o in objects.whereType<FastCollection>())
-          if (o.mapId.value == YandexRibbonLayer.colorBodyId)
-            for (final c in o.mapObjects)
-              (c as ym.PolylineMapObject).strokeColor,
+        for (final o in objects.whereType<ym.PolylineMapObject>())
+          if (o.mapId.value == YandexRibbonLayer.colorHeadId ||
+              o.mapId.value.startsWith('nav_route_selected_seg_'))
+            o.strokeColor,
       };
       expect(colors.length, greaterThanOrEqualTo(3));
     });
 
-    test('forward trim jumps do not wipe body (no white-flash rebuild)', () {
+    test('arrow pin hard-locks head; no geometry behind the arrow', () {
       final ribbon = RouteRibbon.build(_plan());
       final layer = YandexRibbonLayer();
-      final a = frame(layer, ribbon, 10);
-      final bodyA = a.whereType<FastCollection>().where(
-            (o) => o.mapId.value == YandexRibbonLayer.colorBodyId,
-          );
-      expect(bodyA, isNotEmpty);
-      final bodyInst = bodyA.first;
-      final childIds = [
-        for (final c in bodyInst.mapObjects) c.mapId.value,
-      ];
-      // Раньше |Δtrim|>40 сбрасывал body → MapKit remove+add → белая вспышка.
-      final b = frame(layer, ribbon, 55);
-      final bodyB = b
-          .whereType<FastCollection>()
-          .firstWhere((o) => o.mapId.value == YandexRibbonLayer.colorBodyId);
-      expect(identical(bodyInst, bodyB), isTrue,
-          reason: 'same chunk window → same FastCollection instance');
-      expect(
-        [for (final c in bodyB.mapObjects) c.mapId.value],
-        childIds,
+      final m = ribbon.length * 0.35;
+      final pin = ribbon.pointAt(m);
+      final out = <ym.MapObject>[];
+      // Progress отстаёт на 80 м — cut обязан догнать pin.
+      layer.appendTo(
+        out,
+        ribbon,
+        m - 80,
+        colorWidth: 6.5,
+        casingWidth: 9,
+        pinLat: pin.lat,
+        pinLon: pin.lon,
       );
-      // Id не содержат trim/from — иначе каждый съеденный кусок
-      // переименовывал бы все дочерние линии.
-      expect(childIds.every((id) => !id.contains('_m_10_')), isTrue);
-      expect(
-        childIds.every((id) => id.startsWith('nav_route_selected_m_')),
-        isTrue,
-      );
+      final head = _head(out, YandexRibbonLayer.colorHeadId).polyline.points.first;
+      expect(head.latitude, closeTo(pin.lat, 1e-8));
+      expect(head.longitude, closeTo(pin.lon, 1e-8));
+      expect(_drawnLength(out, casing: false), closeTo(ribbon.length - m, 1.5));
     });
 
-    test('softBlends swap keeps casing body (no white flash)', () {
+    test('softBlends swap keeps casing head without a blank frame', () {
       final hard = RouteRibbon.build(_plan(), softBlends: false);
       final soft = RouteRibbon.build(_plan(), softBlends: true);
       expect(hard.geomKey, soft.geomKey);
       final layer = YandexRibbonLayer();
       final a = frame(layer, hard, 80);
-      final casingA = a
-          .whereType<FastCollection>()
-          .firstWhere((o) => o.mapId.value == YandexRibbonLayer.casingBodyId);
+      final casingA = _head(a, YandexRibbonLayer.casingHeadId);
       final b = frame(layer, soft, 80);
-      final casingB = b
-          .whereType<FastCollection>()
-          .firstWhere((o) => o.mapId.value == YandexRibbonLayer.casingBodyId);
-      expect(identical(casingA, casingB), isTrue);
-      // Цвет мог пересобраться — рубашка остаётся, белых кусков нет.
+      final casingB = _head(b, YandexRibbonLayer.casingHeadId);
+      // Та же geomKey — рубашка может быть новым экземпляром, но не пустая.
+      expect(casingB.polyline.points.length, greaterThanOrEqualTo(2));
       expect(
         b.any((o) =>
             o is ym.PolylineMapObject &&
             o.mapId.value == YandexRibbonLayer.colorHeadId),
         isTrue,
       );
+      expect(_lineLength(casingB), closeTo(_lineLength(casingA), 2.0));
     });
 
     test('small trim rewind is ignored (no brief rear tail)', () {

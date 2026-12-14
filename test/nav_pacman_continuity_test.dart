@@ -59,17 +59,17 @@ double _polyLen(ym.PolylineMapObject line) {
   ym.Point? last;
   var s = 0.0;
   for (final o in objects) {
-    if (o is ym.PolylineMapObject &&
-        o.mapId.value == YandexRibbonLayer.colorHeadId) {
+    if (o is! ym.PolylineMapObject) continue;
+    final id = o.mapId.value;
+    if (id != YandexRibbonLayer.colorHeadId &&
+        !id.startsWith('nav_route_selected_seg_')) {
+      continue;
+    }
+    if (id == YandexRibbonLayer.colorHeadId) {
       first = o.polyline.points.first;
       last = o.polyline.points.last;
-      s += _polyLen(o);
-    } else if (o is ym.MapObjectCollection &&
-        o.mapId.value == YandexRibbonLayer.colorBodyId) {
-      for (final c in o.mapObjects.cast<ym.PolylineMapObject>()) {
-        s += _polyLen(c);
-      }
     }
+    s += _polyLen(o);
   }
   return (headFirst: first, headLast: last, drawn: s);
 }
