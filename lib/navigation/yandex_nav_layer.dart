@@ -74,6 +74,8 @@ class YandexRibbonLayer {
         : null;
 
     // Cut = проекция стрелки; progress — пол. Монотонно вперёд.
+    // lockStartToArrow сам отбрасывает геометрию позади pin и прячет
+    // [arrowBodyClearMeters] под корпус — здесь только пол progress.
     var m = ribbon.trimStartM(progressM, pin: pin);
     if (_lastTrimM >= 0 && m < _lastTrimM) {
       if (_lastTrimM - m < rewindClearMeters) {
@@ -93,7 +95,7 @@ class YandexRibbonLayer {
 
     final live = <String>{};
 
-    // Рубашка: одна линия от стрелки до конца.
+    // Рубашка: первая вершина = стрелка, дальше только вперёд.
     final casePts = ribbon.lockStartToArrow(
       ribbon.slice(m, ribbon.length),
       pin,

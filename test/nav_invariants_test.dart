@@ -151,10 +151,10 @@ void main() {
         lessThan(want + RouteRibbon.maxPinChordMeters + 2.0),
         reason: 'TAIL at progress=$progressM trim=$trim drawn=${d.drawn}',
       );
-      // Без пробела впереди: почти весь остаток на месте.
+      // Без пробела впереди: почти весь остаток на месте (clear под стрелкой).
       expect(
         d.drawn,
-        greaterThan(want - 4.0),
+        greaterThan(want - RouteRibbon.arrowBodyClearMeters - 2.0),
         reason: 'GAP at progress=$progressM trim=$trim drawn=${d.drawn}',
       );
       if (pin != null) {

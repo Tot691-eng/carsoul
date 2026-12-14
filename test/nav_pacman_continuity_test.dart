@@ -101,10 +101,10 @@ void main() {
       // Голова на дороге у pin (Navigator cut), не на отстающем progress.
       expect(d.headFirst!.latitude, closeTo(pin.lat, 1e-6));
       expect(d.headFirst!.longitude, closeTo(pin.lon, 1e-6));
-      // Нарисовано ≈ остаток впереди pin, без хвоста позади.
-      expect(d.drawn, closeTo(ribbon.length - m, 1.5));
-      expect(d.drawn, lessThan(ribbon.length - m + 2));
-      expect(d.drawn, greaterThan(ribbon.length - m - 2));
+      // Нарисовано ≈ остаток впереди pin (хорда pin→clear ≈ clear метров).
+      expect(d.drawn, closeTo(ribbon.length - m, 3.0));
+      expect(d.drawn, lessThan(ribbon.length - m + 3));
+      expect(d.drawn, greaterThan(ribbon.length - m - 3));
     }
   });
 

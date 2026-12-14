@@ -253,10 +253,18 @@ void main() {
         pinLat: pin.lat,
         pinLon: pin.lon,
       );
-      final head = _head(out, YandexRibbonLayer.colorHeadId).polyline.points.first;
-      expect(head.latitude, closeTo(pin.lat, 1e-8));
-      expect(head.longitude, closeTo(pin.lon, 1e-8));
-      expect(_drawnLength(out, casing: false), closeTo(ribbon.length - m, 1.5));
+      final pts = _head(out, YandexRibbonLayer.colorHeadId).polyline.points;
+      expect(pts.first.latitude, closeTo(pin.lat, 1e-8));
+      expect(pts.first.longitude, closeTo(pin.lon, 1e-8));
+      // Вторая точка только впереди pin — не «pin → назад по cut».
+      expect(pts.length, greaterThanOrEqualTo(2));
+      final secondM = ribbon.projectAnywhere(
+        (lat: pts[1].latitude, lon: pts[1].longitude),
+        maxDistM: RouteRibbon.trimAnywhereMaxMeters,
+      );
+      expect(secondM, isNotNull);
+      expect(secondM!, greaterThan(m + 0.5));
+      expect(_drawnLength(out, casing: false), closeTo(ribbon.length - m, 2.5));
     });
 
     test('softBlends swap keeps casing head without a blank frame', () {

@@ -365,7 +365,7 @@ class RouteRibbon {
     if (end <= start + headMinMeters) return const [];
     final full = start <= chunk.startM + 1e-4 && end >= chunk.endM - 1e-4;
     final pts = full ? List<RibbonPoint>.of(chunk.points) : slice(start, end);
-    return lockStartToArrow(pts, pin, cutM: from);
+    return lockStartToArrow(pts, pin, cutM: from, toM: end);
   }
 
   /// Метры вдоль ленты около [aroundM] для точки [p] (локальный поиск).
@@ -457,27 +457,52 @@ class RouteRibbon {
   /// оставляем геометрию по дороге до пересчёта маршрута.
   static const double maxPinChordMeters = 40;
 
-  /// Первая вершина остатка = стрелка. Без расхождения «стрелка посреди трека».
-  /// Не тянем линию назад к pin позади cut (шпилька). Дальняя хорда запрещена.
+  /// Сколько метров дороги спрятать под корпусом стрелки после pin.
+  /// Иначе round-cap MapKit и тело стрелки оставляют видимый «хвост» сзади.
+  static const double arrowBodyClearMeters = 4.0;
+
+  /// Остаток строго от стрелки: первая вершина = [pin], дальше только
+  /// геометрия ВПЕРЁД от проекции pin (+ [arrowBodyClearMeters]).
+  ///
+  /// Раньше делали `pts[0] = pin`, оставляя `pts[1]` от отстающего cut —
+  /// получался отрезок pin→назад и красный хвост за стрелкой на скрине.
+  ///
+  /// [toM] — конец куска (для цветных сегментов); по умолчанию до финиша.
   List<RibbonPoint> lockStartToArrow(
     List<RibbonPoint> pts,
     RibbonPoint? pin, {
     required double cutM,
+    double? toM,
   }) {
-    if (pin == null || pts.isEmpty) return pts;
-    if (!pin.lat.isFinite || !pin.lon.isFinite) return pts;
-    final pinM = projectAnywhere(pin, maxDistM: trimAnywhereMaxMeters);
-    if (pinM != null && pinM < cutM - 1.0) return pts;
-    final first = pts.first;
-    final chord = haversineM(pin.lat, pin.lon, first.lat, first.lon);
-    if (chord > maxPinChordMeters) return pts;
-    if (chord < 0.05) return pts;
-    final out = List<RibbonPoint>.of(pts);
-    out[0] = pin;
-    if (out.length < 2 && pts.length >= 2) {
-      out.add(pts.last);
+    if (pin == null || !pin.lat.isFinite || !pin.lon.isFinite) {
+      return pts;
     }
-    return out;
+    final pinM = projectAnywhere(pin, maxDistM: trimAnywhereMaxMeters);
+    if (pinM == null) return pts;
+    // Стрелка позади cut (шпилька) — не тянем ленту назад к pin.
+    if (pinM < cutM - 1.0) return pts;
+
+    final attachM = math.max(cutM, pinM);
+    final geomM =
+        (attachM + arrowBodyClearMeters).clamp(0.0, length);
+    final endM = (toM ?? length).clamp(0.0, length);
+    if (geomM >= endM - headMinMeters) return const [];
+
+    final ahead = slice(geomM, endM);
+    if (ahead.isEmpty) return const [];
+
+    final chord = haversineM(
+      pin.lat,
+      pin.lon,
+      ahead.first.lat,
+      ahead.first.lon,
+    );
+    if (chord > maxPinChordMeters) {
+      // Длинная хорда с поля — только дорога от проекции, без pin.
+      return slice(attachM, endM);
+    }
+    if (chord < 0.05) return ahead;
+    return [pin, ...ahead];
   }
 
   /// Остаток ленты от [progressM]: первая точка = поза стрелки.
@@ -490,10 +515,24 @@ class RouteRibbon {
     final m = trimStartM(progressM, pin: pin);
     final out = <({List<RibbonPoint> points, Color color})>[];
     final first = firstChunkAt(colorChunks, m);
+    var attached = false;
     for (var i = first; i < colorChunks.length; i++) {
       final c = colorChunks[i];
-      final pts = i == first ? headPoints(c, m, pin: pin) : c.points;
-      if (pts.length < 2) continue;
+      List<RibbonPoint> pts;
+      if (!attached) {
+        // Первый непустой кусок: только вперёд от pin, без pts[0]=pin хака.
+        pts = lockStartToArrow(
+          slice(math.max(m, c.startM), c.endM),
+          pin,
+          cutM: m,
+          toM: c.endM,
+        );
+        if (pts.length < 2) continue;
+        attached = true;
+      } else {
+        pts = c.points;
+        if (pts.length < 2) continue;
+      }
       if (out.isNotEmpty && out.last.color == c.color) {
         final merged = out.last.points;
         merged.addAll(pts.skip(1));
