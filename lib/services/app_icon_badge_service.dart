@@ -1,17 +1,22 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import 'car_push_notification_service.dart';
 import 'my_garage_activity_service.dart';
 
 /// Бейдж на иконке приложения: гараж + непрочитанные сообщения чата + обновление.
 ///
 /// На Android счётчик чаще всего берётся из `AndroidNotificationDetails.number`
 /// (Samsung/Xiaomi и др.). На iOS — из `badgeNumber` в DarwinNotificationDetails.
+///
+/// Важно: не вызываем свой `initialize()` — второй init сбрасывает tap-handlers
+/// у [CarPushNotificationService] и пуш снова открывает «последнюю вкладку» (карту).
 class AppIconBadgeService {
   AppIconBadgeService._();
 
-  static final FlutterLocalNotificationsPlugin _plugin =
-      FlutterLocalNotificationsPlugin();
+  /// Тот же плагин, что и у пушей — один owner инициализации.
+  static FlutterLocalNotificationsPlugin get _plugin =>
+      CarPushNotificationService.plugin;
 
   static const int _badgeNotifyId = 91001;
   static const String _channelId = 'carsoul_badge';
@@ -26,10 +31,7 @@ class AppIconBadgeService {
   static Future<void> setup() async {
     if (_listening) return;
     _listening = true;
-    const android = AndroidInitializationSettings('ic_stat_carsoul');
-    await _plugin.initialize(
-      const InitializationSettings(android: android),
-    );
+    // Канал бейджа — после initialize пуш-сервиса (см. main.dart).
     final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
     await androidPlugin?.createNotificationChannel(
@@ -131,6 +133,8 @@ class AppIconBadgeService {
             badgeNumber: n,
           ),
         ),
+        // Не путать с контентным пушем: тап по бейджу не меняет вкладку.
+        payload: '{"kind":"badge"}',
       );
     } catch (e) {
       debugPrint('AppIconBadgeService._publish error: $e');

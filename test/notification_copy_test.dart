@@ -25,5 +25,19 @@ void main() {
       CarPushNotificationService.routeFor(topic: 'chat', type: 'sos'),
       'map',
     );
+    expect(CarPushNotificationService.routeFor(topic: 'map'), 'map');
+    // Автоновости и смежные топики всегда в чат, не на карту.
+    expect(CarPushNotificationService.routeFor(topic: 'news'), 'chat');
+    expect(CarPushNotificationService.routeFor(topic: 'travel'), 'chat');
+    expect(CarPushNotificationService.routeFor(topic: 'weekly'), 'chat');
+    expect(CarPushNotificationService.routeFor(topic: 'weather'), 'chat');
+    expect(CarPushNotificationService.routeFor(topic: 'events'), 'chat');
+    expect(
+      CarPushNotificationService.routeFor(
+        topic: 'events',
+        type: 'telemetry_alert',
+      ),
+      'chat',
+    );
   });
 }

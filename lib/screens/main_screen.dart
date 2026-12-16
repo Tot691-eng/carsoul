@@ -670,9 +670,13 @@ class _MainScreenState extends State<MainScreen>
       await _loadLocalCarProfile();
       if (!mounted) return;
       unawaited(_refreshAppUpdateBadge(force: true));
-      await _restoreLastMainTab();
+      // Пуш важнее «продолжить на карте»: иначе тап по автоновости снова карта.
+      final pushPending = await CarPushNotificationService.hasPendingPushOpen();
+      if (!pushPending) {
+        await _restoreLastMainTab();
+      }
       if (!mounted) return;
-      // После restore: пуш/виджет всегда имеют приоритет → чат (или сервис).
+      // После restore: пуш/виджет всегда имеют приоритет → чат (или сервис/SOS-карта).
       await _consumePendingPushOpen();
       await _consumePendingOpenTab();
       await PhoneRouteRecorder.instance.restoreIfActive();
@@ -2123,31 +2127,32 @@ class _MainScreenState extends State<MainScreen>
   void _openTabFromPush(String tab) {
     if (!mounted) return;
     final t = tab.toLowerCase().trim();
-    setState(() {
-      if (t == 'service') {
+    if (t == 'service') {
+      setState(() {
         _currentIndex = 2;
         _chatOpen = false;
-      } else if (t == 'map') {
+        TelemetryPollGate.mapTabActive = false;
+      });
+      unawaited(_restartChatTelemetryTimer());
+      unawaited(_mergeChatFromStorage());
+      return;
+    }
+    if (t == 'map') {
+      setState(() {
         _currentIndex = 1;
         _chatOpen = false;
         _resetMapSlot();
-      } else {
-        _currentIndex = 0;
-        _chatOpen = true;
-        _hubUsedChatInSession = true;
-      }
-      TelemetryPollGate.mapTabActive = _currentIndex == 1;
-    });
-    unawaited(_restartChatTelemetryTimer());
-    unawaited(_mergeChatFromStorage());
-    if (_currentIndex == 0) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _scrollToBottom();
+        TelemetryPollGate.mapTabActive = true;
       });
-    }
-    if (t != 'service') {
+      unawaited(_restartChatTelemetryTimer());
+      unawaited(_mergeChatFromStorage());
       unawaited(_tickSocialEngagement());
+      return;
     }
+    // Автоновости и прочие алерты → чат + прокрутка к сообщению.
+    _openChatFromHub();
+    unawaited(_mergeChatFromStorage());
+    unawaited(_tickSocialEngagement());
   }
 
   Future<void> _consumePendingPushOpen() async {
@@ -2159,11 +2164,20 @@ class _MainScreenState extends State<MainScreen>
         pending.carId != _car.id) {
       final switched = await _switchToCarById(pending.carId!);
       if (!mounted) return;
-      if (!switched) return;
+      // Даже если машину не переключили — всё равно открываем нужную вкладку.
+      if (!switched) {
+        debugPrint(
+          'Push open: car ${pending.carId} unavailable, stay on ${_car.id}',
+        );
+      }
     }
 
     if (pending.tab != null && pending.tab!.isNotEmpty) {
       _openTabFromPush(pending.tab!);
+    } else if ((pending.chatBody ?? '').isNotEmpty ||
+        (pending.notice ?? '').isNotEmpty) {
+      // Контентный пуш без явного tab → чат с сообщением.
+      _openTabFromPush('chat');
     }
 
     final route = (pending.route ?? '').trim();

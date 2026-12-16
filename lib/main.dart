@@ -105,10 +105,12 @@ void callbackDispatcher() {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await CarPushNotificationService.initialize();
+  // Бейдж только после пуш-init (без второго initialize плагина).
+  unawaited(AppIconBadgeService.setup());
   unawaited(AppUpdateService.ensureLocalResolved());
   unawaited(OsagoCalculationJobService.instance.restore());
-  unawaited(CarFcmService.setupHandlers());
-  unawaited(AppIconBadgeService.setup());
+  // FCM open/getInitialMessage до UI — иначе MainScreen съест пустой pending.
+  await CarFcmService.setupHandlers();
   await Workmanager().initialize(
     callbackDispatcher,
     isInDebugMode: false,

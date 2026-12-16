@@ -46,6 +46,9 @@ class CarPushNotificationService {
   static final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
 
+  /// Общий плагин для бейджа и локальных пушей (один initialize).
+  static FlutterLocalNotificationsPlugin get plugin => _plugin;
+
   static bool _initialized = false;
 
   /// Если [MainScreen] уже открыт — переключить вкладку сразу.
@@ -92,14 +95,16 @@ class CarPushNotificationService {
   static String _encodePayload(Map<String, String> payload) => jsonEncode(payload);
 
   /// Куда вести по типу события. Не «просто в приложение».
+  /// Автоновости / travel / weather / events → чат; SOS → карта.
   static String routeFor({String? topic, String? type}) {
     final t = (topic ?? '').trim().toLowerCase();
     final kind = (type ?? '').trim().toLowerCase();
-    if (kind == 'sos' || t == 'map') return 'map';
+    if (kind == 'sos' || t == 'map' || t == 'sos') return 'map';
     if (t == 'service') return 'service';
     if (t == 'garage') return 'garage';
     if (t == 'osago') return 'osago';
     if (t == 'settings') return 'settings';
+    // news / travel / weekly / weather / events / chat / telemetry → чат
     return 'chat';
   }
 
@@ -160,6 +165,17 @@ class CarPushNotificationService {
 
     await _ensureChannels();
     _initialized = true;
+
+    // Холодный старт по тапу локального пуша: callback может не прийти.
+    try {
+      final launch = await _plugin.getNotificationAppLaunchDetails();
+      if (launch?.didNotificationLaunchApp == true &&
+          launch!.notificationResponse != null) {
+        await handleNotificationResponse(launch.notificationResponse!);
+      }
+    } catch (e) {
+      debugPrint('CarPushNotificationService launch details: $e');
+    }
   }
 
   /// Без flutter_timezone: подбираем зону по смещению устройства.
@@ -195,6 +211,8 @@ class CarPushNotificationService {
   static Future<void> handleNotificationResponse(NotificationResponse response) async {
     final actionId = (response.actionId ?? '').trim();
     final payload = _decodePayload(response.payload);
+    // Служебный бейдж на иконке — не навигация.
+    if ((payload['kind'] ?? '').trim().toLowerCase() == 'badge') return;
 
     if (actionId == 'routine_later' || actionId == 'alert_later') {
       final title = (payload['title'] ?? '').trim();
@@ -204,6 +222,7 @@ class CarPushNotificationService {
       final subText = payload['subText']?.trim();
       final summary = payload['summary']?.trim();
       final critical = payload['critical'] == '1';
+      final topic = (payload['topic'] ?? 'chat').trim();
       await _scheduleOneShot(
         id: idAlertBase + (DateTime.now().millisecondsSinceEpoch % 1000),
         title: title,
@@ -212,9 +231,13 @@ class CarPushNotificationService {
         highPriority: critical,
         subText: subText?.isEmpty == true ? null : subText,
         summary: summary?.isEmpty == true ? null : summary,
+        topic: topic,
+        carId: payload['car_id'],
+        chatBody: payload['chat_body'] ?? body,
+        type: payload['type'],
         actions: critical
             ? _alertActions()
-            : _routineActions(payload['topic']?.trim() ?? 'chat'),
+            : _routineActions(topic.isEmpty ? 'chat' : topic),
       );
       return;
     }
@@ -305,6 +328,19 @@ class CarPushNotificationService {
     }
 
     onNavigateTab?.call(tab);
+  }
+
+  /// Есть ли отложенный tap (без очистки) — чтобы не восстанавливать карту поверх пуша.
+  static Future<bool> hasPendingPushOpen() async {
+    final prefs = await SharedPreferences.getInstance();
+    final tab = prefs.getString(AppConstants.pushPendingOpenTabKey)?.trim();
+    final carId = prefs.getInt(AppConstants.pushPendingCarIdKey);
+    final body = prefs.getString(AppConstants.pushPendingChatBodyKey)?.trim();
+    final route = prefs.getString(AppConstants.pushPendingRouteKey)?.trim();
+    return (tab != null && tab.isNotEmpty) ||
+        (carId != null && carId > 0) ||
+        (body != null && body.isNotEmpty) ||
+        (route != null && route.isNotEmpty);
   }
 
   /// Прочитать отложенный tap: вкладка, машина, текст для чата.
@@ -634,10 +670,19 @@ class CarPushNotificationService {
     required bool highPriority,
     String? subText,
     String? summary,
+    String topic = 'chat',
+    String? carId,
+    String? chatBody,
+    String? type,
     List<AndroidNotificationAction> actions = const [],
   }) async {
     await initialize();
     final scheduled = tz.TZDateTime.now(tz.local).add(after);
+    final topicNorm = topic.trim().isEmpty ? 'chat' : topic.trim();
+    final route = routeFor(topic: topicNorm, type: type);
+    final openTab = route == 'service'
+        ? 'service'
+        : (route == 'map' ? 'map' : 'chat');
     final android = AndroidNotificationDetails(
       highPriority ? _channelIdAlert : _channelIdRoutine,
       highPriority ? 'Car Soul — важное' : 'Car Soul — приветствия',
@@ -657,8 +702,15 @@ class CarPushNotificationService {
     );
     final details = NotificationDetails(android: android);
     final payload = _encodePayload({
+      'kind': 'alert',
+      'type': type ?? '',
+      'topic': topicNorm,
+      'route': route,
+      'open_tab': openTab,
+      'car_id': (carId ?? '').trim(),
       'title': title,
       'body': body,
+      'chat_body': (chatBody ?? body).trim(),
       'subText': subText ?? '',
       'summary': summary ?? '',
       'critical': highPriority ? '1' : '0',
