@@ -3767,7 +3767,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final fp = RouteTrafficColors.fingerprint(plan);
     final routeLen = cached?.length ?? 0;
     final delayMs = routeLen > 40000 ? 520 : (routeLen > 15000 ? 360 : 220);
-    final blendSteps = routeLen > 50000 ? 4 : (routeLen > 20000 ? 6 : 8);
+    // Меньше ступеней — меньше коротких polyline и белых швов casing.
+    final blendSteps = routeLen > 50000 ? 3 : (routeLen > 20000 ? 4 : 5);
     final gen = ++_navSoftBlendGen;
     unawaited(() async {
       await Future<void>.delayed(Duration(milliseconds: delayMs));

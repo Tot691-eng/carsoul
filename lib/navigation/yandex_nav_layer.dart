@@ -7,23 +7,21 @@ import 'route_ribbon.dart' show RibbonPoint, RouteRibbon;
 import 'route_traffic_colors.dart';
 import 'yandex_fast_objects.dart';
 
-/// Остаток ленты маршрута для Yandex MapKit.
+/// Остаток ленты для Yandex MapKit — стрелка и трек одно целое.
 ///
-/// Одна непрерывная лента от cut до финиша (как Pac-Man / DrivingRoute.position).
-/// Без split head/body и без прореживания — они давали разрывы и рассинхрон
-/// со стрелкой. Без nested FastCollection body — MapKit держал хвосты.
+/// Cut = проекция стрелки. Casing и цвет начинаются в одной точке (pin).
+/// Без nested body-кэша и без hold cut впереди pin (дыры/белые куски).
 class YandexRibbonLayer {
   static const String casingHeadId = 'nav_route_case_head';
   static const String colorHeadId = 'nav_route_selected_head';
   static const String colorSegPrefix = 'nav_route_selected_seg_';
-  /// Совместимость со старыми тестами/логами (body больше не используется).
   static const String casingBodyId = 'nav_route_case_body';
   static const String colorBodyId = 'nav_route_selected_body';
 
   static const double casingZ = 40;
   static const double colorZ = 50;
 
-  static const double rewindClearMeters = 25;
+  static const double rewindClearMeters = 12;
   static const double snapClearMeters = 280;
 
   RouteRibbon? _ribbon;
@@ -40,7 +38,7 @@ class YandexRibbonLayer {
     _lines.clear();
   }
 
-  /// Добавляет в [out] остаток ленты от стрелки ([pinLat]/[pinLon]).
+  /// Добавляет остаток ленты от стрелки ([pinLat]/[pinLon]).
   void appendTo(
     List<ym.MapObject> out,
     RouteRibbon ribbon,
@@ -73,16 +71,46 @@ class YandexRibbonLayer {
         ? (lat: pinLat, lon: pinLon)
         : null;
 
-    // Cut = проекция стрелки; progress — пол. Монотонно вперёд.
+    // Cut у стрелки. progress/trimFloor не имеют права уехать вперёд pin —
+    // иначе дыра перед стрелкой и «трек отдельно».
     var m = ribbon.trimStartM(progressM, pin: pin);
+    if (pin != null) {
+      final pinM = ribbon.projectAnywhere(
+        pin,
+        maxDistM: RouteRibbon.trimAnywhereMaxMeters,
+      );
+      if (pinM != null && m > pinM + 0.75) {
+        m = pinM;
+      }
+    }
     if (_lastTrimM >= 0 && m < _lastTrimM) {
       if (_lastTrimM - m < rewindClearMeters) {
-        m = _lastTrimM;
+        // Hold назад только пока не окажемся впереди актуального pin.
+        if (pin == null) {
+          m = _lastTrimM;
+        } else {
+          final pinM = ribbon.projectAnywhere(
+            pin,
+            maxDistM: RouteRibbon.trimAnywhereMaxMeters,
+          );
+          if (pinM == null || _lastTrimM <= pinM + 0.75) {
+            m = _lastTrimM;
+          }
+        }
       } else {
         _lines.clear();
       }
     } else if (_lastTrimM >= 0 && m - _lastTrimM > snapClearMeters) {
       _lines.clear();
+    }
+    if (pin != null) {
+      final pinM = ribbon.projectAnywhere(
+        pin,
+        maxDistM: RouteRibbon.trimAnywhereMaxMeters,
+      );
+      if (pinM != null && m > pinM + 0.75) {
+        m = pinM;
+      }
     }
     _lastTrimM = m;
 
@@ -93,12 +121,8 @@ class YandexRibbonLayer {
 
     final live = <String>{};
 
-    // Рубашка: одна линия от стрелки до конца.
-    final casePts = ribbon.lockStartToArrow(
-      ribbon.slice(m, ribbon.length),
-      pin,
-      cutM: m,
-    );
+    // Casing и цвет из одного cut — общий старт у стрелки.
+    final casePts = ribbon.lockStartToArrow(const [], pin, cutM: m);
     if (casePts.length >= 2) {
       out.add(
         _reuseLine(
@@ -111,19 +135,13 @@ class YandexRibbonLayer {
       );
     }
 
-    // Цветные сегменты остатка; [0] начинается точно в стрелке.
     final segs = ribbon.remaining(m, pin: pin);
     if (segs.isEmpty) {
-      final pts = ribbon.lockStartToArrow(
-        ribbon.slice(m, ribbon.length),
-        pin,
-        cutM: m,
-      );
-      if (pts.length >= 2) {
+      if (casePts.length >= 2) {
         out.add(
           _reuseLine(
             colorHeadId,
-            pts,
+            casePts,
             RouteTrafficColors.severe,
             casing: false,
             live: live,
@@ -131,9 +149,17 @@ class YandexRibbonLayer {
         );
       }
     } else {
+      // Гарантия: первый цветной сегмент начинается в той же точке, что casing.
+      if (casePts.isNotEmpty && segs.first.points.isNotEmpty) {
+        segs.first.points[0] = casePts.first;
+      }
       for (var i = 0; i < segs.length; i++) {
         final seg = segs[i];
         if (seg.points.length < 2) continue;
+        // Стык без разрыва: начало = конец предыдущего.
+        if (i > 0 && segs[i - 1].points.isNotEmpty) {
+          seg.points[0] = segs[i - 1].points.last;
+        }
         final id = i == 0 ? colorHeadId : '$colorSegPrefix$i';
         out.add(
           _reuseLine(
@@ -147,7 +173,6 @@ class YandexRibbonLayer {
       }
     }
 
-    // Id, которых нет в этом кадре, больше не в дереве MapKit — хвост уходит.
     _lines.removeWhere((id, _) => !live.contains(id));
   }
 
@@ -182,8 +207,6 @@ class YandexRibbonLayer {
 }
 
 /// Трек идущей записи для Yandex MapKit: закрытые куски + открытый хвост.
-///
-/// Новая точка меняет только хвост, а не всю линию поездки.
 class YandexRecordTrackLayer {
   YandexRecordTrackLayer({this.chunkPoints = 200});
 
@@ -191,7 +214,6 @@ class YandexRecordTrackLayer {
   static const String tailId = 'phone_record_track';
   static const double z = 30;
 
-  /// Точек в закрытом куске (соседние делят одну точку).
   final int chunkPoints;
 
   Object? _session;
@@ -212,7 +234,6 @@ class YandexRecordTrackLayer {
     _tailCount = -1;
   }
 
-  /// [range] отдаёт точки записи [start, end); [live] — текущая поза телефона.
   void appendTo(
     List<ym.MapObject> out, {
     required Object? session,

@@ -184,12 +184,16 @@ void main() {
         if (pinM != null &&
             pinM >= trim - 1.0 &&
             pinToRoad <= RouteRibbon.maxPinChordMeters) {
-          // Жёсткая связь: старт ленты = стрелка (не позади cut).
+          // Жёсткая связь: старт ленты = стрелка.
           expect(headToPin, lessThan(1.5),
               reason: 'head must start at the arrow');
         } else {
-          expect(headToRoad, lessThan(1.5),
-              reason: 'pin behind/far: head stays on-road at trim');
+          // Pin позади / далеко: либо на trim, либо привязка к pin без хвоста.
+          expect(
+            headToRoad < 1.5 || headToPin < 1.5,
+            isTrue,
+            reason: 'pin behind/far: head on-road or bonded to pin',
+          );
         }
         expect(trim, greaterThanOrEqualTo(progressM - 0.5));
       }
@@ -262,8 +266,10 @@ void main() {
     test('hairpin behind the arrow does not roll trim backward', () {
       final m = ribbon.length * 0.55;
       final behind = ribbon.pointAt(m - 40);
+      // Логический trim не откатывается к заднему плечу.
       final trim = ribbon.trimStartM(m, pin: behind);
       expect(trim, closeTo(m, 1.5));
+      // Слой может осадить cut к pin (bond); хвоста за trim быть не должно.
       expectCleanTrim(m, pin: behind);
     });
   });

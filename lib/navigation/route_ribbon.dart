@@ -236,32 +236,26 @@ class RouteRibbon {
     final ramped = softBlends && blendSteps >= 2
         ? _withRamp(runs, steps: blendSteps.clamp(2, 16), blendM: blendMeters)
         : runs;
+    // Короткие ступени softBlends → белые швы casing в MapKit.
+    // Склеиваем микро-раны в соседа (градиент чуть грубее, лента цельная).
+    final coalesced = _coalesceRuns(ramped, minMeters: 36);
 
-    // Один кусок на цвет (склейка в YandexRibbonLayer тоже есть).
-    // Дробление давало белые швы casing между сотнями коротких polyline.
-    final colorStep = math.max(chunkMeters * 2.5, total / 24);
+    // Ровно один polyline на цветовой run — без дробления colorStep.
     final casingStep = math.max(casingChunkMeters * 2.0, total / 16);
 
     var idx = 0;
-    for (final run in ramped) {
+    for (final run in coalesced) {
       final len = run.end - run.start;
       if (len < 0.05) continue;
-      final parts = len <= colorStep * 1.25
-          ? 1
-          : (len / colorStep).ceil();
-      for (var k = 0; k < parts; k++) {
-        final a = run.start + len * k / parts;
-        final b = k == parts - 1 ? run.end : run.start + len * (k + 1) / parts;
-        ribbon.colorChunks.add(
-          RouteRibbonChunk(
-            index: idx++,
-            color: run.color,
-            startM: a,
-            endM: b,
-            points: ribbon.slice(a, b),
-          ),
-        );
-      }
+      ribbon.colorChunks.add(
+        RouteRibbonChunk(
+          index: idx++,
+          color: run.color,
+          startM: run.start,
+          endM: run.end,
+          points: ribbon.slice(run.start, run.end),
+        ),
+      );
     }
 
     final casingParts = math.max(1, (total / casingStep).ceil());
@@ -400,16 +394,14 @@ class RouteRibbon {
     return hit.m.clamp(0.0, length);
   }
 
-  /// Cut meter: remaining ribbon starts at the arrow's projection on geometry.
-  ///
-  /// Только closest по всей ленте (как PolylineIndex.closest). Локальный
-  /// [projectNear] на прямой даёт точку позади стрелки — его здесь нет.
-  /// Назад от [progressM] не откатываемся (шпилька за машиной).
+  /// Cut meter вдоль дороги (пол). Стрелка привязывается в [lockStartToArrow]:
+  /// первая вершина всегда pin, даже если progress/trimFloor чуть впереди —
+  /// иначе дыра перед стрелкой. Назад от progress не откатываемся (шпилька).
   double trimStartM(double progressM, {RibbonPoint? pin}) {
     var m = progressM.isFinite ? progressM.clamp(0.0, length) : 0.0;
     if (pin == null || !pin.lat.isFinite || !pin.lon.isFinite) return m;
-    final any = projectAnywhere(pin, maxDistM: trimAnywhereMaxMeters);
-    if (any != null && any > m) return any;
+    final pinM = projectAnywhere(pin, maxDistM: trimAnywhereMaxMeters);
+    if (pinM != null && pinM > m) return pinM;
     return m;
   }
 
@@ -457,10 +449,9 @@ class RouteRibbon {
   /// оставляем геометрию по дороге до пересчёта маршрута.
   static const double maxPinChordMeters = 40;
 
-  /// Первая вершина остатка = стрелка; дальше только геометрия ВПЕРЁД.
-  ///
-  /// Нельзя делать `pts[0]=pin`, оставляя `pts[1]` от отстающего cut —
-  /// получается отрезок назад (хвост). Собираем заново от attachM.
+  /// Жёсткая связка: первая вершина = стрелка, дальше дорога от cut.
+  /// Стрелка и трек — одно целое: никогда не начинаем ленту впереди pin
+  /// без вершины-pin (дыра) и не оставляем вершины позади pin (хвост).
   List<RibbonPoint> lockStartToArrow(
     List<RibbonPoint> pts,
     RibbonPoint? pin, {
@@ -468,47 +459,42 @@ class RouteRibbon {
     double? toM,
   }) {
     final endM = (toM ?? length).clamp(0.0, length);
+    final roadStart = cutM.clamp(0.0, endM);
+    if (roadStart >= endM - headMinMeters) return const [];
+
     if (pin == null || !pin.lat.isFinite || !pin.lon.isFinite) {
-      if (pts.isEmpty) return pts;
-      final start = cutM.clamp(0.0, endM);
-      if (start >= endM - headMinMeters) return const [];
-      return slice(start, endM);
+      return slice(roadStart, endM);
     }
-    final pinM = projectAnywhere(pin, maxDistM: trimAnywhereMaxMeters);
-    if (pinM == null) {
-      final start = cutM.clamp(0.0, endM);
-      if (start >= endM - headMinMeters) return const [];
-      return slice(start, endM);
-    }
-    // Шпилька: pin позади cut — не откатываем ленту.
-    if (pinM < cutM - 1.0) {
-      final start = cutM.clamp(0.0, endM);
-      if (start >= endM - headMinMeters) return const [];
-      return slice(start, endM);
-    }
-    final attachM = math.max(cutM, pinM);
-    if (attachM >= endM - headMinMeters) return const [];
-    final ahead = slice(attachM, endM);
+
+    final ahead = slice(roadStart, endM);
     if (ahead.isEmpty) return const [];
+
+    final pinM = projectAnywhere(pin, maxDistM: trimAnywhereMaxMeters);
+    // Шпилька: проекция позади cut — не тянем ленту назад к старому плечу.
+    if (pinM != null && pinM < cutM - 1.0) return ahead;
+
     final chord = haversineM(
       pin.lat,
       pin.lon,
       ahead.first.lat,
       ahead.first.lon,
     );
+    // Далеко от дороги — только дорога (off-route), без длинной хорды.
     if (chord > maxPinChordMeters) return ahead;
+    // Уже на первой вершине дороги.
     if (chord < 0.05) return ahead;
+    // Стрелка → дорога от cut (в т.ч. когда cut чуть впереди pin — без дыры).
     return [pin, ...ahead];
   }
 
-  /// Остаток ленты от [progressM]: первая точка = поза стрелки.
-  /// Соседние куски одного цвета склеены (для движков без чанков).
+  /// Остаток цветной ленты: старт = стрелка, без пробелов между кусками.
   List<({List<RibbonPoint> points, Color color})> remaining(
     double progressM, {
     RibbonPoint? pin,
   }) {
     if (isEmpty) return const [];
     final m = trimStartM(progressM, pin: pin);
+    if (m >= length - headMinMeters) return const [];
     final out = <({List<RibbonPoint> points, Color color})>[];
     final first = firstChunkAt(colorChunks, m);
     var attached = false;
@@ -517,20 +503,26 @@ class RouteRibbon {
       List<RibbonPoint> pts;
       if (!attached) {
         pts = lockStartToArrow(
-          slice(math.max(m, c.startM), c.endM),
+          const [],
           pin,
           cutM: m,
           toM: c.endM,
         );
-        if (pts.length < 2) continue;
+        if (pts.length < 2) {
+          // Микро-кусок съеден cut — тянем pin к следующему куску.
+          continue;
+        }
         attached = true;
       } else {
-        pts = c.points;
+        // Общий стык с предыдущим: первая точка = last предыдущего.
+        pts = List.of(c.points);
+        if (out.isNotEmpty && pts.isNotEmpty) {
+          pts[0] = out.last.points.last;
+        }
         if (pts.length < 2) continue;
       }
       if (out.isNotEmpty && out.last.color == c.color) {
-        final merged = out.last.points;
-        merged.addAll(pts.skip(1));
+        out.last.points.addAll(pts.skip(1));
       } else {
         out.add((points: List.of(pts), color: c.color));
       }
@@ -538,12 +530,12 @@ class RouteRibbon {
     return out;
   }
 
-  /// Остаток подложки от [progressM] одной линией. Старт = стрелка.
+  /// Остаток подложки одной линией. Старт = стрелка.
   List<RibbonPoint> remainingLine(double progressM, {RibbonPoint? pin}) {
     if (isEmpty) return const [];
     final m = trimStartM(progressM, pin: pin);
     if (m >= length - headMinMeters) return const [];
-    return lockStartToArrow(slice(m, length), pin, cutM: m);
+    return lockStartToArrow(const [], pin, cutM: m);
   }
 
   ({double m, int seg, double distM}) _locateForward(
@@ -584,6 +576,22 @@ class RouteRibbon {
       return (m: estM, seg: fromSeg, distM: bestD);
     }
     return (m: bestM, seg: bestSeg, distM: bestD);
+  }
+
+  /// Склеивает короткие цветовые run'ы в предыдущий — без белых швов MapKit.
+  static List<_Run> _coalesceRuns(List<_Run> runs, {required double minMeters}) {
+    if (runs.isEmpty) return runs;
+    final out = <_Run>[_Run(runs.first.color, runs.first.start, runs.first.end)];
+    for (var i = 1; i < runs.length; i++) {
+      final r = runs[i];
+      final len = r.end - r.start;
+      if (len < minMeters || r.color == out.last.color) {
+        out.last.end = r.end;
+      } else {
+        out.add(_Run(r.color, r.start, r.end));
+      }
+    }
+    return out;
   }
 
   /// Ступени смешения цвета вокруг стыка; окно не длиннее 45% соседей.
