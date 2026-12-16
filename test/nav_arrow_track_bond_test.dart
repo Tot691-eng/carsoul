@@ -142,4 +142,13 @@ void main() {
     expect(soft.colorChunks.length, lessThan(hard.colorChunks.length * 4 + 20));
     expect(soft.colorChunks.length, lessThan(80));
   });
+
+  test('drawCutM never sits ahead of the arrow pin', () {
+    final ribbon = RouteRibbon.build(_plan(), softBlends: false);
+    final m = ribbon.length * 0.3;
+    final pin = ribbon.pointAt(m);
+    // trimFloor ускакал вперёд — drawCut обязан вернуться к pin.
+    expect(ribbon.drawCutM(m + 55, pin: pin), closeTo(m, 1.5));
+    expect(ribbon.trimStartM(m + 55, pin: pin), closeTo(m + 55, 1.5));
+  });
 }

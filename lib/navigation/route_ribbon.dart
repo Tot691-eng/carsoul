@@ -405,6 +405,16 @@ class RouteRibbon {
     return m;
   }
 
+  /// Cut для отрисовки: как [trimStartM], но никогда впереди проекции стрелки.
+  /// Единая точка для Yandex / FlutterMap / Libre — без дыр перед стрелкой.
+  double drawCutM(double progressM, {RibbonPoint? pin}) {
+    var m = trimStartM(progressM, pin: pin);
+    if (pin == null || !pin.lat.isFinite || !pin.lon.isFinite) return m;
+    final pinM = projectAnywhere(pin, maxDistM: trimAnywhereMaxMeters);
+    if (pinM != null && m > pinM + 0.75) return pinM;
+    return m;
+  }
+
   /// Closest point on the whole ribbon (MapKit PolylineIndex.closest).
   double? projectAnywhere(RibbonPoint p, {double maxDistM = 250}) {
     if (isEmpty) return null;

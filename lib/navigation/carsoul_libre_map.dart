@@ -604,7 +604,7 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
     );
     final m = ribbonPreview.isEmpty
         ? progress
-        : ribbonPreview.trimStartM(progress, pin: pin);
+        : ribbonPreview.drawCutM(progress, pin: pin);
     // Не теряем кадры: пока идёт await updateLine — копим последний прогресс.
     _pendingRibbonM = m;
     _pendingRibbonPin = pin;
@@ -636,13 +636,14 @@ class _CarsoulLibreMapState extends State<CarsoulLibreMap>
           }
         }
         // Монотонный trim: мелкий откат GPS не возвращает хвост и не
-        // триггерит clear+redraw (белая вспышка).
+        // триггерит clear+redraw (белая вспышка). Не держим cut впереди pin.
         var eatM = applyM;
         if (_lastRibbonProgressM >= 0 &&
             eatM < _lastRibbonProgressM &&
             _lastRibbonProgressM - eatM < 25) {
-          eatM = _lastRibbonProgressM;
+          eatM = ribbon.drawCutM(_lastRibbonProgressM, pin: applyPin);
         }
+        eatM = ribbon.drawCutM(eatM, pin: applyPin);
         if (!force && (eatM - _lastRibbonProgressM).abs() < 0.01) continue;
         final ok = await _eatRibbon(
               c,

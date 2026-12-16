@@ -826,24 +826,30 @@ extension _MapScreenNavLayer on _MapScreenState {
   /// Подвижные линии FlutterMap: запись и остаток маршрута от позы стрелки.
   List<Polyline> _navFlutterPolylines() {
     final out = <Polyline>[];
-    final rec = _phoneRecordLine();
-    if (rec.length >= 2) {
-      out.add(
-        Polyline(
-          points: rec,
-          color: _MapScreenState._kPhoneRecordTrackColor,
-          strokeWidth: 5,
-        ),
-      );
+    // Во время ведения телефонный трек не рисуем — путается с маршрутом.
+    if (!_navRouteConfirmed) {
+      final rec = _phoneRecordLine();
+      if (rec.length >= 2) {
+        out.add(
+          Polyline(
+            points: rec,
+            color: _MapScreenState._kPhoneRecordTrackColor,
+            strokeWidth: 5,
+          ),
+        );
+      }
     }
     final ribbon = _navRibbon();
     if (ribbon == null || ribbon.isEmpty) return out;
     final canTrim = _navMotion.hasPose && _navMotion.displayFix != null;
     if (_navRouteConfirmed && !canTrim) return out;
-    final m = canTrim ? _navMotion.trimProgressMeters : 0.0;
     final fix = _navMotion.displayFix;
     final pin = fix == null ? null : (lat: fix.lat, lon: fix.lon);
-    final casing = ribbon.remainingLine(m, pin: pin);
+    // Тот же cut, что у Yandex: не впереди стрелки.
+    final m = canTrim
+        ? ribbon.drawCutM(_navMotion.trimProgressMeters, pin: pin)
+        : 0.0;
+    final casing = ribbon.lockStartToArrow(const [], pin, cutM: m);
     if (casing.length >= 2) {
       out.add(
         Polyline(
@@ -854,8 +860,16 @@ extension _MapScreenNavLayer on _MapScreenState {
         ),
       );
     }
-    for (final seg in ribbon.remaining(m, pin: pin)) {
+    final segs = ribbon.remaining(m, pin: pin);
+    if (segs.isNotEmpty && casing.isNotEmpty && segs.first.points.isNotEmpty) {
+      segs.first.points[0] = casing.first;
+    }
+    for (var i = 0; i < segs.length; i++) {
+      final seg = segs[i];
       if (seg.points.length < 2) continue;
+      if (i > 0 && segs[i - 1].points.isNotEmpty) {
+        seg.points[0] = segs[i - 1].points.last;
+      }
       out.add(
         Polyline(
           points: [for (final p in seg.points) latlng.LatLng(p.lat, p.lon)],

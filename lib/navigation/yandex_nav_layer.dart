@@ -71,46 +71,17 @@ class YandexRibbonLayer {
         ? (lat: pinLat, lon: pinLon)
         : null;
 
-    // Cut у стрелки. progress/trimFloor не имеют права уехать вперёд pin —
-    // иначе дыра перед стрелкой и «трек отдельно».
-    var m = ribbon.trimStartM(progressM, pin: pin);
-    if (pin != null) {
-      final pinM = ribbon.projectAnywhere(
-        pin,
-        maxDistM: RouteRibbon.trimAnywhereMaxMeters,
-      );
-      if (pinM != null && m > pinM + 0.75) {
-        m = pinM;
-      }
-    }
+    // Единый cut: не впереди стрелки (см. RouteRibbon.drawCutM).
+    var m = ribbon.drawCutM(progressM, pin: pin);
     if (_lastTrimM >= 0 && m < _lastTrimM) {
       if (_lastTrimM - m < rewindClearMeters) {
-        // Hold назад только пока не окажемся впереди актуального pin.
-        if (pin == null) {
-          m = _lastTrimM;
-        } else {
-          final pinM = ribbon.projectAnywhere(
-            pin,
-            maxDistM: RouteRibbon.trimAnywhereMaxMeters,
-          );
-          if (pinM == null || _lastTrimM <= pinM + 0.75) {
-            m = _lastTrimM;
-          }
-        }
+        // Мелкий откат GPS: держим прошлый cut, но не впереди pin.
+        m = ribbon.drawCutM(_lastTrimM, pin: pin);
       } else {
         _lines.clear();
       }
     } else if (_lastTrimM >= 0 && m - _lastTrimM > snapClearMeters) {
       _lines.clear();
-    }
-    if (pin != null) {
-      final pinM = ribbon.projectAnywhere(
-        pin,
-        maxDistM: RouteRibbon.trimAnywhereMaxMeters,
-      );
-      if (pinM != null && m > pinM + 0.75) {
-        m = pinM;
-      }
     }
     _lastTrimM = m;
 
