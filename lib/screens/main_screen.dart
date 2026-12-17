@@ -493,6 +493,9 @@ class _MainScreenState extends State<MainScreen>
   Set<String>? _driveMenuKeys;
   /// Пока уходит команда из меню Старт — блокируем повторные тапы.
   bool _driveCmdBusy = false;
+  /// Меню Старт уже открывается/открыто — не плодим несколько bottom sheet.
+  bool _driveSheetOpen = false;
+  bool _driveSosSheetOpen = false;
   /// Free / без трекера уже показали своё сообщение — не дублируем fail.
   bool _remoteCommandUserNotified = false;
   // --- Мир автомобиля: двигатель по фактам, лента, память, события ---
@@ -636,7 +639,7 @@ class _MainScreenState extends State<MainScreen>
       return;
     });
     _consumePendingOpenTab();
-    // Push open — после _restoreLastMainTab в microtask, иначе вкладка перезапишется.
+    // Push open — поверх хаба холодного старта.
     CarPushNotificationService.onNavigateTab = (_) {
       unawaited(_consumePendingPushOpen());
     };
@@ -670,17 +673,14 @@ class _MainScreenState extends State<MainScreen>
       await _loadLocalCarProfile();
       if (!mounted) return;
       unawaited(_refreshAppUpdateBadge(force: true));
-      // Пуш важнее «продолжить на карте»: иначе тап по автоновости снова карта.
-      final pushPending = await CarPushNotificationService.hasPendingPushOpen();
-      if (!pushPending) {
-        await _restoreLastMainTab();
-      }
+      // Холодный старт всегда с хаба. Карта — только по пушу SOS / явному табу.
+      await _resetColdStartToHub();
       if (!mounted) return;
-      // После restore: пуш/виджет всегда имеют приоритет → чат (или сервис/SOS-карта).
+      // Пуш/виджет имеют приоритет → чат (или сервис/SOS-карта).
       await _consumePendingPushOpen();
       await _consumePendingOpenTab();
-      await PhoneRouteRecorder.instance.restoreIfActive();
       await _consumeWidgetTripAction();
+      // Запись маршрута (FGS) — после разрешения уведомлений, не на первом кадре.
       if (!mounted) return;
       final auth = Provider.of<AuthProvider>(context, listen: false);
       final api = auth.apiService;
@@ -767,7 +767,10 @@ class _MainScreenState extends State<MainScreen>
           });
         }
       }
-      unawaited(_initPushNotifications());
+      await _initPushNotifications();
+      if (mounted) {
+        unawaited(PhoneRouteRecorder.instance.restoreIfActive());
+      }
       unawaited(_tickGarageActivity(notify: false));
     });
     Future<void>.delayed(const Duration(seconds: 6), () {
@@ -2595,29 +2598,24 @@ class _MainScreenState extends State<MainScreen>
     } catch (_) {}
   }
 
-  Future<void> _restoreLastMainTab() async {
+  /// При открытии приложения — основная часть (хаб), не карта.
+  /// Иначе MapKit поднимается на холодном старте и процесс часто падает.
+  Future<void> _resetColdStartToHub() async {
     if (!mounted) return;
     try {
       final prefs = await _ensurePrefs();
-      final ix = prefs.getInt(AppConstants.lastMainNavIndexKey);
-      if (ix == null || ix < 0 || ix > 4 || ix == 0) return;
-      if (!mounted) return;
-      setState(() {
-        _currentIndex = ix;
-        TelemetryPollGate.mapTabActive = ix == 1;
-      });
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        const labels = ['Чат', 'Карта', 'Сервис', 'История ремонтов', 'Экономика'];
-        final i = ix.clamp(0, 4);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Продолжаем: ${labels[i]}'),
-            duration: const Duration(seconds: 2),
-          ),
-        );
-      });
+      await prefs.setInt(AppConstants.lastMainNavIndexKey, 0);
     } catch (_) {}
+    if (!mounted) return;
+    if (_currentIndex != 0 || _chatOpen) {
+      setState(() {
+        _currentIndex = 0;
+        _chatOpen = false;
+        TelemetryPollGate.mapTabActive = false;
+      });
+    } else {
+      TelemetryPollGate.mapTabActive = false;
+    }
   }
 
   void _startFeatureTour({int fromStep = 0}) {
@@ -9615,11 +9613,17 @@ class _MainScreenState extends State<MainScreen>
   }
 
   Future<void> _showDriveSosSheet() async {
-    await showSosHelpSheet(
-      context: context,
-      vehicleLabel: _car.getDisplayName(),
-      onMapSos: _sendMapSosFromDrive,
-    );
+    if (_driveSosSheetOpen) return;
+    _driveSosSheetOpen = true;
+    try {
+      await showSosHelpSheet(
+        context: context,
+        vehicleLabel: _car.getDisplayName(),
+        onMapSos: _sendMapSosFromDrive,
+      );
+    } finally {
+      _driveSosSheetOpen = false;
+    }
   }
 
   Future<void> _refreshDriveSheet() async {
@@ -9650,35 +9654,53 @@ class _MainScreenState extends State<MainScreen>
     );
   }
 
-  Future<void> _showDriveControls() async {
+  static const Set<String> _kDefaultDriveMenuKeys = {
+    'engine_start',
+    'warmup',
+    'hotkeep',
+    'engine_lock',
+  };
+
+  Future<void> _reloadDriveMenuKeys() async {
     final auth = Provider.of<AuthProvider>(context, listen: false);
     if (auth.isDemoAccount) {
-      _driveMenuKeys = const {
-        'engine_start',
-        'warmup',
-        'hotkeep',
-        'engine_lock',
-      };
+      _driveMenuKeys = _kDefaultDriveMenuKeys;
     } else if (_car.id > 0) {
       try {
-        _driveMenuKeys = (await auth.apiService.getDriveMenuCommands(_car.id)).toSet();
+        final keys =
+            (await auth.apiService.getDriveMenuCommands(_car.id)).toSet();
+        _driveMenuKeys = keys.isEmpty ? _kDefaultDriveMenuKeys : keys;
       } catch (_) {
-        _driveMenuKeys = {};
+        _driveMenuKeys ??= _kDefaultDriveMenuKeys;
       }
     } else {
-      _driveMenuKeys = {};
+      _driveMenuKeys = _kDefaultDriveMenuKeys;
     }
-    if (!mounted) return;
-    await _refreshDriveSheet();
-    if (!mounted) return;
-    void onRecorderTick() {
-      if (mounted) unawaited(_refreshDriveSheet());
-    }
-    PhoneRouteRecorder.instance.addListener(onRecorderTick);
+    if (mounted) await _refreshDriveSheet();
+  }
+
+  Future<void> _showDriveControls() async {
+    // Повторные тапы по «Старт», пока меню тормозит / уже открыто — игнор.
+    if (_driveSheetOpen) return;
+    _driveSheetOpen = true;
     try {
-      await showDriveControlsSheet(context: context, snapshot: _driveSheet);
+      // Сразу показываем меню с кэшем/дефолтом — сеть не блокирует UI.
+      _driveMenuKeys ??= _kDefaultDriveMenuKeys;
+      if (!mounted) return;
+      await _refreshDriveSheet();
+      if (!mounted) return;
+      unawaited(_reloadDriveMenuKeys());
+      void onRecorderTick() {
+        if (mounted) unawaited(_refreshDriveSheet());
+      }
+      PhoneRouteRecorder.instance.addListener(onRecorderTick);
+      try {
+        await showDriveControlsSheet(context: context, snapshot: _driveSheet);
+      } finally {
+        PhoneRouteRecorder.instance.removeListener(onRecorderTick);
+      }
     } finally {
-      PhoneRouteRecorder.instance.removeListener(onRecorderTick);
+      _driveSheetOpen = false;
     }
   }
 

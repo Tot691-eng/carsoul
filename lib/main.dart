@@ -104,37 +104,50 @@ void callbackDispatcher() {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await CarPushNotificationService.initialize();
+  // Ошибки старта (FCM/Workmanager/пуш) не должны ронять процесс до UI.
+  try {
+    await CarPushNotificationService.initialize();
+  } catch (e, st) {
+    debugPrint('push init soft-fail: $e\n$st');
+  }
   // Бейдж только после пуш-init (без второго initialize плагина).
   unawaited(AppIconBadgeService.setup());
   unawaited(AppUpdateService.ensureLocalResolved());
   unawaited(OsagoCalculationJobService.instance.restore());
-  // FCM open/getInitialMessage до UI — иначе MainScreen съест пустой pending.
-  await CarFcmService.setupHandlers();
-  await Workmanager().initialize(
-    callbackDispatcher,
-    isInDebugMode: false,
-  );
-  await Workmanager().registerPeriodicTask(
-    'odometer-sync-periodic',
-    _odometerSyncTask,
-    frequency: const Duration(minutes: 15),
-    initialDelay: const Duration(minutes: 15),
-    constraints: Constraints(
-      networkType: NetworkType.connected,
-    ),
-  );
-  // Отдельный цикл критических алертов (эвакуатор / АКБ) при закрытом приложении.
-  await Workmanager().registerPeriodicTask(
-    'telemetry-alert-periodic',
-    _telemetryAlertTask,
-    frequency: const Duration(minutes: 15),
-    initialDelay: const Duration(minutes: 5),
-    constraints: Constraints(
-      networkType: NetworkType.connected,
-    ),
-    existingWorkPolicy: ExistingWorkPolicy.replace,
-  );
+  try {
+    // FCM open/getInitialMessage до UI — иначе MainScreen съест пустой pending.
+    await CarFcmService.setupHandlers();
+  } catch (e, st) {
+    debugPrint('FCM setup soft-fail: $e\n$st');
+  }
+  try {
+    await Workmanager().initialize(
+      callbackDispatcher,
+      isInDebugMode: false,
+    );
+    await Workmanager().registerPeriodicTask(
+      'odometer-sync-periodic',
+      _odometerSyncTask,
+      frequency: const Duration(minutes: 15),
+      initialDelay: const Duration(minutes: 15),
+      constraints: Constraints(
+        networkType: NetworkType.connected,
+      ),
+    );
+    // Отдельный цикл критических алертов (эвакуатор / АКБ) при закрытом приложении.
+    await Workmanager().registerPeriodicTask(
+      'telemetry-alert-periodic',
+      _telemetryAlertTask,
+      frequency: const Duration(minutes: 15),
+      initialDelay: const Duration(minutes: 5),
+      constraints: Constraints(
+        networkType: NetworkType.connected,
+      ),
+      existingWorkPolicy: ExistingWorkPolicy.replace,
+    );
+  } catch (e, st) {
+    debugPrint('Workmanager soft-fail: $e\n$st');
+  }
   runApp(const CarSoulApp());
 }
 

@@ -217,11 +217,14 @@ Future<void> showDriveControlsSheet({
   required BuildContext context,
   required ValueListenable<DriveSheetSnapshot> snapshot,
 }) {
+  // Один route: повторный show при уже открытом sheet не создаём снаружи
+  // (см. _driveSheetOpen в MainScreen).
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
     backgroundColor: HubTheme.panelOf(context),
     isScrollControlled: true,
+    useRootNavigator: true,
     builder: (ctx) {
       final maxList = MediaQuery.sizeOf(ctx).height * 0.58;
       return SafeArea(
