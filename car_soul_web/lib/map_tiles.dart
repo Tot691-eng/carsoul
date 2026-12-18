@@ -7,7 +7,7 @@ abstract final class MapTiles {
   static const twoGis = '2gis';
   static const osm = 'osm';
 
-  static const twoGisApiKey = '7134287d-b0c7-4238-beb8-a2214a9213c7';
+  static const twoGisApiKey = '05dd38b4-1fb1-4b3b-9f94-46e2a98eddf2';
   static const yandexTilesApiKey = '41b79029-1641-4f5d-ae1b-920eed6763c7';
 
   static const labels = <String, String>{
