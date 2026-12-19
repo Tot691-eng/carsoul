@@ -207,7 +207,7 @@ class CarFeedService {
 
   static bool _expired(ChatMessage m, DateTime now) {
     final ex = m.expiresAt;
-    if (ex != null) return now.isAfter(ex);
+    if (ex != null) return !now.isBefore(ex);
     final tagged = m.topic != null && m.topic!.isNotEmpty;
     return now.difference(m.timestamp) > (tagged ? taggedTtl : untaggedTtl);
   }

@@ -186,6 +186,7 @@ import '../services/car_memory_service.dart';
 import '../services/car_habit_analyzer.dart';
 import '../services/car_care_engine.dart';
 import '../services/car_feed_service.dart';
+import '../utils/hub_feed_cleanup.dart';
 import 'car_memory_screen.dart';
 
 part 'main_screen_chat.part.dart';
@@ -4280,6 +4281,17 @@ class _MainScreenState extends State<MainScreen>
       });
       unawaited(_engineRunTick());
       _worldOnMovementLabel(text);
+      final liveV = _hubVoltageV;
+      if (liveV != null &&
+          liveV > 0 &&
+          (_liveVoltageHubAlert() == null ||
+              !_liveVoltageHubAlert()!.active)) {
+        _expireResolvedVoltageAlerts();
+        await WidgetDataService.clearVoltageCriticalBanner(_car.id);
+      }
+      if (!_hubChargeOrTow) {
+        _expireResolvedTowAlerts();
+      }
       await _refreshBondScore();
     } catch (_) {}
   }
@@ -6365,6 +6377,10 @@ class _MainScreenState extends State<MainScreen>
       return ChatMessage.ai(
         '$action\n\nSMS открыто. Пока блок не ответит, команда не считается доставленной.',
         emotion: ChatMessageEmotion.warning,
+        topic: FeedTopic.control,
+        feedType: FeedType.event,
+        source: 'command',
+        expiresAt: DateTime.now().add(const Duration(minutes: 8)),
       );
     }
     final delivery = CommandDelivery.feedback(
@@ -6378,7 +6394,14 @@ class _MainScreenState extends State<MainScreen>
         : delivery.tone == 'warning'
             ? ChatMessageEmotion.warning
             : ChatMessageEmotion.alert;
-    return ChatMessage.ai(delivery.text, emotion: emotion);
+    return ChatMessage.ai(
+      delivery.text,
+      emotion: emotion,
+      topic: FeedTopic.control,
+      feedType: FeedType.event,
+      source: 'command',
+      expiresAt: DateTime.now().add(const Duration(minutes: 8)),
+    );
   }
 
   void _addCommandDelivery({
@@ -6408,6 +6431,11 @@ class _MainScreenState extends State<MainScreen>
     _schedulePersistChat();
     unawaited(_refreshDriveSheet());
     unawaited(_speakResponse(message.text));
+    // Демо без телематики: запуск считается состоявшимся сразу.
+    if (Provider.of<AuthProvider>(context, listen: false).isDemoAccount &&
+        CommandDelivery.isEngineStartAction(action)) {
+      _expireStaleControlFeedPosts(includeFailures: true);
+    }
     if (transportOk && !viaSms && !reachedDevice && commandId != null && commandId > 0) {
       unawaited(_watchCommandAck(
         messageId: message.id,
@@ -6424,14 +6452,12 @@ class _MainScreenState extends State<MainScreen>
     if (index < 0 || !mounted) return;
     final old = _messages[index];
     if (old.text == text && old.emotion == emotion) return;
+    // Уже снятый статус запуска не воскрешаем ответом блока.
+    if (old.expiresAt != null && !DateTime.now().isBefore(old.expiresAt!)) {
+      return;
+    }
     setState(() {
-      _messages[index] = ChatMessage(
-        id: old.id,
-        text: text,
-        isUserMessage: false,
-        timestamp: old.timestamp,
-        emotion: emotion,
-      );
+      _messages[index] = old.copyWith(text: text, emotion: emotion);
     });
     _schedulePersistChat();
     unawaited(_refreshDriveSheet());
@@ -6727,6 +6753,12 @@ class _MainScreenState extends State<MainScreen>
         actionLabel: 'Понятно, не напоминать',
         actionType: _kDismissTelemetryAlertAction,
         actionUrl: alertKey,
+        topic: FeedTopic.state,
+        feedType: emo == ChatMessageEmotion.alert
+            ? FeedType.criticalWarning
+            : FeedType.warning,
+        source: 'telemetry',
+        eventKey: 'alert:$alertKey',
       );
     }
     return ChatMessage.ai(msg, emotion: emo);
@@ -6975,6 +7007,7 @@ class _MainScreenState extends State<MainScreen>
 
     if (!towActive) {
       _insightTowWarningAt = null;
+      _expireResolvedTowAlerts();
     } else {
       if (_insightTowWarningAt == null ||
           now.difference(_insightTowWarningAt!) > _kTowAlertRepeat) {
@@ -7013,6 +7046,8 @@ class _MainScreenState extends State<MainScreen>
         if (prevKey != null) {
           await TelemetryAlertPrefs.clearDismiss(_car.id, prevKey);
         }
+        _expireResolvedVoltageAlerts();
+        unawaited(WidgetDataService.clearVoltageCriticalBanner(_car.id));
       } else {
         final (vKey, vMsg, vEmo) = triple;
         var allowVoltageAlert = true;
@@ -8653,10 +8688,13 @@ class _MainScreenState extends State<MainScreen>
         (_chatMoodTextOverride ?? '').trim().isNotEmpty) {
       return _chatMoodTextOverride!.trim();
     }
-    if (_bondTowAlert) {
+    if (_bondTowAlert && (_hubChargeOrTow || _hubVoltageV == null)) {
       return 'Не было зарядки в движении — или эвакуатор';
     }
-    if (_bondBatteryAlert) {
+    final liveNow = _liveVoltageHubAlert();
+    final voltageKnown = _hubVoltageV != null && _hubVoltageV! > 0;
+    final voltageOk = voltageKnown && (liveNow == null || !liveNow.active);
+    if (_bondBatteryAlert && !voltageOk) {
       if (_hubVoltageV != null && _hubVoltageV! > 0) {
         return 'Низкое напряжение АКБ ${_hubVoltageV!.toStringAsFixed(1)} V';
       }
@@ -8665,7 +8703,14 @@ class _MainScreenState extends State<MainScreen>
     final service = (_serviceAlertLine ?? '').trim();
     if (service.isNotEmpty) return service;
     final cached = (_hubCachedAlarmLine ?? '').trim();
-    if (cached.isNotEmpty) return cached;
+    if (cached.isNotEmpty) {
+      final low = cached.toLowerCase();
+      final voltageCached = low.contains('акб') ||
+          low.contains('напряжен') ||
+          low.contains('разряж') ||
+          low.contains('зарядк');
+      if (!(voltageOk && voltageCached)) return cached;
+    }
     return null;
   }
 

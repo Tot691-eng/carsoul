@@ -26,7 +26,7 @@ extension _MainScreenWorld on _MainScreenState {
     if (!isStart && !isStop) return;
     if (_car.id <= 0) return;
     // Новая команда — старые статусы «заводится / всё ещё работает» из ленты.
-    _expireStaleControlFeedPosts();
+    _expireStaleControlFeedPosts(includeFailures: true);
     final prefs = await SharedPreferences.getInstance();
     final now = DateTime.now();
     final auth = Provider.of<AuthProvider>(context, listen: false);
@@ -53,7 +53,10 @@ extension _MainScreenWorld on _MainScreenState {
   }
 
   /// Статусы команд в ленте только пока актуальны: старые сразу снимаем.
-  void _expireStaleControlFeedPosts({String? exceptId}) {
+  void _expireStaleControlFeedPosts({
+    String? exceptId,
+    bool includeFailures = false,
+  }) {
     final now = DateTime.now();
     var changed = false;
     for (var i = 0; i < _messages.length; i++) {
@@ -61,25 +64,66 @@ extension _MainScreenWorld on _MainScreenState {
       if (m.isUserMessage) continue;
       if (exceptId != null && m.id == exceptId) continue;
       if (m.expiresAt != null && !now.isBefore(m.expiresAt!)) continue;
-      final topic = m.topic ?? CarFeedService.inferTopic(m);
-      if (topic != FeedTopic.control) continue;
-      final src = (m.source ?? '').toLowerCase();
-      final key = (m.eventKey ?? '');
-      final low = m.text.toLowerCase();
-      final commandStatus = src == 'telemetry' ||
-          key.startsWith('engine:') ||
-          low.contains('команда') ||
-          low.contains('завожу') ||
-          low.contains('глушу') ||
-          low.contains('запущен') ||
-          low.contains('заглуш') ||
-          low.contains('всё ещё работает') ||
-          low.contains('все еще работает');
-      if (!commandStatus) continue;
+      if (!HubFeedCleanup.isEngineControlStatus(m)) continue;
+      if (!includeFailures && HubFeedCleanup.isEngineFailureStatus(m)) continue;
       _messages[i] = m.copyWith(
-        expiresAt: now,
+        expiresAt: HubFeedCleanup.goneNow(now),
         reaction: m.reaction ?? 'superseded',
       );
+      changed = true;
+    }
+    if (changed && mounted) {
+      setState(() {});
+      _schedulePersistChat();
+    }
+  }
+
+  /// Низкое напряжение снова в норме — снимаем эти предупреждения с главной.
+  void _expireResolvedVoltageAlerts() {
+    final now = DateTime.now();
+    var changed = false;
+    for (var i = 0; i < _messages.length; i++) {
+      final m = _messages[i];
+      if (m.isUserMessage) continue;
+      if (m.expiresAt != null && !now.isBefore(m.expiresAt!)) continue;
+      if (!HubFeedCleanup.isVoltageAlert(m)) continue;
+      _messages[i] = m.copyWith(
+        expiresAt: HubFeedCleanup.goneNow(now),
+        reaction: m.reaction ?? 'resolved',
+      );
+      changed = true;
+    }
+    if (HubFeedCleanup.isCachedVoltageAlarm(_hubCachedAlarmLine)) {
+      _hubCachedAlarmLine = null;
+      changed = true;
+    }
+    if (_bondBatteryAlert) {
+      _bondBatteryAlert = false;
+      changed = true;
+    }
+    if (changed && mounted) {
+      setState(() {});
+      _schedulePersistChat();
+    }
+  }
+
+  /// Движение с низкой зарядкой больше не видно — снимаем тревогу с главной.
+  void _expireResolvedTowAlerts() {
+    final now = DateTime.now();
+    var changed = false;
+    for (var i = 0; i < _messages.length; i++) {
+      final m = _messages[i];
+      if (m.isUserMessage) continue;
+      if (m.expiresAt != null && !now.isBefore(m.expiresAt!)) continue;
+      if (!HubFeedCleanup.isTowAlert(m)) continue;
+      _messages[i] = m.copyWith(
+        expiresAt: HubFeedCleanup.goneNow(now),
+        reaction: m.reaction ?? 'resolved',
+      );
+      changed = true;
+    }
+    if (_bondTowAlert) {
+      _bondTowAlert = false;
       changed = true;
     }
     if (changed && mounted) {
@@ -141,34 +185,29 @@ extension _MainScreenWorld on _MainScreenState {
     await EngineRunStore.save(prefs, _car.id, next);
     if (!mounted) return;
     if (next.phase == EngineRunPhase.idle) _engineWatchTimer?.cancel();
-    // Любой новый факт по команде вытесняет предыдущие статусы в ленте.
-    _expireStaleControlFeedPosts();
     final text = EngineRunLogic.transitionText(transition, evidence);
     final alreadySaid = transition == EngineRunTransition.confirmedRunning &&
         _insightEngineUpAnnounced;
-    if (text != null && !alreadySaid) {
+    // Успешный запуск/остановка: статус сразу уходит с главной, без хвоста.
+    final hideResolved = transition == EngineRunTransition.confirmedRunning ||
+        transition == EngineRunTransition.stopped ||
+        transition == EngineRunTransition.stalled;
+    // Любой новый факт по команде вытесняет предыдущие статусы в ленте.
+    _expireStaleControlFeedPosts(includeFailures: hideResolved);
+    if (hideResolved) {
       if (transition == EngineRunTransition.confirmedRunning) {
         _insightEngineUpAnnounced = true;
       }
-      // Итог команды — коротко в ленте; pending «всё ещё…» не копим на часы.
-      final resolved = next.phase == EngineRunPhase.idle ||
-          transition == EngineRunTransition.confirmedRunning ||
-          transition == EngineRunTransition.stopped ||
-          transition == EngineRunTransition.stalled ||
-          transition == EngineRunTransition.notStarted;
+    } else if (text != null && !alreadySaid) {
       _proactiveDelivery.enqueueMessage(
         ChatMessage.ai(
           text,
-          emotion: transition == EngineRunTransition.confirmedRunning
-              ? ChatMessageEmotion.joy
-              : ChatMessageEmotion.care,
+          emotion: ChatMessageEmotion.care,
           topic: FeedTopic.control,
           feedType: FeedType.event,
           source: 'telemetry',
           eventKey: 'engine:${session.commandAtMs}:${transition.name}',
-          expiresAt: DateTime.now().add(
-            resolved ? const Duration(seconds: 45) : const Duration(minutes: 8),
-          ),
+          expiresAt: DateTime.now().add(const Duration(minutes: 8)),
         ),
       );
     }
