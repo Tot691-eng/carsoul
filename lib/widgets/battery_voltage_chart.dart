@@ -1,12 +1,76 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/battery_voltage_history.dart';
 import '../ui/hub_theme.dart';
 
+const _kChartHiddenKey = 'service_akb_chart_hidden_v1';
+
+/// Окно просмотра графика: масштаб и сдвиг по времени.
+class VoltageChartViewport {
+  const VoltageChartViewport({
+    required this.startMs,
+    required this.endMs,
+  });
+
+  final double startMs;
+  final double endMs;
+
+  double get spanMs => math.max(1, endMs - startMs);
+
+  static VoltageChartViewport full(List<VoltageSample> samples) {
+    if (samples.isEmpty) {
+      return const VoltageChartViewport(startMs: 0, endMs: 1);
+    }
+    final a = samples.first.at.millisecondsSinceEpoch.toDouble();
+    final b = samples.last.at.millisecondsSinceEpoch.toDouble();
+    return VoltageChartViewport(startMs: a, endMs: math.max(a + 1, b));
+  }
+
+  VoltageChartViewport clamped(VoltageChartViewport full, {double minSpanMs = 15 * 60 * 1000}) {
+    final minSpan = math.min(minSpanMs, full.spanMs);
+    var span = spanMs.clamp(minSpan, full.spanMs);
+    var start = startMs;
+    var end = start + span;
+    if (start < full.startMs) {
+      start = full.startMs;
+      end = start + span;
+    }
+    if (end > full.endMs) {
+      end = full.endMs;
+      start = end - span;
+    }
+    if (start < full.startMs) start = full.startMs;
+    return VoltageChartViewport(startMs: start, endMs: end);
+  }
+
+  VoltageChartViewport zoomAround({
+    required VoltageChartViewport full,
+    required double factor,
+    required double focusT,
+  }) {
+    final t = focusT.clamp(0.0, 1.0);
+    final focus = startMs + spanMs * t;
+    final nextSpan = spanMs / factor;
+    return VoltageChartViewport(
+      startMs: focus - nextSpan * t,
+      endMs: focus + nextSpan * (1 - t),
+    ).clamped(full);
+  }
+
+  VoltageChartViewport panByFraction(VoltageChartViewport full, double dxFraction) {
+    final shift = spanMs * dxFraction;
+    return VoltageChartViewport(
+      startMs: startMs - shift,
+      endMs: endMs - shift,
+    ).clamped(full);
+  }
+}
+
 /// Аккуратный график напряжения АКБ с зонами и критичными периодами.
-class BatteryVoltageChartCard extends StatelessWidget {
+class BatteryVoltageChartCard extends StatefulWidget {
   const BatteryVoltageChartCard({
     super.key,
     required this.samples,
@@ -25,28 +89,89 @@ class BatteryVoltageChartCard extends StatelessWidget {
   final ValueChanged<int> onHoursChanged;
 
   @override
+  State<BatteryVoltageChartCard> createState() => _BatteryVoltageChartCardState();
+}
+
+class _BatteryVoltageChartCardState extends State<BatteryVoltageChartCard> {
+  bool _hidden = false;
+  late VoltageChartViewport _full;
+  late VoltageChartViewport _view;
+  late VoltageChartViewport _scaleStartView;
+  double _scaleStartFocusT = 0.5;
+
+  @override
+  void initState() {
+    super.initState();
+    _resetView();
+    _loadHidden();
+  }
+
+  @override
+  void didUpdateWidget(covariant BatteryVoltageChartCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.hours != widget.hours ||
+        oldWidget.samples.length != widget.samples.length ||
+        (widget.samples.isNotEmpty &&
+            oldWidget.samples.isNotEmpty &&
+            (oldWidget.samples.first.at != widget.samples.first.at ||
+                oldWidget.samples.last.at != widget.samples.last.at))) {
+      _resetView();
+    }
+  }
+
+  void _resetView() {
+    _full = VoltageChartViewport.full(widget.samples);
+    _view = _full;
+    _scaleStartView = _full;
+  }
+
+  Future<void> _loadHidden() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final hidden = prefs.getBool(_kChartHiddenKey) ?? false;
+      if (mounted && hidden != _hidden) setState(() => _hidden = hidden);
+    } catch (_) {}
+  }
+
+  Future<void> _toggleHidden() async {
+    final next = !_hidden;
+    setState(() => _hidden = next);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kChartHiddenKey, next);
+    } catch (_) {}
+  }
+
+  void _zoomBy(double factor) {
+    setState(() {
+      _view = _view.zoomAround(full: _full, factor: factor, focusT: 0.5);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final text = HubTheme.textOf(context);
     final muted = HubTheme.mutedTextOf(context);
     final periods = BatteryVoltageHistory.criticalPeriods(
-      samples,
-      supplyV: supplyVoltageV,
+      widget.samples,
+      supplyV: widget.supplyVoltageV,
     );
-    final last = samples.isEmpty ? null : samples.last;
-    final minV = samples.isEmpty
+    final last = widget.samples.isEmpty ? null : widget.samples.last;
+    final minV = widget.samples.isEmpty
         ? null
-        : samples.map((s) => s.voltageV).reduce(math.min);
-    final maxV = samples.isEmpty
+        : widget.samples.map((s) => s.voltageV).reduce(math.min);
+    final maxV = widget.samples.isEmpty
         ? null
-        : samples.map((s) => s.voltageV).reduce(math.max);
-    final lastBand = last?.band(supplyVoltageV) ?? VoltageBand.ok;
+        : widget.samples.map((s) => s.voltageV).reduce(math.max);
+    final lastBand = last?.band(widget.supplyVoltageV) ?? VoltageBand.ok;
+    final zoomed = (_view.spanMs + 1) < _full.spanMs;
 
     return Card(
       elevation: HubTheme.cardElevation,
       color: HubTheme.panelOf(context),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+        padding: const EdgeInsets.fromLTRB(14, 10, 8, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -64,111 +189,209 @@ class BatteryVoltageChartCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                Text(
-                  '$supplyVoltageV В бортсеть',
-                  style: TextStyle(fontSize: 12, color: muted),
+                if (last != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: Text(
+                      '${last.voltageV.toStringAsFixed(2)} В',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: _bandColor(lastBand),
+                      ),
+                    ),
+                  ),
+                IconButton(
+                  tooltip: _hidden ? 'Показать график' : 'Скрыть график',
+                  onPressed: _toggleHidden,
+                  icon: Icon(
+                    _hidden ? Icons.expand_more : Icons.expand_less,
+                    color: muted,
+                  ),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              children: [
-                _PeriodChip(
-                  label: '24 ч',
-                  selected: hours == 24,
-                  onTap: () => onHoursChanged(24),
+            if (_hidden)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(0, 0, 8, 4),
+                child: Text(
+                  'График скрыт. Нажмите стрелку, чтобы открыть.',
+                  style: TextStyle(fontSize: 12.5, color: muted),
                 ),
-                _PeriodChip(
-                  label: '7 дней',
-                  selected: hours == 168,
-                  onTap: () => onHoursChanged(168),
-                ),
-                _PeriodChip(
-                  label: '30 дней',
-                  selected: hours == 720,
-                  onTap: () => onHoursChanged(720),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (loading)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 28),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (error != null && samples.isEmpty)
-              Text(error!, style: TextStyle(color: muted, height: 1.35))
-            else if (samples.isEmpty)
-              Text(
-                'Пока нет истории напряжения. Она появится, когда трекер начнёт присылать данные бортсети.',
-                style: TextStyle(color: muted, height: 1.35),
               )
             else ...[
-              Row(
-                children: [
-                  _StatPill(
-                    label: 'Сейчас',
-                    value: '${last!.voltageV.toStringAsFixed(2)} В',
-                    color: _bandColor(lastBand),
-                  ),
-                  const SizedBox(width: 8),
-                  _StatPill(
-                    label: 'Мин',
-                    value: '${minV!.toStringAsFixed(2)} В',
-                    color: muted,
-                  ),
-                  const SizedBox(width: 8),
-                  _StatPill(
-                    label: 'Макс',
-                    value: '${maxV!.toStringAsFixed(2)} В',
-                    color: muted,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                height: 196,
-                width: double.infinity,
-                child: CustomPaint(
-                  painter: _VoltageChartPainter(
-                    samples: samples,
-                    periods: periods,
-                    supplyV: supplyVoltageV,
-                    textColor: text,
-                    mutedColor: muted,
-                    gridColor: HubTheme.hairlineOf(context),
-                    okColor: HubTheme.statusOk,
-                    warnColor: HubTheme.statusWarn,
-                    criticalColor: HubTheme.primary,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 12,
-                runSpacing: 4,
-                children: [
-                  _LegendDot(color: HubTheme.statusOk, label: 'Норма'),
-                  _LegendDot(color: HubTheme.statusWarn, label: 'Предупреждение'),
-                  _LegendDot(color: HubTheme.primary, label: 'Критично'),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Text(
-                periods.isEmpty
-                    ? 'Критических периодов за выбранный срок нет.'
-                    : 'Критичные и предупреждающие периоды',
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: text,
-                ),
-              ),
-              if (periods.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                ...periods.reversed.take(8).map(
-                      (p) => _PeriodRow(period: p),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Wrap(
+                  spacing: 8,
+                  children: [
+                    _PeriodChip(
+                      label: '24 ч',
+                      selected: widget.hours == 24,
+                      onTap: () => widget.onHoursChanged(24),
                     ),
+                    _PeriodChip(
+                      label: '7 дней',
+                      selected: widget.hours == 168,
+                      onTap: () => widget.onHoursChanged(168),
+                    ),
+                    _PeriodChip(
+                      label: '30 дней',
+                      selected: widget.hours == 720,
+                      onTap: () => widget.onHoursChanged(720),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (widget.loading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 28),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (widget.error != null && widget.samples.isEmpty)
+                Text(widget.error!, style: TextStyle(color: muted, height: 1.35))
+              else if (widget.samples.isEmpty)
+                Text(
+                  'Пока нет истории напряжения. Она появится, когда трекер начнёт присылать данные бортсети.',
+                  style: TextStyle(color: muted, height: 1.35),
+                )
+              else ...[
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Row(
+                    children: [
+                      _StatPill(
+                        label: 'Сейчас',
+                        value: '${last!.voltageV.toStringAsFixed(2)} В',
+                        color: _bandColor(lastBand),
+                      ),
+                      const SizedBox(width: 8),
+                      _StatPill(
+                        label: 'Мин',
+                        value: '${minV!.toStringAsFixed(2)} В',
+                        color: muted,
+                      ),
+                      const SizedBox(width: 8),
+                      _StatPill(
+                        label: 'Макс',
+                        value: '${maxV!.toStringAsFixed(2)} В',
+                        color: muted,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Row(
+                    children: [
+                      Text(
+                        'Щипок — масштаб, сдвиг — влево/вправо',
+                        style: TextStyle(fontSize: 11.5, color: muted),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        tooltip: 'Отдалить',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: zoomed ? () => _zoomBy(0.7) : null,
+                        icon: const Icon(Icons.remove, size: 18),
+                      ),
+                      IconButton(
+                        tooltip: 'Приблизить',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _zoomBy(1.4),
+                        icon: const Icon(Icons.add, size: 18),
+                      ),
+                      if (zoomed)
+                        TextButton(
+                          onPressed: () => setState(_resetView),
+                          child: const Text('Весь срок'),
+                        ),
+                    ],
+                  ),
+                ),
+                SizedBox(
+                  height: 196,
+                  width: double.infinity,
+                  child: LayoutBuilder(
+                    builder: (chartContext, constraints) {
+                      final chartW = math.max(1.0, constraints.maxWidth);
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onScaleStart: (d) {
+                          _scaleStartView = _view;
+                          _scaleStartFocusT =
+                              (d.localFocalPoint.dx / chartW).clamp(0.0, 1.0);
+                        },
+                        onScaleUpdate: (d) {
+                          setState(() {
+                            if (d.pointerCount >= 2) {
+                              _view = _scaleStartView.zoomAround(
+                                full: _full,
+                                factor: d.scale.clamp(0.2, 8.0),
+                                focusT: _scaleStartFocusT,
+                              );
+                            } else {
+                              _view = _view.panByFraction(
+                                _full,
+                                d.focalPointDelta.dx / chartW,
+                              );
+                            }
+                          });
+                        },
+                        child: CustomPaint(
+                          painter: _VoltageChartPainter(
+                            samples: widget.samples,
+                            periods: periods,
+                            supplyV: widget.supplyVoltageV,
+                            view: _view,
+                            mutedColor: muted,
+                            gridColor: HubTheme.hairlineOf(context),
+                            okColor: HubTheme.statusOk,
+                            warnColor: HubTheme.statusWarn,
+                            criticalColor: HubTheme.primary,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    children: [
+                      _LegendDot(color: HubTheme.statusOk, label: 'Норма'),
+                      _LegendDot(color: HubTheme.statusWarn, label: 'Предупреждение'),
+                      _LegendDot(color: HubTheme.primary, label: 'Критично'),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Text(
+                    periods.isEmpty
+                        ? 'Критических периодов за выбранный срок нет.'
+                        : 'Критичные и предупреждающие периоды',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: text,
+                    ),
+                  ),
+                ),
+                if (periods.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  ...periods.reversed.take(8).map(
+                        (p) => Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: _PeriodRow(period: p),
+                        ),
+                      ),
+                ],
               ],
             ],
           ],
@@ -351,7 +574,7 @@ class _VoltageChartPainter extends CustomPainter {
     required this.samples,
     required this.periods,
     required this.supplyV,
-    required this.textColor,
+    required this.view,
     required this.mutedColor,
     required this.gridColor,
     required this.okColor,
@@ -362,7 +585,7 @@ class _VoltageChartPainter extends CustomPainter {
   final List<VoltageSample> samples;
   final List<VoltageCriticalPeriod> periods;
   final int supplyV;
-  final Color textColor;
+  final VoltageChartViewport view;
   final Color mutedColor;
   final Color gridColor;
   final Color okColor;
@@ -383,7 +606,13 @@ class _VoltageChartPainter extends CustomPainter {
       math.max(1, size.height - top - bottom),
     );
 
-    final values = samples.map((s) => s.voltageV);
+    final visible = samples
+        .where((s) {
+          final t = s.at.millisecondsSinceEpoch.toDouble();
+          return t >= view.startMs - 1 && t <= view.endMs + 1;
+        })
+        .toList();
+    final values = (visible.isEmpty ? samples : visible).map((s) => s.voltageV);
     var yMin = values.reduce(math.min);
     var yMax = values.reduce(math.max);
     final parkCrit = supplyV >= 24 ? 21.0 : 10.5;
@@ -400,15 +629,16 @@ class _VoltageChartPainter extends CustomPainter {
       return plot.bottom - t * plot.height;
     }
 
-    double xOf(DateTime t) {
-      final a = samples.first.at.millisecondsSinceEpoch.toDouble();
-      final b = samples.last.at.millisecondsSinceEpoch.toDouble();
-      if ((b - a).abs() < 1) return plot.left;
-      final x = (t.millisecondsSinceEpoch - a) / (b - a);
-      return plot.left + x.clamp(0.0, 1.0) * plot.width;
+    double xOfMs(double ms) {
+      final x = (ms - view.startMs) / view.spanMs;
+      return plot.left + x * plot.width;
     }
 
-    // Зоны порогов (стоянка / норма заряда).
+    double xOf(DateTime t) => xOfMs(t.millisecondsSinceEpoch.toDouble());
+
+    canvas.save();
+    canvas.clipRect(plot);
+
     final warnPaint = Paint()..color = warnColor.withValues(alpha: 0.08);
     final critPaint = Paint()..color = criticalColor.withValues(alpha: 0.08);
     canvas.drawRect(
@@ -420,7 +650,6 @@ class _VoltageChartPainter extends CustomPainter {
       critPaint,
     );
 
-    // Критичные периоды по времени.
     for (final p in periods) {
       final paint = Paint()
         ..color = (p.band == VoltageBand.critical ? criticalColor : warnColor)
@@ -431,24 +660,6 @@ class _VoltageChartPainter extends CustomPainter {
       );
     }
 
-    final grid = Paint()
-      ..color = gridColor
-      ..strokeWidth = 1;
-    for (var i = 0; i <= 3; i++) {
-      final v = yMin + (yMax - yMin) * (i / 3);
-      final y = yOf(v);
-      canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), grid);
-      final tp = TextPainter(
-        text: TextSpan(
-          text: v.toStringAsFixed(1),
-          style: TextStyle(fontSize: 10, color: mutedColor),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, Offset(2, y - tp.height / 2));
-    }
-
-    // Линия с цветом по уровню точки.
     for (var i = 1; i < samples.length; i++) {
       final a = samples[i - 1];
       final b = samples[i];
@@ -467,10 +678,27 @@ class _VoltageChartPainter extends CustomPainter {
         paint,
       );
     }
+    canvas.restore();
 
-    // Подписи оси времени.
-    final startLbl = _short(samples.first.at);
-    final endLbl = _short(samples.last.at);
+    final grid = Paint()
+      ..color = gridColor
+      ..strokeWidth = 1;
+    for (var i = 0; i <= 3; i++) {
+      final v = yMin + (yMax - yMin) * (i / 3);
+      final y = yOf(v);
+      canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), grid);
+      final tp = TextPainter(
+        text: TextSpan(
+          text: v.toStringAsFixed(1),
+          style: TextStyle(fontSize: 10, color: mutedColor),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(2, y - tp.height / 2));
+    }
+
+    final startLbl = _short(DateTime.fromMillisecondsSinceEpoch(view.startMs.round()));
+    final endLbl = _short(DateTime.fromMillisecondsSinceEpoch(view.endMs.round()));
     final sTp = TextPainter(
       text: TextSpan(text: startLbl, style: TextStyle(fontSize: 10, color: mutedColor)),
       textDirection: TextDirection.ltr,
@@ -495,6 +723,8 @@ class _VoltageChartPainter extends CustomPainter {
   bool shouldRepaint(covariant _VoltageChartPainter oldDelegate) {
     return oldDelegate.samples != samples ||
         oldDelegate.periods != periods ||
-        oldDelegate.supplyV != supplyV;
+        oldDelegate.supplyV != supplyV ||
+        oldDelegate.view.startMs != view.startMs ||
+        oldDelegate.view.endMs != view.endMs;
   }
 }
