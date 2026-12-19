@@ -50,6 +50,8 @@ class CarPushNotificationService {
   static FlutterLocalNotificationsPlugin get plugin => _plugin;
 
   static bool _initialized = false;
+  static Future<void>? _initFuture;
+  static bool _launchDetailsHandled = false;
 
   /// Если [MainScreen] уже открыт — переключить вкладку сразу.
   static void Function(String tab)? onNavigateTab;
@@ -143,7 +145,11 @@ class CarPushNotificationService {
     ];
   }
 
-  static Future<void> initialize() async {
+  static Future<void> initialize() {
+    return _initFuture ??= _initializeBody();
+  }
+
+  static Future<void> _initializeBody() async {
     if (_initialized) return;
 
     tz_data.initializeTimeZones();
@@ -167,6 +173,9 @@ class CarPushNotificationService {
     _initialized = true;
 
     // Холодный старт по тапу локального пуша: callback может не прийти.
+    // Один раз за процесс — иначе повторный open с иконки снова применит тот же tap.
+    if (_launchDetailsHandled) return;
+    _launchDetailsHandled = true;
     try {
       final launch = await _plugin.getNotificationAppLaunchDetails();
       if (launch?.didNotificationLaunchApp == true &&

@@ -2610,6 +2610,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final storedTs = TelemetryTimeUtils.parseUtc(
       prefs.getString('car_${widget.car.id}_last_telemetry_ts'),
     );
+    if (!mounted) return;
     setState(() {
       if (storedTs != null) {
         _carTelemetryAt[widget.car.id] = storedTs;

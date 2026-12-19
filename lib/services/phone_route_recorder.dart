@@ -8,6 +8,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/geo_point.dart';
+import '../navigation/phone_fix_filter.dart';
+import '../navigation/vehicle_position.dart';
+import '../utils/gps_segment_filter.dart';
 import 'gpx_service.dart';
 
 /// Запись поездки GPS телефона. Точки пишутся на диск, закрытие приложения
@@ -32,11 +35,22 @@ class PhoneRouteRecorder extends ChangeNotifier {
   Timer? _clockTimer;
   bool _restored = false;
 
+  /// Каждый принятый фикс идёт через фильтр; в трек попадает прореженное.
+  final PhoneFixFilter _filter = PhoneFixFilter(maxAccuracyM: 50);
+
+  /// Сглаженный фикс на каждый отсчёт GPS (~1 Гц) — им пользуется ведение.
+  /// Отдельно от общего notifyListeners: экраны с таймером не дёргаются чаще.
+  final ValueNotifier<GeoFix?> liveFix = ValueNotifier<GeoFix?>(null);
+
   bool get recording => _recording;
 
   /// Точка идущей записи. Карта берёт её и не открывает второй GPS.
-  GeoPoint? get livePoint =>
-      _recording && _points.isNotEmpty ? _points.last : null;
+  GeoPoint? get livePoint {
+    if (!_recording) return null;
+    final live = liveFix.value;
+    if (live != null) return GeoPoint(live.lat, live.lon);
+    return _points.isNotEmpty ? _points.last : null;
+  }
 
   DateTime? get liveAtUtc {
     if (!_recording || _times.isEmpty) return null;
@@ -59,6 +73,15 @@ class PhoneRouteRecorder extends ChangeNotifier {
       ? Duration.zero
       : DateTime.now().difference(_startedAt!);
   List<GeoPoint> get points => List.unmodifiable(_points);
+
+  /// Кусок трека [start, end) без копии всего списка — карта рисует по частям.
+  List<GeoPoint> pointsRange(int start, int end) {
+    final n = _points.length;
+    final a = start.clamp(0, n);
+    final b = end.clamp(a, n);
+    return _points.sublist(a, b);
+  }
+
   DateTime? get startedAt => _startedAt;
 
   Future<void> restoreIfActive() async {
@@ -89,9 +112,25 @@ class PhoneRouteRecorder extends ChangeNotifier {
       ..clear()
       ..addAll(_decodeDoubles(map['accuracies']));
     if (_points.isNotEmpty) parkedAt = _points.last;
+    var perm = await Geolocator.checkPermission();
+    if (perm == LocationPermission.denied ||
+        perm == LocationPermission.deniedForever) {
+      // Не стартуем FGS без разрешения — иначе Android может убить процесс.
+      _recording = false;
+      await _persist();
+      notifyListeners();
+      return;
+    }
     _recording = true;
     notifyListeners();
-    await _listen();
+    try {
+      await _listen();
+    } catch (e) {
+      debugPrint('PhoneRouteRecorder.restoreIfActive: $e');
+      _recording = false;
+      await _persist();
+      notifyListeners();
+    }
   }
 
   Future<bool> start({int? forCarId}) async {
@@ -109,6 +148,8 @@ class PhoneRouteRecorder extends ChangeNotifier {
     _times.clear();
     _speeds.clear();
     _accuracies.clear();
+    _filter.reset();
+    liveFix.value = null;
     _distanceM = 0;
     _startedAt = DateTime.now();
     parkedAt = null;
@@ -119,12 +160,15 @@ class PhoneRouteRecorder extends ChangeNotifier {
     return true;
   }
 
+  /// Один профиль на всю запись — навигационный. Поток у плагина общий,
+  /// и перезапуск ради ведения мог бы оборвать запись в фоне; шаг трека
+  /// задаёт не distanceFilter, а прореживание в [_onPosition].
   LocationSettings _settings() {
     if (Platform.isAndroid) {
       return AndroidSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: 8,
-        intervalDuration: const Duration(seconds: 4),
+        accuracy: LocationAccuracy.bestForNavigation,
+        distanceFilter: 0,
+        intervalDuration: const Duration(seconds: 1),
         foregroundNotificationConfig: const ForegroundNotificationConfig(
           notificationTitle: 'CarSoul записывает поездку',
           notificationText: 'Маршрут сохранится, даже если свернуть приложение',
@@ -133,9 +177,19 @@ class PhoneRouteRecorder extends ChangeNotifier {
         ),
       );
     }
+    if (Platform.isIOS) {
+      return AppleSettings(
+        accuracy: LocationAccuracy.bestForNavigation,
+        activityType: ActivityType.automotiveNavigation,
+        distanceFilter: 0,
+        pauseLocationUpdatesAutomatically: false,
+        showBackgroundLocationIndicator: true,
+        allowBackgroundLocationUpdates: true,
+      );
+    }
     return const LocationSettings(
-      accuracy: LocationAccuracy.high,
-      distanceFilter: 8,
+      accuracy: LocationAccuracy.bestForNavigation,
+      distanceFilter: 0,
     );
   }
 
@@ -150,7 +204,7 @@ class PhoneRouteRecorder extends ChangeNotifier {
       _sub = Geolocator.getPositionStream(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.high,
-          distanceFilter: 8,
+          distanceFilter: 0,
         ),
       ).listen(_onPosition, onError: (_) {});
     }
@@ -167,21 +221,59 @@ class PhoneRouteRecorder extends ChangeNotifier {
 
   void _onPosition(Position pos) {
     if (!_recording) return;
-    if (pos.accuracy > 50) return;
-    final p = GeoPoint(pos.latitude, pos.longitude);
+    final double? speed =
+        (pos.speed.isFinite && pos.speed >= 0) ? pos.speed : null;
+    final heading = pos.heading;
+    final fix = _filter.filter(
+      GeoFix(
+        lat: pos.latitude,
+        lon: pos.longitude,
+        at: pos.timestamp.toUtc(),
+        source: PositionSourceKind.phone,
+        accuracyM: pos.accuracy,
+        speedMps: speed,
+        // Курс GPS на малой скорости — шум.
+        courseDeg: (heading.isFinite && heading >= 0 && (speed ?? 0) >= 1.2)
+            ? heading
+            : null,
+      ),
+    );
+    if (fix == null) return;
+    liveFix.value = fix;
+
+    final p = GeoPoint(fix.lat, fix.lon);
+    final atMs = fix.at.millisecondsSinceEpoch;
     if (_points.isNotEmpty) {
       final prev = _points.last;
       final d = Geolocator.distanceBetween(prev.lat, prev.lon, p.lat, p.lon);
-      if (d < 8) return;
       final dt = _times.isEmpty
-          ? null
-          : (pos.timestamp.millisecondsSinceEpoch - _times.last) / 1000.0;
-      if (dt != null && dt > 0 && (d / dt) > 70) return;
+          ? double.infinity
+          : (atMs - _times.last) / 1000.0;
+      double? turn;
+      if (_points.length >= 2 && d >= GpsSegmentFilter.recordMinStepM) {
+        final before = _points[_points.length - 2];
+        final was = Geolocator.bearingBetween(
+          before.lat,
+          before.lon,
+          prev.lat,
+          prev.lon,
+        );
+        final now = Geolocator.bearingBetween(prev.lat, prev.lon, p.lat, p.lon);
+        turn = (now - was + 540.0) % 360.0 - 180.0;
+      }
+      if (!GpsSegmentFilter.shouldStoreRecordPoint(
+        stepM: d,
+        dtSeconds: dt,
+        headingChangeDeg: turn,
+      )) {
+        return;
+      }
+      if (dt.isFinite && dt > 0 && (d / dt) > 70) return;
       _distanceM += d;
     }
     _points.add(p);
-    _times.add(pos.timestamp.toUtc().millisecondsSinceEpoch);
-    _speeds.add(pos.speed < 0 ? 0 : pos.speed * 3.6);
+    _times.add(atMs);
+    _speeds.add((fix.speedMps ?? 0) * 3.6);
     _accuracies.add(pos.accuracy);
     parkedAt = p;
     unawaited(_rememberCarFix(p, isStart: _points.length == 1));
@@ -256,6 +348,8 @@ class PhoneRouteRecorder extends ChangeNotifier {
     _accuracies.clear();
     _distanceM = 0;
     _startedAt = null;
+    _filter.reset();
+    liveFix.value = null;
   }
 
   Future<File> _storageFile() async {

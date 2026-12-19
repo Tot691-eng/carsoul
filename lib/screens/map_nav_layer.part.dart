@@ -331,8 +331,9 @@ extension _MapScreenNavLayer on _MapScreenState {
   /// Виджет Яндекс-карты для тика слоя ведения. Если на кадре ничего не
   /// изменилось, возвращает прежний экземпляр — плагин даже не сравнивает.
   Widget _yandexMapForTick() {
-    final key = 'yandex_map_${widget.car.id}_'
-        'i${(_mapkitIconsReady && _mapkitCarIcon != null) ? 1 : 0}';
+    // Ключ стабилен: смена иконок не должна пересоздавать MapView —
+    // повторный inflate native MapKit на старте часто роняет процесс.
+    final key = 'yandex_map_${widget.car.id}';
     if (key != _yxMapKey) {
       _yxMapKey = key;
       _dropYandexMapHost();

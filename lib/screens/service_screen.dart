@@ -21,6 +21,8 @@ import 'nearest_service_stations_screen.dart';
 import 'nearest_inspection_stations_screen.dart';
 import 'parts_search_screen.dart';
 import '../widgets/service_actions_panel.dart';
+import '../widgets/battery_voltage_chart.dart';
+import '../services/battery_voltage_history.dart';
 import '../utils/app_locale.dart';
 
 /// Одна рекомендация: id для сохранения, заголовок, описание, компонент для связи с ремонтами
@@ -105,6 +107,10 @@ class _ServiceScreenState extends State<ServiceScreen> {
   Map<String, int> _componentIntervalKm = {};
   Map<String, int> _componentIntervalDays = {};
   double _satelliteDeltaKm = 0;
+  int _voltageHours = 168;
+  bool _voltageLoading = false;
+  String? _voltageError;
+  List<VoltageSample> _voltageSamples = const [];
 
   DistanceFormat get _df => DistanceFormat.of(context);
 
@@ -169,7 +175,47 @@ class _ServiceScreenState extends State<ServiceScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _startMileageAutoRefresh();
       _syncServerBaseMileage();
+      unawaited(_loadVoltageHistory());
     });
+  }
+
+  Future<void> _loadVoltageHistory() async {
+    if (!mounted) return;
+    setState(() {
+      _voltageLoading = true;
+      _voltageError = null;
+    });
+    try {
+      final auth = Provider.of<AuthProvider>(context, listen: false);
+      if (auth.isOfflineStyleAccount || widget.car.id <= 0) {
+        if (mounted) {
+          setState(() {
+            _voltageSamples = const [];
+            _voltageLoading = false;
+          });
+        }
+        return;
+      }
+      final raw = await auth.apiService.getTelemetryVoltageHistory(
+        widget.car.id,
+        hours: _voltageHours,
+      );
+      final items = raw['items'];
+      final parsed = items is List
+          ? BatteryVoltageHistory.parseItems(items)
+          : const <VoltageSample>[];
+      if (!mounted) return;
+      setState(() {
+        _voltageSamples = parsed;
+        _voltageLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _voltageError = 'Не удалось загрузить график напряжения.';
+        _voltageLoading = false;
+      });
+    }
   }
 
   Future<void> _syncServerBaseMileage() async {
@@ -738,6 +784,20 @@ class _ServiceScreenState extends State<ServiceScreen> {
                 children: [
                   // 1. Карточка с полной информацией об автомобиле (имя, VIN, марка, модель, пробег)
                   _buildCarInfoCard(context),
+                  const SizedBox(height: 16),
+
+                  BatteryVoltageChartCard(
+                    samples: _voltageSamples,
+                    supplyVoltageV: widget.car.supplyVoltageV >= 24 ? 24 : 12,
+                    hours: _voltageHours,
+                    loading: _voltageLoading,
+                    error: _voltageError,
+                    onHoursChanged: (h) {
+                      if (h == _voltageHours) return;
+                      setState(() => _voltageHours = h);
+                      unawaited(_loadVoltageHistory());
+                    },
+                  ),
                   const SizedBox(height: 16),
 
                   // Подсказка: внести данные о последних заменах или ждать от СТО
@@ -1559,6 +1619,7 @@ class _ServiceScreenState extends State<ServiceScreen> {
     await _loadComponentEstimated();
     await _loadComponentMeta();
     await _loadComponentIntervals();
+    await _loadVoltageHistory();
     await Future.delayed(const Duration(milliseconds: 500));
     if (mounted) setState(() => _isLoading = false);
   }

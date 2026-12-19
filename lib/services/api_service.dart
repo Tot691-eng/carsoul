@@ -1852,6 +1852,54 @@ class ApiService {
     return await get('/telemetry/$carId/sensors');
   }
 
+  /// История напряжения АКБ / бортсети.
+  /// Backend: GET /api/v1/telemetry/{car_id}/voltage-history?hours=&limit=
+  Future<Map<String, dynamic>> getTelemetryVoltageHistory(
+    int carId, {
+    int hours = 168,
+    int limit = 360,
+  }) async {
+    final uri = Uri.parse('$baseUrl/telemetry/$carId/voltage-history').replace(
+      queryParameters: {
+        'hours': hours.toString(),
+        'limit': limit.toString(),
+      },
+    );
+    const endpoint = '/telemetry/voltage-history';
+    late http.Response response;
+    try {
+      response = await http
+          .get(uri, headers: _getHeaders())
+          .timeout(_timeoutFor(endpoint));
+    } on TimeoutException {
+      throw Exception('Превышено время ожидания ответа сервера');
+    } on SocketException catch (e) {
+      throw Exception('Ошибка подключения: $e');
+    }
+    if (response.statusCode == 401 && await _tryRefreshToken()) {
+      response = await http
+          .get(uri, headers: _getHeaders())
+          .timeout(_timeoutFor(endpoint));
+    }
+    if (response.statusCode == 200) {
+      return json.decode(response.body) as Map<String, dynamic>;
+    }
+    final status = response.statusCode;
+    String? detail;
+    try {
+      final body = json.decode(response.body);
+      if (body is Map && body['detail'] != null) {
+        detail = body['detail'].toString();
+      }
+    } catch (_) {}
+    if (status == 401) {
+      throw ApiUnauthorizedException(detail ?? 'Сессия истекла. Войдите снова.');
+    }
+    throw Exception(
+      'Ошибка API ${response.statusCode}: ${uri.path}${detail != null ? ' ($detail)' : ''}',
+    );
+  }
+
   /// Отправить удалённую команду на автомобиль по TCP через внутреннюю телематику.
   /// Backend: POST /api/v1/telemetry/{car_id}/command
   Future<Map<String, dynamic>> sendTelemetryCommand(int carId, String command) async {
@@ -1872,6 +1920,14 @@ class ApiService {
   }
 
   /// Статус команды из очереди: queued, sent, responded, failed.
+  /// Поездки трекера за последние дни: начало, конец, расстояние.
+  Future<Map<String, dynamic>> getTelemetryTrips(
+    int carId, {
+    int days = 45,
+  }) async {
+    return await get('/telemetry/$carId/trips?days=$days');
+  }
+
   Future<Map<String, dynamic>> getTelemetryCommandStatus(
     int carId,
     int commandId,

@@ -496,6 +496,8 @@ class _MainScreenState extends State<MainScreen>
   /// Меню Старт уже открывается/открыто — не плодим несколько bottom sheet.
   bool _driveSheetOpen = false;
   bool _driveSosSheetOpen = false;
+  bool _pushConsumeBusy = false;
+  bool _pushConsumeAgain = false;
   /// Free / без трекера уже показали своё сообщение — не дублируем fail.
   bool _remoteCommandUserNotified = false;
   // --- Мир автомобиля: двигатель по фактам, лента, память, события ---
@@ -638,7 +640,8 @@ class _MainScreenState extends State<MainScreen>
       }
       return;
     });
-    _consumePendingOpenTab();
+    // Виджет/пуш — только после хаба холодного старта (см. microtask),
+    // иначе MapKit поднимается на первых кадрах и процесс может закрыться.
     // Push open — поверх хаба холодного старта.
     CarPushNotificationService.onNavigateTab = (_) {
       unawaited(_consumePendingPushOpen());
@@ -2141,15 +2144,23 @@ class _MainScreenState extends State<MainScreen>
       return;
     }
     if (t == 'map') {
-      setState(() {
-        _currentIndex = 1;
-        _chatOpen = false;
-        _resetMapSlot();
-        TelemetryPollGate.mapTabActive = true;
+      // Даём хабу отрисоваться, затем карта. Не сбрасываем уже живой MapScreen.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        Future<void>.delayed(const Duration(milliseconds: 350), () {
+          if (!mounted) return;
+          setState(() {
+            _currentIndex = 1;
+            _chatOpen = false;
+            if (_mapSlotCarId != _car.id) {
+              _resetMapSlot();
+            }
+            TelemetryPollGate.mapTabActive = true;
+          });
+          unawaited(_restartChatTelemetryTimer());
+          unawaited(_mergeChatFromStorage());
+          unawaited(_tickSocialEngagement());
+        });
       });
-      unawaited(_restartChatTelemetryTimer());
-      unawaited(_mergeChatFromStorage());
-      unawaited(_tickSocialEngagement());
       return;
     }
     // Автоновости и прочие алерты → чат + прокрутка к сообщению.
@@ -2159,6 +2170,22 @@ class _MainScreenState extends State<MainScreen>
   }
 
   Future<void> _consumePendingPushOpen() async {
+    if (_pushConsumeBusy) {
+      _pushConsumeAgain = true;
+      return;
+    }
+    _pushConsumeBusy = true;
+    try {
+      do {
+        _pushConsumeAgain = false;
+        await _consumePendingPushOpenBody();
+      } while (_pushConsumeAgain && mounted);
+    } finally {
+      _pushConsumeBusy = false;
+    }
+  }
+
+  Future<void> _consumePendingPushOpenBody() async {
     final pending = await CarPushNotificationService.consumePendingPushOpen();
     if (!mounted || !pending.hasAny) return;
 
