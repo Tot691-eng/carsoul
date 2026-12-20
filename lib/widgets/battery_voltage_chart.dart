@@ -166,12 +166,29 @@ class _BatteryVoltageChartCardState extends State<BatteryVoltageChartCard> {
     final lastBand = last?.band(widget.supplyVoltageV) ?? VoltageBand.ok;
     final zoomed = (_view.spanMs + 1) < _full.spanMs;
 
+    final theme = Theme.of(context);
+    final titleStyle = (theme.textTheme.titleMedium ?? const TextStyle()).copyWith(
+      fontSize: 18,
+      fontWeight: FontWeight.w700,
+      color: text,
+    );
+    final bodyStyle = (theme.textTheme.bodyMedium ?? const TextStyle()).copyWith(
+      color: muted,
+      height: 1.35,
+    );
+    final hintStyle = (theme.textTheme.bodySmall ?? const TextStyle()).copyWith(
+      fontSize: 12,
+      color: muted,
+      height: 1.3,
+    );
+
     return Card(
       elevation: HubTheme.cardElevation,
       color: HubTheme.panelOf(context),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      shape: RoundedRectangleBorder(borderRadius: HubTheme.panelRadius),
+      clipBehavior: Clip.antiAlias,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 8, 12),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -182,20 +199,18 @@ class _BatteryVoltageChartCardState extends State<BatteryVoltageChartCard> {
                 Expanded(
                   child: Text(
                     'Напряжение АКБ',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: text,
-                    ),
+                    style: titleStyle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
                 if (last != null)
                   Padding(
-                    padding: const EdgeInsets.only(right: 4),
+                    padding: const EdgeInsets.only(right: 2),
                     child: Text(
                       '${last.voltageV.toStringAsFixed(2)} В',
-                      style: TextStyle(
-                        fontSize: 13,
+                      style: (theme.textTheme.labelLarge ?? const TextStyle())
+                          .copyWith(
                         fontWeight: FontWeight.w700,
                         color: _bandColor(lastBand),
                       ),
@@ -204,6 +219,7 @@ class _BatteryVoltageChartCardState extends State<BatteryVoltageChartCard> {
                 IconButton(
                   tooltip: _hidden ? 'Показать график' : 'Скрыть график',
                   onPressed: _toggleHidden,
+                  visualDensity: VisualDensity.compact,
                   icon: Icon(
                     _hidden ? Icons.expand_more : Icons.expand_less,
                     color: muted,
@@ -212,36 +228,31 @@ class _BatteryVoltageChartCardState extends State<BatteryVoltageChartCard> {
               ],
             ),
             if (_hidden)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(0, 0, 8, 4),
-                child: Text(
-                  'График скрыт. Нажмите стрелку, чтобы открыть.',
-                  style: TextStyle(fontSize: 12.5, color: muted),
-                ),
+              Text(
+                'График скрыт. Нажмите стрелку, чтобы открыть.',
+                style: hintStyle,
               )
             else ...[
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: Wrap(
-                  spacing: 8,
-                  children: [
-                    _PeriodChip(
-                      label: '24 ч',
-                      selected: widget.hours == 24,
-                      onTap: () => widget.onHoursChanged(24),
-                    ),
-                    _PeriodChip(
-                      label: '7 дней',
-                      selected: widget.hours == 168,
-                      onTap: () => widget.onHoursChanged(168),
-                    ),
-                    _PeriodChip(
-                      label: '30 дней',
-                      selected: widget.hours == 720,
-                      onTap: () => widget.onHoursChanged(720),
-                    ),
-                  ],
-                ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _PeriodChip(
+                    label: '24 ч',
+                    selected: widget.hours == 24,
+                    onTap: () => widget.onHoursChanged(24),
+                  ),
+                  _PeriodChip(
+                    label: '7 дней',
+                    selected: widget.hours == 168,
+                    onTap: () => widget.onHoursChanged(168),
+                  ),
+                  _PeriodChip(
+                    label: '30 дней',
+                    selected: widget.hours == 720,
+                    onTap: () => widget.onHoursChanged(720),
+                  ),
+                ],
               ),
               const SizedBox(height: 12),
               if (widget.loading)
@@ -250,67 +261,71 @@ class _BatteryVoltageChartCardState extends State<BatteryVoltageChartCard> {
                   child: Center(child: CircularProgressIndicator()),
                 )
               else if (widget.error != null && widget.samples.isEmpty)
-                Text(widget.error!, style: TextStyle(color: muted, height: 1.35))
+                Text(widget.error!, style: bodyStyle)
               else if (widget.samples.isEmpty)
                 Text(
                   'Пока нет истории напряжения. Она появится, когда трекер начнёт присылать данные бортсети.',
-                  style: TextStyle(color: muted, height: 1.35),
+                  style: bodyStyle,
                 )
               else ...[
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: Row(
-                    children: [
-                      _StatPill(
-                        label: 'Сейчас',
-                        value: '${last!.voltageV.toStringAsFixed(2)} В',
-                        color: _bandColor(lastBand),
-                      ),
-                      const SizedBox(width: 8),
-                      _StatPill(
-                        label: 'Мин',
-                        value: '${minV!.toStringAsFixed(2)} В',
-                        color: muted,
-                      ),
-                      const SizedBox(width: 8),
-                      _StatPill(
-                        label: 'Макс',
-                        value: '${maxV!.toStringAsFixed(2)} В',
-                        color: muted,
-                      ),
-                    ],
-                  ),
+                Row(
+                  children: [
+                    _StatPill(
+                      label: 'Сейчас',
+                      value: '${last!.voltageV.toStringAsFixed(2)} В',
+                      color: _bandColor(lastBand),
+                    ),
+                    const SizedBox(width: 8),
+                    _StatPill(
+                      label: 'Мин',
+                      value: '${minV!.toStringAsFixed(2)} В',
+                      color: text,
+                    ),
+                    const SizedBox(width: 8),
+                    _StatPill(
+                      label: 'Макс',
+                      value: '${maxV!.toStringAsFixed(2)} В',
+                      color: text,
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 8),
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: Row(
-                    children: [
-                      Text(
-                        'Щипок — масштаб, сдвиг — влево/вправо',
-                        style: TextStyle(fontSize: 11.5, color: muted),
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        tooltip: 'Отдалить',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: zoomed ? () => _zoomBy(0.7) : null,
-                        icon: const Icon(Icons.remove, size: 18),
-                      ),
-                      IconButton(
-                        tooltip: 'Приблизить',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () => _zoomBy(1.4),
-                        icon: const Icon(Icons.add, size: 18),
-                      ),
-                      if (zoomed)
-                        TextButton(
-                          onPressed: () => setState(_resetView),
-                          child: const Text('Весь срок'),
-                        ),
-                    ],
-                  ),
+                const SizedBox(height: 10),
+                Text(
+                  'Щипок — масштаб, сдвиг — влево или вправо',
+                  style: hintStyle,
                 ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    _ChartIconButton(
+                      tooltip: 'Отдалить',
+                      icon: Icons.remove,
+                      onPressed: zoomed ? () => _zoomBy(0.7) : null,
+                    ),
+                    const SizedBox(width: 8),
+                    _ChartIconButton(
+                      tooltip: 'Приблизить',
+                      icon: Icons.add,
+                      onPressed: () => _zoomBy(1.4),
+                    ),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: zoomed ? () => setState(_resetView) : null,
+                      style: TextButton.styleFrom(
+                        foregroundColor: HubTheme.primary,
+                        disabledForegroundColor: muted,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 36),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        textStyle: (theme.textTheme.labelLarge ??
+                                const TextStyle())
+                            .copyWith(fontWeight: FontWeight.w600),
+                      ),
+                      child: const Text('Весь срок'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
                 SizedBox(
                   height: 196,
                   width: double.infinity,
@@ -351,6 +366,7 @@ class _BatteryVoltageChartCardState extends State<BatteryVoltageChartCard> {
                             okColor: HubTheme.statusOk,
                             warnColor: HubTheme.statusWarn,
                             criticalColor: HubTheme.primary,
+                            labelStyle: hintStyle.copyWith(fontSize: 10),
                           ),
                         ),
                       );
@@ -358,38 +374,30 @@ class _BatteryVoltageChartCardState extends State<BatteryVoltageChartCard> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: Wrap(
-                    spacing: 12,
-                    runSpacing: 4,
-                    children: [
-                      _LegendDot(color: HubTheme.statusOk, label: 'Норма'),
-                      _LegendDot(color: HubTheme.statusWarn, label: 'Предупреждение'),
-                      _LegendDot(color: HubTheme.primary, label: 'Критично'),
-                    ],
-                  ),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 4,
+                  children: [
+                    _LegendDot(color: HubTheme.statusOk, label: 'Норма'),
+                    _LegendDot(color: HubTheme.statusWarn, label: 'Предупреждение'),
+                    _LegendDot(color: HubTheme.primary, label: 'Критично'),
+                  ],
                 ),
                 const SizedBox(height: 12),
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: Text(
-                    periods.isEmpty
-                        ? 'Критических периодов за выбранный срок нет.'
-                        : 'Критичные и предупреждающие периоды',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: text,
-                    ),
+                Text(
+                  periods.isEmpty
+                      ? 'Критических периодов за выбранный срок нет.'
+                      : 'Критичные и предупреждающие периоды',
+                  style: (theme.textTheme.titleSmall ?? const TextStyle())
+                      .copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: text,
                   ),
                 ),
                 if (periods.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   ...periods.reversed.take(8).map(
-                        (p) => Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: _PeriodRow(period: p),
-                        ),
+                        (p) => _PeriodRow(period: p),
                       ),
                 ],
               ],
@@ -425,14 +433,64 @@ class _PeriodChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ChoiceChip(
-      label: Text(label),
-      selected: selected,
-      onSelected: (_) => onTap(),
-      selectedColor: HubTheme.primary.withValues(alpha: 0.14),
-      labelStyle: TextStyle(
-        color: selected ? HubTheme.primary : HubTheme.textOf(context),
-        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+    final theme = Theme.of(context);
+    return Material(
+      color: selected
+          ? HubTheme.primary.withValues(alpha: 0.12)
+          : HubTheme.subtleFillOf(context),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Text(
+            label,
+            style: (theme.textTheme.labelLarge ?? const TextStyle()).copyWith(
+              color: selected ? HubTheme.primary : HubTheme.textOf(context),
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ChartIconButton extends StatelessWidget {
+  const _ChartIconButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: HubTheme.subtleFillOf(context),
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onPressed,
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: Icon(
+              icon,
+              size: 18,
+              color: enabled
+                  ? HubTheme.textOf(context)
+                  : HubTheme.mutedTextOf(context),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -461,12 +519,18 @@ class _StatPill extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(label, style: TextStyle(fontSize: 11, color: HubTheme.mutedTextOf(context))),
+            Text(
+              label,
+              style: (Theme.of(context).textTheme.bodySmall ?? const TextStyle())
+                  .copyWith(color: HubTheme.mutedTextOf(context)),
+            ),
             const SizedBox(height: 2),
             Text(
               value,
-              style: TextStyle(
-                fontSize: 15,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: (Theme.of(context).textTheme.titleSmall ?? const TextStyle())
+                  .copyWith(
                 fontWeight: FontWeight.w700,
                 color: color,
               ),
@@ -495,7 +559,11 @@ class _LegendDot extends StatelessWidget {
           decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: 6),
-        Text(label, style: TextStyle(fontSize: 12, color: HubTheme.mutedTextOf(context))),
+        Text(
+          label,
+          style: (Theme.of(context).textTheme.bodySmall ?? const TextStyle())
+              .copyWith(color: HubTheme.mutedTextOf(context)),
+        ),
       ],
     );
   }
@@ -538,19 +606,19 @@ class _PeriodRow extends StatelessWidget {
               children: [
                 Text(
                   '${_fmt(period.start)} — ${_fmt(period.end)} · $mins мин',
-                  style: TextStyle(
+                  style: (Theme.of(context).textTheme.bodyMedium ??
+                          const TextStyle())
+                      .copyWith(
                     fontWeight: FontWeight.w600,
                     color: HubTheme.textOf(context),
-                    fontSize: 13,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   '${period.minV.toStringAsFixed(2)}…${period.maxV.toStringAsFixed(2)} В · $mode',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: HubTheme.mutedTextOf(context),
-                  ),
+                  style: (Theme.of(context).textTheme.bodySmall ??
+                          const TextStyle())
+                      .copyWith(color: HubTheme.mutedTextOf(context)),
                 ),
               ],
             ),
@@ -580,6 +648,7 @@ class _VoltageChartPainter extends CustomPainter {
     required this.okColor,
     required this.warnColor,
     required this.criticalColor,
+    required this.labelStyle,
   });
 
   final List<VoltageSample> samples;
@@ -591,6 +660,7 @@ class _VoltageChartPainter extends CustomPainter {
   final Color okColor;
   final Color warnColor;
   final Color criticalColor;
+  final TextStyle labelStyle;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -690,7 +760,7 @@ class _VoltageChartPainter extends CustomPainter {
       final tp = TextPainter(
         text: TextSpan(
           text: v.toStringAsFixed(1),
-          style: TextStyle(fontSize: 10, color: mutedColor),
+          style: labelStyle.copyWith(color: mutedColor),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
@@ -700,11 +770,11 @@ class _VoltageChartPainter extends CustomPainter {
     final startLbl = _short(DateTime.fromMillisecondsSinceEpoch(view.startMs.round()));
     final endLbl = _short(DateTime.fromMillisecondsSinceEpoch(view.endMs.round()));
     final sTp = TextPainter(
-      text: TextSpan(text: startLbl, style: TextStyle(fontSize: 10, color: mutedColor)),
+      text: TextSpan(text: startLbl, style: labelStyle.copyWith(color: mutedColor)),
       textDirection: TextDirection.ltr,
     )..layout();
     final eTp = TextPainter(
-      text: TextSpan(text: endLbl, style: TextStyle(fontSize: 10, color: mutedColor)),
+      text: TextSpan(text: endLbl, style: labelStyle.copyWith(color: mutedColor)),
       textDirection: TextDirection.ltr,
     )..layout();
     sTp.paint(canvas, Offset(plot.left, plot.bottom + 4));
@@ -725,6 +795,7 @@ class _VoltageChartPainter extends CustomPainter {
         oldDelegate.periods != periods ||
         oldDelegate.supplyV != supplyV ||
         oldDelegate.view.startMs != view.startMs ||
-        oldDelegate.view.endMs != view.endMs;
+        oldDelegate.view.endMs != view.endMs ||
+        oldDelegate.labelStyle != labelStyle;
   }
 }

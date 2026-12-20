@@ -769,7 +769,7 @@ class _ServiceScreenState extends State<ServiceScreen> {
       return const Center(child: CircularProgressIndicator());
     }
 
-    final bottomReserve = 74.0 + MediaQuery.paddingOf(context).bottom;
+    final bottomReserve = 96.0 + MediaQuery.paddingOf(context).bottom;
 
     return Stack(
       children: [
