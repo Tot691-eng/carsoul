@@ -279,6 +279,75 @@ void main() {
       expect(_lineLength(casingB), closeTo(_lineLength(casingA), 2.0));
     });
 
+    test('small forward trim reuses the color tail instance', () {
+      final pts = <RouteLatLon>[
+        for (var i = 0; i <= 80; i++)
+          RouteLatLon(lat: 55.75 + i * 0.0007, lon: 37.60),
+      ];
+      final ribbon = RouteRibbon.build(
+        RoutePlan(
+          profile: 'car',
+          geometry: pts,
+          distanceM: 6200,
+          durationS: 600,
+          trafficSegments: [
+            _seg(pts, 'free'),
+          ],
+        ),
+        softBlends: false,
+      );
+      expect(ribbon.colorChunks.length, greaterThan(1));
+      final layer = YandexRibbonLayer();
+      final a = frame(layer, ribbon, 12);
+      final b = frame(layer, ribbon, 18);
+      ym.PolylineMapObject? tail(List<ym.MapObject> objects) {
+        for (final o in objects) {
+          if (o is ym.PolylineMapObject &&
+              o.mapId.value.startsWith(YandexRibbonLayer.colorSegPrefix)) {
+            return o;
+          }
+        }
+        return null;
+      }
+
+      final tailA = tail(a);
+      final tailB = tail(b);
+      expect(tailA, isNotNull);
+      expect(identical(tailA, tailB), isTrue);
+      final headA = _head(a, YandexRibbonLayer.colorHeadId);
+      final headB = _head(b, YandexRibbonLayer.colorHeadId);
+      expect(identical(headA, headB), isFalse);
+    });
+
+    test('small forward trim reuses the casing tail instance', () {
+      final ribbon = RouteRibbon.build(_plan());
+      expect(ribbon.casingChunks.length, greaterThan(1));
+      final layer = YandexRibbonLayer();
+      final a = frame(layer, ribbon, 12);
+      final b = frame(layer, ribbon, 18);
+      ym.PolylineMapObject? tail(List<ym.MapObject> objects) {
+        for (final o in objects) {
+          if (o is ym.PolylineMapObject &&
+              o.mapId.value.startsWith(YandexRibbonLayer.casingSegPrefix)) {
+            return o;
+          }
+        }
+        return null;
+      }
+
+      final tailA = tail(a);
+      final tailB = tail(b);
+      expect(tailA, isNotNull);
+      expect(identical(tailA, tailB), isTrue);
+      final headA = _head(a, YandexRibbonLayer.casingHeadId);
+      final headB = _head(b, YandexRibbonLayer.casingHeadId);
+      expect(identical(headA, headB), isFalse);
+      expect(
+        headA.polyline.points.first.latitude,
+        isNot(headB.polyline.points.first.latitude),
+      );
+    });
+
     test('small trim rewind is ignored (no brief rear tail)', () {
       final ribbon = RouteRibbon.build(_plan());
       final layer = YandexRibbonLayer();

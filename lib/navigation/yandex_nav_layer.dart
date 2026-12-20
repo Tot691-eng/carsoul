@@ -15,6 +15,7 @@ class YandexRibbonLayer {
   static const String casingHeadId = 'nav_route_case_head';
   static const String colorHeadId = 'nav_route_selected_head';
   static const String colorSegPrefix = 'nav_route_selected_seg_';
+  static const String casingSegPrefix = 'nav_route_case_seg_';
   static const String casingBodyId = 'nav_route_case_body';
   static const String colorBodyId = 'nav_route_selected_body';
 
@@ -71,12 +72,16 @@ class YandexRibbonLayer {
         ? (lat: pinLat, lon: pinLon)
         : null;
 
+    // Одна проекция стрелки на кадр: окно вдоль progress, не полный скан.
+    final pinM = pin == null
+        ? null
+        : ribbon.projectPin(pin, aroundM: progressM);
     // Единый cut: не впереди стрелки (см. RouteRibbon.drawCutM).
-    var m = ribbon.drawCutM(progressM, pin: pin);
+    var m = ribbon.drawCutM(progressM, pin: pin, pinM: pinM);
     if (_lastTrimM >= 0 && m < _lastTrimM) {
       if (_lastTrimM - m < rewindClearMeters) {
         // Мелкий откат GPS: держим прошлый cut, но не впереди pin.
-        m = ribbon.drawCutM(_lastTrimM, pin: pin);
+        m = ribbon.drawCutM(_lastTrimM, pin: pin, pinM: pinM);
       } else {
         _lines.clear();
       }
@@ -92,51 +97,126 @@ class YandexRibbonLayer {
 
     final live = <String>{};
 
-    // Casing и цвет из одного cut — общий старт у стрелки.
-    final casePts = ribbon.lockStartToArrow(const [], pin, cutM: m);
-    if (casePts.length >= 2) {
-      out.add(
-        _reuseLine(
-          casingHeadId,
-          casePts,
-          RouteTrafficColors.casing,
-          casing: true,
-          live: live,
-        ),
+    // Casing кусками: каждый кадр меняется только голова у стрелки,
+    // хвост остатка не пересобирается целиком (иначе MapKit тормозит).
+    RibbonPoint? caseStart;
+    RibbonPoint? caseEnd;
+    final caseChunks = ribbon.casingChunks;
+    if (caseChunks.isEmpty) {
+      final casePts = ribbon.lockStartToArrow(
+        const [],
+        pin,
+        cutM: m,
+        pinM: pinM,
       );
+      if (casePts.length >= 2) {
+        caseStart = casePts.first;
+        caseEnd = casePts.last;
+        out.add(
+          _reuseLine(
+            casingHeadId,
+            casePts,
+            RouteTrafficColors.casing,
+            casing: true,
+            live: live,
+          ),
+        );
+      }
+    } else {
+      final first = RouteRibbon.firstChunkAt(caseChunks, m);
+      var attached = false;
+      var bodyI = 0;
+      for (var i = first; i < caseChunks.length; i++) {
+        final chunk = caseChunks[i];
+        late final List<RibbonPoint> pts;
+        late final String id;
+        if (!attached) {
+          pts = ribbon.lockStartToArrow(
+            const [],
+            pin,
+            cutM: m,
+            toM: chunk.endM,
+            pinM: pinM,
+          );
+          if (pts.length < 2) continue;
+          attached = true;
+          id = casingHeadId;
+          caseStart = pts.first;
+        } else {
+          pts = List<RibbonPoint>.of(chunk.points);
+          if (caseEnd != null && pts.isNotEmpty) pts[0] = caseEnd;
+          id = '$casingSegPrefix$bodyI';
+          bodyI++;
+        }
+        if (pts.length < 2) continue;
+        caseEnd = pts.last;
+        out.add(
+          _reuseLine(
+            id,
+            pts,
+            RouteTrafficColors.casing,
+            casing: true,
+            live: live,
+          ),
+        );
+      }
     }
 
-    final segs = ribbon.remaining(m, pin: pin);
-    if (segs.isEmpty) {
+    // Цвет теми же кусками, что подложка: хвост длинного участка
+    // не пересобирается на каждом кадре, старт совпадает с casing.
+    final colorChunks = ribbon.colorChunks;
+    var colorDrawn = false;
+    if (colorChunks.isNotEmpty) {
+      final first = RouteRibbon.firstChunkAt(colorChunks, m);
+      var attached = false;
+      var bodyI = 0;
+      RibbonPoint? colorEnd;
+      for (var i = first; i < colorChunks.length; i++) {
+        final chunk = colorChunks[i];
+        late final List<RibbonPoint> pts;
+        late final String id;
+        if (!attached) {
+          pts = ribbon.lockStartToArrow(
+            const [],
+            pin,
+            cutM: m,
+            toM: chunk.endM,
+            pinM: pinM,
+          );
+          if (pts.length < 2) continue;
+          if (caseStart != null) pts[0] = caseStart;
+          attached = true;
+          id = colorHeadId;
+        } else {
+          pts = List<RibbonPoint>.of(chunk.points);
+          if (colorEnd != null && pts.isNotEmpty) pts[0] = colorEnd;
+          id = '$colorSegPrefix$bodyI';
+          bodyI++;
+        }
+        if (pts.length < 2) continue;
+        colorEnd = pts.last;
+        colorDrawn = true;
+        out.add(
+          _reuseLine(
+            id,
+            pts,
+            chunk.color,
+            casing: false,
+            live: live,
+          ),
+        );
+      }
+    }
+    if (!colorDrawn) {
+      final casePts = caseStart == null
+          ? const <RibbonPoint>[]
+          : ribbon.lockStartToArrow(const [], pin, cutM: m, pinM: pinM);
       if (casePts.length >= 2) {
         out.add(
           _reuseLine(
             colorHeadId,
             casePts,
             RouteTrafficColors.severe,
-            casing: false,
-            live: live,
-          ),
-        );
-      }
-    } else {
-      // Гарантия: первый цветной сегмент начинается в той же точке, что casing.
-      if (casePts.isNotEmpty && segs.first.points.isNotEmpty) {
-        segs.first.points[0] = casePts.first;
-      }
-      for (var i = 0; i < segs.length; i++) {
-        final seg = segs[i];
-        if (seg.points.length < 2) continue;
-        // Стык без разрыва: начало = конец предыдущего.
-        if (i > 0 && segs[i - 1].points.isNotEmpty) {
-          seg.points[0] = segs[i - 1].points.last;
-        }
-        final id = i == 0 ? colorHeadId : '$colorSegPrefix$i';
-        out.add(
-          _reuseLine(
-            id,
-            seg.points,
-            seg.color,
             casing: false,
             live: live,
           ),
@@ -155,6 +235,13 @@ class YandexRibbonLayer {
     required Set<String> live,
   }) {
     live.add(id);
+    final kept = _lines[id];
+    if (kept != null &&
+        kept.strokeColor == color &&
+        kept.strokeWidth == (casing ? _casingWidth : _colorWidth) &&
+        _samePoints(kept, pts)) {
+      return kept;
+    }
     final fresh = FastPolyline(
       mapId: ym.MapObjectId(id),
       polyline: ym.Polyline(
@@ -170,10 +257,20 @@ class YandexRibbonLayer {
       turnRadius: 0,
       isInnerOutlineEnabled: false,
     );
-    final kept = _lines[id];
     if (kept != null && kept == fresh) return kept;
     _lines[id] = fresh;
     return fresh;
+  }
+
+  static bool _samePoints(FastPolyline line, List<RibbonPoint> pts) {
+    final a = line.polyline.points;
+    if (a.length != pts.length) return false;
+    for (var i = 0; i < pts.length; i++) {
+      if (a[i].latitude != pts[i].lat || a[i].longitude != pts[i].lon) {
+        return false;
+      }
+    }
+    return true;
   }
 }
 

@@ -847,36 +847,109 @@ extension _MapScreenNavLayer on _MapScreenState {
     final fix = _navMotion.displayFix;
     final pin = fix == null ? null : (lat: fix.lat, lon: fix.lon);
     // Тот же cut, что у Yandex: не впереди стрелки.
+    final pinM = pin == null
+        ? null
+        : ribbon.projectPin(pin, aroundM: _navMotion.trimProgressMeters);
     final m = canTrim
-        ? ribbon.drawCutM(_navMotion.trimProgressMeters, pin: pin)
+        ? ribbon.drawCutM(
+            _navMotion.trimProgressMeters,
+            pin: pin,
+            pinM: pinM,
+          )
         : 0.0;
-    final casing = ribbon.lockStartToArrow(const [], pin, cutM: m);
-    if (casing.length >= 2) {
+    void addLine(List<RibbonPoint> pts, Color color, double width) {
+      if (pts.length < 2) return;
       out.add(
         Polyline(
-          points: [for (final p in casing) latlng.LatLng(p.lat, p.lon)],
-          color: RouteTrafficColors.casing,
-          strokeWidth: _MapScreenState._kNavRouteSelectedWidth +
-              _MapScreenState._kNavRouteCasingExtra,
+          points: [for (final p in pts) latlng.LatLng(p.lat, p.lon)],
+          color: color,
+          strokeWidth: width,
         ),
       );
     }
-    final segs = ribbon.remaining(m, pin: pin);
-    if (segs.isNotEmpty && casing.isNotEmpty && segs.first.points.isNotEmpty) {
-      segs.first.points[0] = casing.first;
-    }
-    for (var i = 0; i < segs.length; i++) {
-      final seg = segs[i];
-      if (seg.points.length < 2) continue;
-      if (i > 0 && segs[i - 1].points.isNotEmpty) {
-        seg.points[0] = segs[i - 1].points.last;
+
+    final casingW = _MapScreenState._kNavRouteSelectedWidth +
+        _MapScreenState._kNavRouteCasingExtra;
+    RibbonPoint? caseStart;
+    RibbonPoint? caseEnd;
+    final caseChunks = ribbon.casingChunks;
+    if (caseChunks.isEmpty) {
+      final casing = ribbon.lockStartToArrow(
+        const [],
+        pin,
+        cutM: m,
+        pinM: pinM,
+      );
+      if (casing.isNotEmpty) caseStart = casing.first;
+      addLine(casing, RouteTrafficColors.casing, casingW);
+    } else {
+      final first = RouteRibbon.firstChunkAt(caseChunks, m);
+      var attached = false;
+      for (var i = first; i < caseChunks.length; i++) {
+        final chunk = caseChunks[i];
+        late final List<RibbonPoint> pts;
+        if (!attached) {
+          pts = ribbon.lockStartToArrow(
+            const [],
+            pin,
+            cutM: m,
+            toM: chunk.endM,
+            pinM: pinM,
+          );
+          if (pts.length < 2) continue;
+          attached = true;
+          caseStart = pts.first;
+        } else {
+          pts = List<RibbonPoint>.of(chunk.points);
+          if (caseEnd != null && pts.isNotEmpty) pts[0] = caseEnd;
+        }
+        if (pts.length < 2) continue;
+        caseEnd = pts.last;
+        addLine(pts, RouteTrafficColors.casing, casingW);
       }
-      out.add(
-        Polyline(
-          points: [for (final p in seg.points) latlng.LatLng(p.lat, p.lon)],
-          color: seg.color,
-          strokeWidth: _MapScreenState._kNavRouteSelectedWidth,
-        ),
+    }
+
+    final colorChunks = ribbon.colorChunks;
+    var colorDrawn = false;
+    if (colorChunks.isNotEmpty) {
+      final first = RouteRibbon.firstChunkAt(colorChunks, m);
+      var attached = false;
+      RibbonPoint? colorEnd;
+      for (var i = first; i < colorChunks.length; i++) {
+        final chunk = colorChunks[i];
+        late final List<RibbonPoint> pts;
+        if (!attached) {
+          pts = ribbon.lockStartToArrow(
+            const [],
+            pin,
+            cutM: m,
+            toM: chunk.endM,
+            pinM: pinM,
+          );
+          if (pts.length < 2) continue;
+          if (caseStart != null) pts[0] = caseStart;
+          attached = true;
+        } else {
+          pts = List<RibbonPoint>.of(chunk.points);
+          if (colorEnd != null && pts.isNotEmpty) pts[0] = colorEnd;
+        }
+        if (pts.length < 2) continue;
+        colorEnd = pts.last;
+        colorDrawn = true;
+        addLine(pts, chunk.color, _MapScreenState._kNavRouteSelectedWidth);
+      }
+    }
+    if (!colorDrawn && caseStart != null) {
+      final fallback = ribbon.lockStartToArrow(
+        const [],
+        pin,
+        cutM: m,
+        pinM: pinM,
+      );
+      addLine(
+        fallback,
+        RouteTrafficColors.severe,
+        _MapScreenState._kNavRouteSelectedWidth,
       );
     }
     return out;

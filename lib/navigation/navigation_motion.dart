@@ -720,9 +720,34 @@ class NavigationMotion extends ChangeNotifier {
     double maxDistM = 400,
   }) {
     if (_route.length < 2 || _routeLen <= 0) return null;
+    final around = math.max(_trimFloorM, _displayM);
+    final window = _scanClosest(
+      lat,
+      lon,
+      fromM: (around - 40).clamp(0.0, _routeLen),
+      toM: (around + 700).clamp(0.0, _routeLen),
+    );
+    if (window != null && window.distM <= 220) {
+      if (window.distM > maxDistM) return null;
+      return window.m.clamp(0.0, _routeLen);
+    }
+    final full = _scanClosest(lat, lon, fromM: 0, toM: _routeLen);
+    if (full == null || full.distM > maxDistM) return null;
+    return full.m.clamp(0.0, _routeLen);
+  }
+
+  ({double m, double distM})? _scanClosest(
+    double lat,
+    double lon, {
+    required double fromM,
+    required double toM,
+  }) {
+    if (_route.length < 2 || _cum.length < 2) return null;
     var bestD = double.infinity;
-    var bestM = 0.0;
-    for (var i = 0; i < _route.length - 1; i++) {
+    var bestM = fromM;
+    final start = _segAt(fromM);
+    for (var i = start; i < _route.length - 1; i++) {
+      if (_cum[i] > toM + 1) break;
       final a = _route[i];
       final b = _route[i + 1];
       final hit = _project(lat, lon, a.lat, a.lon, b.lat, b.lon);
@@ -731,8 +756,8 @@ class NavigationMotion extends ChangeNotifier {
         bestM = _cum[i] + hit.t * (_cum[i + 1] - _cum[i]);
       }
     }
-    if (!bestD.isFinite || bestD > maxDistM) return null;
-    return bestM.clamp(0.0, _routeLen);
+    if (!bestD.isFinite) return null;
+    return (m: bestM, distM: bestD);
   }
 
   /// Тестовый шаг интерполяции без SchedulerBinding.
